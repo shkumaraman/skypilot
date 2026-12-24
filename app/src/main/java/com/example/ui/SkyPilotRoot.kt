@@ -107,7 +107,7 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
     ) { granted ->
         viewModel.refreshPermissions()
         if (granted) {
-            viewModel.toggleMic()
+            viewModel.onMicPermissionGranted()
         }
     }
 
@@ -303,7 +303,6 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
                             onPerceptionModeChange = viewModel::updatePerceptionMode,
                             onMaxStepsChange = viewModel::updateMaxSteps,
                             onHandsFreeMicChange = viewModel::updateHandsFreeMic,
-                            onSpeechLocaleChange = viewModel::updateSpeechLocale,
                             onTestAndSave = viewModel::testAndSaveConfig
                         )
                     }

@@ -79,7 +79,6 @@ import com.example.model.AgentConfig
 import com.example.model.EndpointPreset
 import com.example.model.PerceptionMode
 import com.example.model.ProviderFormat
-import com.example.model.VoiceLocaleOption
 import com.example.ui.ConnectionTestUiState
 import com.example.ui.components.SegmentedChoiceRow
 import com.example.ui.components.StudioSectionCard
@@ -109,7 +108,6 @@ fun SettingsScreen(
     onPerceptionModeChange: (PerceptionMode) -> Unit,
     onMaxStepsChange: (Int) -> Unit,
     onHandsFreeMicChange: (Boolean) -> Unit,
-    onSpeechLocaleChange: (String) -> Unit,
     onTestAndSave: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -438,32 +436,6 @@ fun SettingsScreen(
                             ),
                             modifier = Modifier.testTag("max_steps_slider")
                         )
-
-                        Text(
-                            text = stringResource(R.string.settings_voice_language),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        val selectedLocale = VoiceLocaleOption.fromTag(config.speechLocaleTag)
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            VoiceLocaleOption.entries.forEach { option ->
-                                FilterChip(
-                                    selected = selectedLocale == option,
-                                    onClick = { onSpeechLocaleChange(option.tag) },
-                                    label = { Text(text = option.label) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = BrandBlueSoft,
-                                        selectedLabelColor = BrandBlue
-                                    ),
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("voice_locale_${option.name.lowercase()}")
-                                )
-                            }
-                        }
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),

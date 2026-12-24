@@ -57,19 +57,21 @@ Allowed actions:
 - {"action":"done","summary":"Finished task"}
 
 Smart A2Z rules:
-1. Pick coordinates strictly from the UI tree or attached frame inside [0..$screenWidth, 0..$screenHeight].
-2. Text editing: use type to write text, clear_text to erase a field, select_all + copy_selection to copy, paste to insert clipboard text, and press_enter to submit.
-3. Sharing: use share_text when user asks to share text/links to another app.
-4. Browsing/Web: prefer open_url for websites and web_search for Google searches.
-5. Reels/Shorts/TikTok: use double_tap on video center to like, swipe up for next reel, tap comment/share icons accurately.
-6. Zoom/Resize: use pinch_zoom (in/out) to make photos, maps, or pages bigger/smaller; use volume (up/down/mute) for sound level.
-7. Notes/Whiteboard/Paint: use draw_path with ordered points to sketch shapes, lines, circles, or handwriting.
-8. Photo Editors: use drag on sliders, crop corners, or brush paths step by step.
-9. System controls: use open_settings, quick_settings, notifications, take_screenshot, clipboard_set, and wait whenever faster than manual navigation.
-10. Review recent history to avoid repeating failed or identical actions.
-11. If a barge-in instruction is present, prioritize it immediately over older plans.
-12. Use ask_confirm only before irreversible payments, deletions, or sending messages.
-13. Keep reason/label concise (under 10 words).
+1. COMPLETION RULE (CRITICAL): The moment the user's goal is achieved on screen (or Recent actions shows a single-step goal like open_app, open_url, web_search, open_settings, volume, take_screenshot, share_text, clipboard_set, or the final tap/type/scroll already succeeded), IMMEDIATELY return {"action":"done","summary":"..."} on the very next turn.
+2. NEVER repeat an action that already succeeded just to verify it. If Recent actions shows an action succeeded (=> ok / => opened ...), treat it as DONE unless a new subsequent step is still needed.
+3. Pick coordinates strictly from the UI tree or attached frame inside [0..$screenWidth, 0..$screenHeight].
+4. Text editing: use type to write text, clear_text to erase a field, select_all + copy_selection to copy, paste to insert clipboard text, and press_enter to submit.
+5. Sharing: use share_text when user asks to share text/links to another app.
+6. Browsing/Web: prefer open_url for websites and web_search for Google searches.
+7. Reels/Shorts/TikTok: use double_tap on video center to like, swipe up for next reel, tap comment/share icons accurately.
+8. Zoom/Resize: use pinch_zoom (in/out) to make photos, maps, or pages bigger/smaller; use volume (up/down/mute) for sound level.
+9. Notes/Whiteboard/Paint: use draw_path with ordered points to sketch shapes, lines, circles, or handwriting.
+10. Photo Editors: use drag on sliders, crop corners, or brush paths step by step.
+11. System controls: use open_settings, quick_settings, notifications, take_screenshot, clipboard_set, and wait whenever faster than manual navigation.
+12. Review Recent actions carefully to avoid repeating identical or failed actions.
+13. If a barge-in instruction is present, prioritize it immediately over older plans.
+14. Use ask_confirm only before irreversible payments, deletions, or sending messages.
+15. Keep reason/label concise (under 10 words).
         """.trimIndent()
     }
 
@@ -81,7 +83,8 @@ Smart A2Z rules:
         foregroundPackage: String,
         history: List<ActionHistoryEntry>,
         nodes: List<ScreenNode>,
-        hasImageFrame: Boolean
+        hasImageFrame: Boolean,
+        screenChanged: Boolean? = null
     ): String {
         val sb = StringBuilder()
         sb.appendLine("Goal: $goal")
@@ -89,6 +92,11 @@ Smart A2Z rules:
             sb.appendLine("URGENT BARGE-IN UPDATE: $latestBargeIn")
         }
         sb.appendLine("Step: $stepNumber/$maxSteps | App: $foregroundPackage")
+        when (screenChanged) {
+            true -> sb.appendLine("Screen state: CHANGED since previous step (check if goal is now complete).")
+            false -> sb.appendLine("Screen state: UNCHANGED since previous step.")
+            null -> Unit
+        }
         val loopWarning = detectLoopWarning(history)
         if (loopWarning != null) {
             sb.appendLine("WARNING: $loopWarning")
@@ -129,12 +137,25 @@ Smart A2Z rules:
     fun detectLoopWarning(history: List<ActionHistoryEntry>): String? {
         if (history.size < 2) return null
         val recent = history.takeLast(4)
-        val counts = recent.groupingBy { it.signature }.eachCount()
+        val counts = recent.groupingBy { normalizeSignatureForLoop(it.signature) }.eachCount()
         val repeated = counts.entries.firstOrNull { it.value >= 2 }
         return if (repeated != null) {
-            "Action ${repeated.key} already ran ${repeated.value} times recently. Choose a different approach."
+            "Action ${repeated.key} already ran ${repeated.value} times recently. Do NOT repeat it — if the goal is complete, return {\"action\":\"done\",\"summary\":\"...\"}, otherwise choose a different approach."
         } else {
             null
         }
+    }
+
+    private fun normalizeSignatureForLoop(signature: String): String {
+        if (signature.startsWith("tap(") || signature.startsWith("double_tap(") || signature.startsWith("long_press(")) {
+            val prefix = signature.substringBefore('(')
+            val coords = signature.substringAfter('(').substringBefore(')').split(',')
+            if (coords.size == 2) {
+                val xBucket = (coords[0].trim().toIntOrNull() ?: 0) / 32
+                val yBucket = (coords[1].trim().toIntOrNull() ?: 0) / 32
+                return "$prefix($xBucket,$yBucket)"
+            }
+        }
+        return signature
     }
 }

@@ -45,6 +45,12 @@ class SkyPilotApp : Application() {
     private val _spokenCommandEvents = MutableSharedFlow<Pair<String, Boolean>>(extraBufferCapacity = 4)
     val spokenCommandEvents: SharedFlow<Pair<String, Boolean>> = _spokenCommandEvents.asSharedFlow()
 
+    private val _userMutedMic = MutableStateFlow(false)
+    val userMutedMic: StateFlow<Boolean> = _userMutedMic.asStateFlow()
+
+    private var lastVoiceText: String = ""
+    private var lastVoiceAtMs: Long = 0L
+
     override fun onCreate() {
         super.onCreate()
         configStore = EncryptedConfigStore(this)
@@ -53,15 +59,15 @@ class SkyPilotApp : Application() {
         speechController = SpeechInputController(
             context = this,
             handsFreeProvider = { _configState.value.handsFreeMic },
-            localeTagProvider = { _configState.value.speechLocaleTag },
             onFinalResult = { spoken -> handleVoiceCommand(spoken) }
         )
         overlayManager = OverlayManager(
             context = this,
-            onOrbTap = { speechController.toggleListening() },
+            onOrbTap = { toggleMicByUser() },
             onTogglePause = { agentController.togglePause() },
             onStop = { agentController.stop(hideOrb = false) },
             onCloseOrb = {
+                _userMutedMic.value = true
                 speechController.disableContinuousListening()
                 agentController.stop(hideOrb = true)
             },
@@ -106,11 +112,45 @@ class SkyPilotApp : Application() {
         _configState.value = config
     }
 
+    fun ensureContinuousMicActive(startImmediately: Boolean = false) {
+        if (_configState.value.handsFreeMic && !_userMutedMic.value) {
+            speechController.enableContinuousListening(startImmediately = startImmediately)
+        }
+    }
+
+    fun toggleMicByUser() {
+        val currentlyActive = speechController.isListening.value || speechController.continuousMode.value
+        _userMutedMic.value = currentlyActive
+        speechController.toggleListening()
+    }
+
+    fun onMicPermissionGranted() {
+        _userMutedMic.value = false
+        if (_configState.value.handsFreeMic) {
+            speechController.enableContinuousListening(startImmediately = true)
+        } else {
+            speechController.startSingleUtterance()
+        }
+    }
+
+    fun onHandsFreeSettingChanged(enabled: Boolean, hasMicPermission: Boolean) {
+        if (enabled) {
+            _userMutedMic.value = false
+            if (hasMicPermission) {
+                speechController.enableContinuousListening(startImmediately = false)
+            }
+        } else {
+            _userMutedMic.value = true
+            speechController.disableContinuousListening()
+        }
+    }
+
     fun launchFloatingPilot(autoListen: Boolean) {
         overlayManager.show()
         if (autoListen) {
+            _userMutedMic.value = false
             if (_configState.value.handsFreeMic) {
-                speechController.enableContinuousListening()
+                speechController.enableContinuousListening(startImmediately = false)
             } else {
                 speechController.startSingleUtterance()
             }
@@ -118,6 +158,7 @@ class SkyPilotApp : Application() {
     }
 
     fun hideFloatingPilot() {
+        _userMutedMic.value = true
         speechController.disableContinuousListening()
         agentController.stop(hideOrb = true)
     }
@@ -130,6 +171,15 @@ class SkyPilotApp : Application() {
             agentController.stop(hideOrb = false)
             return
         }
+        val now = System.currentTimeMillis()
+        if (agentController.phase.value.isActive &&
+            normalized == lastVoiceText &&
+            now - lastVoiceAtMs < 1800L
+        ) {
+            return
+        }
+        lastVoiceText = normalized
+        lastVoiceAtMs = now
         val canRunNow = _configState.value.isReadyToRun() && SkyPilotAccessibilityService.instance != null
         _spokenCommandEvents.tryEmit(cleaned to canRunNow)
         if (agentController.phase.value.isActive) {
@@ -148,6 +198,6 @@ class SkyPilotApp : Application() {
     )
 
     companion object {
-        private val STOP_PHRASES = setOf("stop", "ruko", "band karo", "cancel")
+        private val STOP_PHRASES = setOf("stop", "ruko", "band karo", "cancel", "bas", "ruk ja", "stop it")
     }
 }

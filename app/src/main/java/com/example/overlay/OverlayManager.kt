@@ -208,14 +208,14 @@ class OverlayManager(
 
         statusText?.text = when {
             listeningText.isNotBlank() -> listeningText
-            listeningNow && micReadyNow -> context.getString(R.string.console_mic_listening)
-            listeningNow -> context.getString(R.string.console_mic_starting)
             hasSpeechError -> speechErrorText.orEmpty()
             currentPhase is AgentPhase.Thinking -> "S$currentStep/$currentMaxSteps · Thinking"
             currentPhase is AgentPhase.Acting -> "S$currentStep/$currentMaxSteps · ${(currentPhase as AgentPhase.Acting).label}"
             currentPhase is AgentPhase.Paused -> "Paused"
             currentPhase is AgentPhase.AwaitingConfirm -> "Confirm"
-            continuousMic -> "Hands-free ON"
+            listeningNow && (micReadyNow || continuousMic) -> context.getString(R.string.console_mic_listening)
+            listeningNow -> context.getString(R.string.console_mic_starting)
+            continuousMic -> "Mic ON · Speak anytime"
             currentPhase is AgentPhase.Completed -> "Done · Tap icon"
             currentPhase is AgentPhase.Error -> "Tap icon to retry"
             else -> "Tap icon to speak"

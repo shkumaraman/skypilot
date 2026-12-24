@@ -35,9 +35,11 @@ class SkyPilotAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        val pkg = event?.packageName?.toString()
-        if (!pkg.isNullOrBlank()) {
-            _foregroundPackage.value = pkg
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val pkg = event.packageName?.toString()
+            if (!pkg.isNullOrBlank() && pkg != packageName) {
+                _foregroundPackage.value = pkg
+            }
         }
     }
 
@@ -75,10 +77,25 @@ class SkyPilotAccessibilityService : AccessibilityService() {
     }
 
     fun extractUiTree(): List<ScreenNode> {
+        return captureScreenState().second
+    }
+
+    fun captureScreenState(): Pair<String, List<ScreenNode>> {
         val (w, h) = getScreenSize()
         val root = rootInActiveWindow
         return try {
-            UiTreeExtractor.extract(root = root, screenWidth = w, screenHeight = h)
+            val activePkg = root?.packageName?.toString()?.takeIf { it.isNotBlank() }
+            if (activePkg != null && activePkg != packageName) {
+                _foregroundPackage.value = activePkg
+            }
+            val effectivePkg = activePkg ?: _foregroundPackage.value
+            val nodes = UiTreeExtractor.extract(
+                root = root,
+                screenWidth = w,
+                screenHeight = h,
+                skipPackageName = packageName
+            )
+            effectivePkg to nodes
         } finally {
             root?.safeRecycle()
         }

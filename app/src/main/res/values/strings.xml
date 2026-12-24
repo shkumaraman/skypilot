@@ -19,7 +19,7 @@
     <string name="console_mic_desc">Speak command</string>
     <string name="console_mic_stop_desc">Stop listening</string>
     <string name="console_mic_starting">Starting mic…</string>
-    <string name="console_mic_listening">Listening… speak now</string>
+    <string name="console_mic_listening">Always listening… speak anytime</string>
     <string name="console_clear_log">Clear</string>
     <string name="console_step_log_title">Live Activity</string>
     <string name="console_prompt_wifi">Open Settings and check Wi-Fi</string>
@@ -42,9 +42,8 @@
     <string name="settings_perception_tree">Fast UI Tree</string>
     <string name="settings_perception_frame">Live Frame</string>
     <string name="settings_max_steps">Max Steps Limit</string>
-    <string name="settings_voice_language">Voice Language</string>
-    <string name="settings_hands_free_title">Hands-Free Continuous Mic</string>
-    <string name="settings_hands_free_desc">Off by default so the mic never loops on/off. When on, auto-pauses after 3 quiet timeouts.</string>
+    <string name="settings_hands_free_title">Continuous Mic (Default On)</string>
+    <string name="settings_hands_free_desc">Always stays silently ready without on/off chimes — turn off anytime to mute.</string>
     <string name="settings_test_and_save">Test &amp; Save</string>
     <string name="settings_testing">Testing endpoint…</string>
     <string name="settings_verified_badge">Verified</string>

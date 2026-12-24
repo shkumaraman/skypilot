@@ -163,22 +163,43 @@ class ActionJsonParserTest {
     }
 
     @Test
-    fun resolvesVoiceLocaleOptionsAndCredentialSignature() {
-        assertEquals(
-            com.example.model.VoiceLocaleOption.EN_IN,
-            com.example.model.VoiceLocaleOption.fromTag("en-IN")
-        )
-        assertEquals(
-            com.example.model.VoiceLocaleOption.HI_IN,
-            com.example.model.VoiceLocaleOption.fromTag("hi-in")
-        )
-        assertEquals(
-            com.example.model.VoiceLocaleOption.AUTO,
-            com.example.model.VoiceLocaleOption.fromTag("unknown")
-        )
+    fun verifiesCredentialSignatureAndContinuousMicDefault() {
         val a = com.example.model.AgentConfig(apiKey = "key-one", isVerified = true)
         val b = com.example.model.AgentConfig(apiKey = "key-two", isVerified = true)
         assertTrue(a.credentialSignature() != b.credentialSignature())
-        assertEquals(a.credentialSignature(), a.copy(handsFreeMic = true, speechLocaleTag = "hi-IN").credentialSignature())
+        assertEquals(a.credentialSignature(), a.copy(handsFreeMic = false).credentialSignature())
+        assertTrue(a.handsFreeMic)
+    }
+
+    @Test
+    fun nvidiaPresetUsesQwen4AndNearTapLoopDetected() {
+        val nvidia = com.example.model.EndpointPreset.ALL.first { it.id == "nvidia" }
+        assertEquals("qwen/qwen4-35b-a3b", nvidia.modelName)
+
+        val nearTaps = listOf(
+            ActionHistoryEntry(1, "tap(540,960)", "ok"),
+            ActionHistoryEntry(2, "tap(542,965)", "ok")
+        )
+        assertNotNull(PromptBuilder.detectLoopWarning(nearTaps))
+    }
+
+    @Test
+    fun vadFrameAnalysisAndThresholds() {
+        val silence = ShortArray(320) { 0 }
+        val silenceStats = com.example.voice.SpeechInputController.analyzeFrame(silence, silence.size)
+        assertEquals(0, silenceStats.maxAbs)
+        assertEquals(0.0, silenceStats.rms, 0.001)
+
+        val speech = ShortArray(320) { idx -> if (idx % 2 == 0) 800 else -800 }
+        val speechStats = com.example.voice.SpeechInputController.analyzeFrame(speech, speech.size)
+        assertEquals(800, speechStats.maxAbs)
+        assertEquals(800.0, speechStats.rms, 0.1)
+
+        val lowThreshold = com.example.voice.SpeechInputController.computeVadThreshold(35.0)
+        val highThreshold = com.example.voice.SpeechInputController.computeVadThreshold(500.0)
+        assertEquals(190.0, lowThreshold, 0.1)
+        assertEquals(750.0, highThreshold, 0.1)
+        assertTrue(speechStats.rms > lowThreshold)
+        assertTrue(speechStats.rms > highThreshold)
     }
 }

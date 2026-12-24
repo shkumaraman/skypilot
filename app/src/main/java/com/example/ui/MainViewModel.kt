@@ -164,15 +164,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _draftConfig.update { it.copy(handsFreeMic = enabled) }
         val updated = app.configState.value.copy(handsFreeMic = enabled)
         app.updateStoredConfig(updated)
-        if (!enabled) {
-            app.speechController.disableContinuousListening()
-        }
-    }
-
-    fun updateSpeechLocale(localeTag: String) {
-        _draftConfig.update { it.copy(speechLocaleTag = localeTag) }
-        val updated = app.configState.value.copy(speechLocaleTag = localeTag)
-        app.updateStoredConfig(updated)
+        app.onHandsFreeSettingChanged(enabled, permissions.value.micGranted)
     }
 
     fun testAndSaveConfig() {
@@ -217,12 +209,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _commandInput.value = ""
             return
         }
-        app.launchFloatingPilot(autoListen = false)
+        val autoListen = permissions.value.micGranted && savedConfig.value.handsFreeMic
+        app.launchFloatingPilot(autoListen = autoListen)
         onLaunchedToBackground()
     }
 
     fun launchFloatingOrbOnly(onLaunchedToBackground: () -> Unit) {
-        app.launchFloatingPilot(autoListen = false)
+        val autoListen = permissions.value.micGranted && savedConfig.value.handsFreeMic
+        app.launchFloatingPilot(autoListen = autoListen)
         onLaunchedToBackground()
     }
 
@@ -236,7 +230,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearLogs() = app.agentController.clearLogs()
 
-    fun toggleMic() = app.speechController.toggleListening()
+    fun toggleMic() = app.toggleMicByUser()
+
+    fun onMicPermissionGranted() = app.onMicPermissionGranted()
 
     fun clearSpeechError() = app.speechController.clearError()
 
@@ -279,5 +275,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             notificationsGranted = notificationsGranted,
             mediaProjectionReady = ScreenCaptureService.isCapturing.value
         )
+        if (micGranted) {
+            app.ensureContinuousMicActive(startImmediately = false)
+        }
     }
 }

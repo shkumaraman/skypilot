@@ -49,6 +49,9 @@ class AgentLoopController(
     @Volatile
     private var pendingBargeIn: String? = null
 
+    @Volatile
+    private var resetRepeatTracker = false
+
     private val _phase = MutableStateFlow<AgentPhase>(AgentPhase.Idle)
     val phase: StateFlow<AgentPhase> = _phase.asStateFlow()
 
@@ -78,6 +81,7 @@ class AgentLoopController(
         currentGoal = trimmed
         _activeGoal.value = trimmed
         pendingBargeIn = null
+        resetRepeatTracker = true
         history.clear()
         _currentStep.value = 0
         appendLog(0, "GOAL", trimmed, StepStatus.OK)
@@ -99,6 +103,7 @@ class AgentLoopController(
         pendingBargeIn = trimmed
         currentGoal = trimmed
         _activeGoal.value = trimmed
+        resetRepeatTracker = true
         appendLog(_currentStep.value, "VOICE", trimmed, StepStatus.OK, isBargeIn = true)
         waitJob?.cancel()
         if (_phase.value is AgentPhase.Paused) {
@@ -170,9 +175,19 @@ class AgentLoopController(
     private suspend fun runLoop(initialConfig: AgentConfig) {
         val maxSteps = initialConfig.maxSteps
         var loggedMissingFrame = false
+        var previousFingerprint: String? = null
+        var lastExecutedAction: AgentAction? = null
+        var lastExecutedOutcome = ""
+        var consecutiveRepeats = 0
         try {
             for (step in 1..maxSteps) {
                 waitIfPaused()
+                if (resetRepeatTracker) {
+                    resetRepeatTracker = false
+                    lastExecutedAction = null
+                    lastExecutedOutcome = ""
+                    consecutiveRepeats = 0
+                }
                 _currentStep.value = step
                 val service = SkyPilotAccessibilityService.instance
                 if (service == null) {
@@ -184,8 +199,11 @@ class AgentLoopController(
                 setPhase(AgentPhase.Thinking(step), step, maxSteps)
 
                 val (screenW, screenH) = service.getScreenSize()
-                val nodes = service.extractUiTree()
-                val fgPkg = SkyPilotAccessibilityService.foregroundPackage.value
+                val (fgPkg, nodes) = service.captureScreenState()
+                val fingerprint = buildScreenFingerprint(fgPkg, nodes)
+                val screenChanged = previousFingerprint?.let { it != fingerprint }
+                previousFingerprint = fingerprint
+
                 val frame = if (liveConfig.perceptionMode == PerceptionMode.LIVE_FRAME) {
                     if (ScreenCaptureService.isCapturing.value) {
                         ScreenCaptureService.latestFrameBase64.value
@@ -212,7 +230,8 @@ class AgentLoopController(
                     foregroundPackage = fgPkg,
                     history = history.toList(),
                     nodes = nodes,
-                    hasImageFrame = frame != null
+                    hasImageFrame = frame != null,
+                    screenChanged = screenChanged
                 )
 
                 val aiResult = aiClient.requestAction(liveConfig, systemPrompt, userPrompt, frame)
@@ -254,6 +273,8 @@ class AgentLoopController(
                         return
                     }
                     is AgentAction.AskConfirm -> {
+                        lastExecutedAction = null
+                        consecutiveRepeats = 0
                         appendLog(step, "CONFIRM", action.reason, StepStatus.AWAITING_CONFIRM, latency)
                         setPhase(AgentPhase.AwaitingConfirm(action.reason, step), step, maxSteps)
                         val deferred = CompletableDeferred<Boolean>()
@@ -272,13 +293,41 @@ class AgentLoopController(
                         interruptibleDelay(350L)
                     }
                     else -> {
+                        val prev = lastExecutedAction
+                        val prevSucceeded = prev != null && !lastExecutedOutcome.startsWith("Failed")
+                        if (prev != null && isEquivalentAction(prev, action)) {
+                            if (prevSucceeded && isIdempotentOneShot(action)) {
+                                val summary = "Completed: $lastExecutedOutcome"
+                                appendLog(step, "DONE", summary, StepStatus.OK, latency)
+                                overlayManager.clearAnnotations()
+                                setPhase(AgentPhase.Completed(summary), step, maxSteps)
+                                return
+                            }
+                            consecutiveRepeats += 1
+                            if (consecutiveRepeats >= 2) {
+                                if (prevSucceeded) {
+                                    val summary = "Task completed (stopped repeating ${action.actionName})."
+                                    appendLog(step, "DONE", summary, StepStatus.OK, latency)
+                                    overlayManager.clearAnnotations()
+                                    setPhase(AgentPhase.Completed(summary), step, maxSteps)
+                                } else {
+                                    finishWithError("Stopped repeating ${action.actionName}: $lastExecutedOutcome", step, maxSteps)
+                                }
+                                return
+                            }
+                        } else {
+                            consecutiveRepeats = 0
+                        }
+
                         setPhase(AgentPhase.Acting(step, action.actionName), step, maxSteps)
                         val outcome = executeAction(service, action)
+                        lastExecutedAction = action
+                        lastExecutedOutcome = outcome
                         val status = if (outcome.startsWith("Failed")) StepStatus.ERROR else StepStatus.OK
                         val detail = action.reason.ifBlank { action.compactSignature() }
                         appendLog(step, action.actionName.uppercase(), "$detail · $outcome", status, latency)
                         recordHistory(step, action.compactSignature(), outcome)
-                        interruptibleDelay(680L)
+                        interruptibleDelay(settleDelayMs(action))
                     }
                 }
             }
@@ -289,6 +338,62 @@ class AgentLoopController(
         } catch (_: CancellationException) {
         } catch (e: Exception) {
             finishWithError(e.message ?: "Unexpected agent error.", _currentStep.value, maxSteps)
+        }
+    }
+
+    private fun buildScreenFingerprint(pkg: String, nodes: List<com.example.model.ScreenNode>): String {
+        val summary = nodes.take(14).joinToString("|") { "${it.text}:${it.contentDescription}:${it.x},${it.y}" }
+        return "$pkg#${nodes.size}#$summary"
+    }
+
+    private fun isIdempotentOneShot(action: AgentAction): Boolean {
+        return when (action) {
+            is AgentAction.OpenApp,
+            is AgentAction.OpenUrl,
+            is AgentAction.WebSearch,
+            is AgentAction.OpenSettings,
+            is AgentAction.TakeScreenshot,
+            is AgentAction.SetClipboard,
+            is AgentAction.ShareText -> true
+            else -> false
+        }
+    }
+
+    private fun isEquivalentAction(a: AgentAction, b: AgentAction): Boolean {
+        if (a.compactSignature() == b.compactSignature()) return true
+        return when {
+            a is AgentAction.Tap && b is AgentAction.Tap ->
+                kotlin.math.abs(a.x - b.x) <= 32 && kotlin.math.abs(a.y - b.y) <= 32
+            a is AgentAction.DoubleTap && b is AgentAction.DoubleTap ->
+                kotlin.math.abs(a.x - b.x) <= 32 && kotlin.math.abs(a.y - b.y) <= 32
+            a is AgentAction.LongPress && b is AgentAction.LongPress ->
+                kotlin.math.abs(a.x - b.x) <= 32 && kotlin.math.abs(a.y - b.y) <= 32
+            a is AgentAction.OpenApp && b is AgentAction.OpenApp ->
+                a.target.equals(b.target, ignoreCase = true)
+            a is AgentAction.OpenUrl && b is AgentAction.OpenUrl ->
+                a.url.equals(b.url, ignoreCase = true)
+            a is AgentAction.OpenSettings && b is AgentAction.OpenSettings ->
+                a.section.equals(b.section, ignoreCase = true)
+            else -> false
+        }
+    }
+
+    private fun settleDelayMs(action: AgentAction): Long {
+        return when (action) {
+            is AgentAction.OpenApp,
+            is AgentAction.OpenUrl,
+            is AgentAction.WebSearch,
+            is AgentAction.OpenSettings -> 1350L
+            is AgentAction.TypeText,
+            is AgentAction.ClearText,
+            is AgentAction.SelectAll,
+            is AgentAction.CopySelection,
+            is AgentAction.PasteText,
+            is AgentAction.SetClipboard,
+            is AgentAction.AdjustVolume,
+            is AgentAction.TakeScreenshot,
+            is AgentAction.Annotate -> 450L
+            else -> 850L
         }
     }
 

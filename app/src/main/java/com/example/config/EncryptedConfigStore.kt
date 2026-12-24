@@ -29,20 +29,38 @@ class EncryptedConfigStore(context: Context) {
         val maxSteps = prefs.getInt(KEY_MAX_STEPS, AgentConfig.DEFAULT_MAX_STEPS)
             .coerceIn(AgentConfig.MIN_MAX_STEPS, AgentConfig.MAX_MAX_STEPS)
         val decryptedKey = decrypt(prefs.getString(KEY_API_KEY_ENC, null)).orEmpty()
-        val handsFreeMic = prefs.getBoolean(KEY_HANDS_FREE_MIC, false)
-        val speechLocaleTag = prefs.getString(KEY_SPEECH_LOCALE_TAG, "").orEmpty()
-        return AgentConfig(
+        val handsFreeMic = prefs.getBoolean(KEY_HANDS_FREE_MIC_V2, true)
+        val storedBaseUrl = prefs.getString(KEY_BASE_URL, "https://api.openai.com/v1").orEmpty()
+        val storedModel = prefs.getString(KEY_MODEL_NAME, "gpt-4o").orEmpty()
+        val wasVerified = prefs.getBoolean(KEY_VERIFIED, false)
+        val storedSig = prefs.getString(KEY_VERIFIED_SIG, "").orEmpty()
+        val migratedModel = if (storedModel.trim() == LEGACY_NVIDIA_MODEL) {
+            CURRENT_NVIDIA_MODEL
+        } else {
+            storedModel
+        }
+        val baseConfig = AgentConfig(
             providerFormat = format,
-            baseUrl = prefs.getString(KEY_BASE_URL, "https://api.openai.com/v1").orEmpty(),
+            baseUrl = storedBaseUrl,
             apiKey = decryptedKey,
-            modelName = prefs.getString(KEY_MODEL_NAME, "gpt-4o").orEmpty(),
+            modelName = migratedModel,
             perceptionMode = perception,
             maxSteps = maxSteps,
             handsFreeMic = handsFreeMic,
-            speechLocaleTag = speechLocaleTag,
-            isVerified = prefs.getBoolean(KEY_VERIFIED, false),
-            lastVerifiedSignature = prefs.getString(KEY_VERIFIED_SIG, "").orEmpty()
+            isVerified = wasVerified,
+            lastVerifiedSignature = storedSig
         )
+        return if (migratedModel != storedModel) {
+            val updated = if (wasVerified) {
+                baseConfig.copy(lastVerifiedSignature = baseConfig.credentialSignature())
+            } else {
+                baseConfig
+            }
+            save(updated)
+            updated
+        } else {
+            baseConfig
+        }
     }
 
     fun save(config: AgentConfig) {
@@ -57,8 +75,7 @@ class EncryptedConfigStore(context: Context) {
                 KEY_MAX_STEPS,
                 config.maxSteps.coerceIn(AgentConfig.MIN_MAX_STEPS, AgentConfig.MAX_MAX_STEPS)
             )
-            .putBoolean(KEY_HANDS_FREE_MIC, config.handsFreeMic)
-            .putString(KEY_SPEECH_LOCALE_TAG, config.speechLocaleTag.trim())
+            .putBoolean(KEY_HANDS_FREE_MIC_V2, config.handsFreeMic)
             .putBoolean(KEY_VERIFIED, config.isVerified)
             .putString(KEY_VERIFIED_SIG, config.lastVerifiedSignature)
             .apply()
@@ -141,9 +158,10 @@ class EncryptedConfigStore(context: Context) {
         private const val KEY_MODEL_NAME = "model_name"
         private const val KEY_PERCEPTION_MODE = "perception_mode"
         private const val KEY_MAX_STEPS = "max_steps"
-        private const val KEY_HANDS_FREE_MIC = "hands_free_mic"
-        private const val KEY_SPEECH_LOCALE_TAG = "speech_locale_tag"
+        private const val KEY_HANDS_FREE_MIC_V2 = "hands_free_mic_v2"
         private const val KEY_VERIFIED = "verified"
         private const val KEY_VERIFIED_SIG = "verified_sig"
+        private const val LEGACY_NVIDIA_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+        private const val CURRENT_NVIDIA_MODEL = "qwen/qwen4-35b-a3b"
     }
 }
