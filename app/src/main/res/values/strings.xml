@@ -81,4 +81,12 @@
     <string name="overlay_resume">Resume</string>
     <string name="overlay_stop">Stop</string>
     <string name="overlay_test_label">SkyPilot Guide Active</string>
+    <string name="settings_help_group">Help &amp; Feedback</string>
+    <string name="settings_help_desc">Have a bug report, feature idea, or need setup help? Reach out directly by email.</string>
+    <string name="settings_feedback_email">kumarsharma2580@gmail.com</string>
+    <string name="settings_send_email">Send Email</string>
+    <string name="settings_copy_email">Copy</string>
+    <string name="settings_email_subject">SkyPilot Feedback</string>
+    <string name="settings_email_copied">Email copied to clipboard</string>
+    <string name="settings_no_email_app">No email app found — address copied</string>
 </resources>
