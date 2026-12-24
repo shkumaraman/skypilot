@@ -52,11 +52,11 @@ class SkyPilotApp : Application() {
         )
         overlayManager = OverlayManager(
             context = this,
-            onOrbTap = { speechController.toggleListening() },
+            onOrbTap = { speechController.toggleContinuousListening() },
             onTogglePause = { agentController.togglePause() },
             onStop = { agentController.stop(hideOrb = false) },
             onCloseOrb = {
-                speechController.stopListening()
+                speechController.disableContinuousListening()
                 agentController.stop(hideOrb = true)
             },
             onConfirmApprove = { agentController.resolveConfirm(true) },
@@ -69,10 +69,14 @@ class SkyPilotApp : Application() {
         )
 
         appScope.launch {
-            combine(speechController.isListening, speechController.partialText) { listening, partial ->
-                listening to partial
-            }.collect { (listening, partial) ->
-                overlayManager.updateListening(listening, partial)
+            combine(
+                speechController.continuousMode,
+                speechController.isListening,
+                speechController.partialText
+            ) { continuous, listening, partial ->
+                Triple(continuous, listening, partial)
+            }.collect { (continuous, listening, partial) ->
+                overlayManager.updateListening(continuous, listening, partial)
             }
         }
     }
@@ -85,23 +89,32 @@ class SkyPilotApp : Application() {
     fun launchFloatingPilot(autoListen: Boolean) {
         overlayManager.show()
         if (autoListen) {
-            speechController.startListening()
+            speechController.enableContinuousListening()
         }
     }
 
     fun hideFloatingPilot() {
-        speechController.stopListening()
+        speechController.disableContinuousListening()
         agentController.stop(hideOrb = true)
     }
 
     private fun handleVoiceCommand(spoken: String) {
         val cleaned = spoken.trim()
         if (cleaned.isEmpty()) return
+        val normalized = cleaned.lowercase()
+        if (agentController.phase.value.isActive && normalized in STOP_PHRASES) {
+            agentController.stop(hideOrb = false)
+            return
+        }
         _lastSpokenCommand.value = cleaned
         if (agentController.phase.value.isActive) {
             agentController.submitBargeIn(cleaned)
         } else {
             agentController.start(cleaned)
         }
+    }
+
+    companion object {
+        private val STOP_PHRASES = setOf("stop", "ruko", "band karo", "cancel")
     }
 }

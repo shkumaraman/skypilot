@@ -73,6 +73,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+        viewModelScope.launch {
+            ScreenCaptureService.isCapturing.collect { capturing ->
+                _permissions.update { it.copy(mediaProjectionReady = capturing) }
+            }
+        }
     }
 
     fun selectTab(tab: AppTab) {
@@ -211,7 +216,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearLogs() = app.agentController.clearLogs()
 
-    fun toggleMic() = app.speechController.toggleListening()
+    fun toggleMic() = app.speechController.toggleContinuousListening()
 
     fun clearSpeechError() = app.speechController.clearError()
 

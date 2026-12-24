@@ -56,6 +56,7 @@ class OverlayManager(
     private var currentPhase: AgentPhase = AgentPhase.Idle
     private var currentStep: Int = 0
     private var currentMaxSteps: Int = 20
+    private var continuousMic: Boolean = false
     private var listeningNow: Boolean = false
     private var listeningText: String = ""
     private var attached = false
@@ -145,8 +146,9 @@ class OverlayManager(
         }
     }
 
-    fun updateListening(isListening: Boolean, partialText: String) {
+    fun updateListening(continuousMode: Boolean, isListening: Boolean, partialText: String) {
         mainHandler.post {
+            continuousMic = continuousMode
             listeningNow = isListening
             listeningText = partialText
             if (attached) renderState()
@@ -158,27 +160,30 @@ class OverlayManager(
             listeningNow -> AMBER
             currentPhase is AgentPhase.Thinking || currentPhase is AgentPhase.Acting -> BLUE
             currentPhase is AgentPhase.Paused || currentPhase is AgentPhase.AwaitingConfirm -> AMBER_DARK
+            continuousMic -> AMBER
             currentPhase is AgentPhase.Completed -> EMERALD
             currentPhase is AgentPhase.Error -> CRIMSON
             else -> BORDER
         }
-        orbBg?.setStroke(dp(if (listeningNow || currentPhase.isActive) 3 else 2), ringColor)
+        orbBg?.setStroke(dp(if (listeningNow || continuousMic || currentPhase.isActive) 3 else 2), ringColor)
 
-        val showPill = listeningNow || currentPhase.isActive || currentPhase is AgentPhase.Error || currentPhase is AgentPhase.Completed
+        val showPill = listeningNow || continuousMic || currentPhase.isActive || currentPhase is AgentPhase.Error || currentPhase is AgentPhase.Completed
         statusPill?.visibility = if (showPill) View.VISIBLE else View.GONE
 
         statusText?.text = when {
-            listeningNow -> listeningText.ifBlank { "Listening…" }
+            listeningNow && listeningText.isNotBlank() -> listeningText
             currentPhase is AgentPhase.Thinking -> "S$currentStep/$currentMaxSteps · Thinking"
             currentPhase is AgentPhase.Acting -> "S$currentStep/$currentMaxSteps · ${(currentPhase as AgentPhase.Acting).label}"
             currentPhase is AgentPhase.Paused -> "Paused"
             currentPhase is AgentPhase.AwaitingConfirm -> "Confirm"
-            currentPhase is AgentPhase.Completed -> "Done · Tap icon to speak"
+            listeningNow -> "Hands-free · Listening…"
+            continuousMic -> "Mic on · Speak anytime"
+            currentPhase is AgentPhase.Completed -> "Done · Tap icon for mic"
             currentPhase is AgentPhase.Error -> "Tap icon to retry"
-            else -> "Tap to speak"
+            else -> "Mic muted"
         }
 
-        val showControls = currentPhase.isActive && !listeningNow
+        val showControls = currentPhase.isActive && listeningText.isBlank()
         pauseButton?.visibility = if (showControls) View.VISIBLE else View.GONE
         stopButton?.visibility = if (showControls) View.VISIBLE else View.GONE
         pauseButton?.text = if (currentPhase is AgentPhase.Paused) {
