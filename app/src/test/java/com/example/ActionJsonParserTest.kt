@@ -73,6 +73,50 @@ class ActionJsonParserTest {
 
         val done = (ActionJsonParser.parse("""{"action":"done","summary":"All set"}""", 1080, 2400) as ParseResult.Success).action as AgentAction.Done
         assertEquals("All set", done.summary)
+
+        val doubleTap = (ActionJsonParser.parse("""{"action":"double_tap","x":540,"y":1200,"reason":"Like reel"}""", 1080, 2400) as ParseResult.Success).action as AgentAction.DoubleTap
+        assertEquals(540, doubleTap.x)
+
+        val drag = (ActionJsonParser.parse("""{"action":"drag","x1":200,"y1":1400,"x2":800,"y2":1400,"hold_ms":400}""", 1080, 2400) as ParseResult.Success).action as AgentAction.Drag
+        assertEquals(400L, drag.holdMs)
+
+        val pinch = (ActionJsonParser.parse("""{"action":"pinch_zoom","x":540,"y":1000,"direction":"in","span":420}""", 1080, 2400) as ParseResult.Success).action as AgentAction.PinchZoom
+        assertTrue(pinch.zoomIn)
+        assertEquals(420, pinch.spanPx)
+
+        val draw = (ActionJsonParser.parse("""{"action":"draw_path","points":[{"x":100,"y":200},{"x":400,"y":200},{"x":250,"y":500}]}""", 1080, 2400) as ParseResult.Success).action as AgentAction.DrawPath
+        assertEquals(3, draw.points.size)
+
+        val openUrl = (ActionJsonParser.parse("""{"action":"open_url","url":"google.com"}""", 1080, 2400) as ParseResult.Success).action as AgentAction.OpenUrl
+        assertEquals("https://google.com", openUrl.url)
+
+        val search = (ActionJsonParser.parse("""{"action":"web_search","query":"skypilot android"}""", 1080, 2400) as ParseResult.Success).action as AgentAction.WebSearch
+        assertEquals("skypilot android", search.query)
+
+        assertTrue((ActionJsonParser.parse("""{"action":"press_enter"}""", 1080, 2400) as ParseResult.Success).action is AgentAction.PressEnter)
+        assertTrue((ActionJsonParser.parse("""{"action":"notifications"}""", 1080, 2400) as ParseResult.Success).action is AgentAction.OpenNotifications)
+        assertTrue((ActionJsonParser.parse("""{"action":"quick_settings"}""", 1080, 2400) as ParseResult.Success).action is AgentAction.OpenQuickSettings)
+        assertTrue((ActionJsonParser.parse("""{"action":"take_screenshot"}""", 1080, 2400) as ParseResult.Success).action is AgentAction.TakeScreenshot)
+
+        val clip = (ActionJsonParser.parse("""{"action":"clipboard_set","text":"hi"}""", 1080, 2400) as ParseResult.Success).action as AgentAction.SetClipboard
+        assertEquals("hi", clip.text)
+
+        val settings = (ActionJsonParser.parse("""{"action":"open_settings","section":"WIFI"}""", 1080, 2400) as ParseResult.Success).action as AgentAction.OpenSettings
+        assertEquals("wifi", settings.section)
+
+        val wait = (ActionJsonParser.parse("""{"action":"wait","ms":900}""", 1080, 2400) as ParseResult.Success).action as AgentAction.Wait
+        assertEquals(900L, wait.ms)
+
+        assertTrue((ActionJsonParser.parse("""{"action":"copy_selection"}""", 1080, 2400) as ParseResult.Success).action is AgentAction.CopySelection)
+        assertTrue((ActionJsonParser.parse("""{"action":"paste"}""", 1080, 2400) as ParseResult.Success).action is AgentAction.PasteText)
+        assertTrue((ActionJsonParser.parse("""{"action":"clear_text"}""", 1080, 2400) as ParseResult.Success).action is AgentAction.ClearText)
+        assertTrue((ActionJsonParser.parse("""{"action":"select_all"}""", 1080, 2400) as ParseResult.Success).action is AgentAction.SelectAll)
+
+        val share = (ActionJsonParser.parse("""{"action":"share_text","text":"Check this"}""", 1080, 2400) as ParseResult.Success).action as AgentAction.ShareText
+        assertEquals("Check this", share.text)
+
+        val vol = (ActionJsonParser.parse("""{"action":"volume","direction":"UP"}""", 1080, 2400) as ParseResult.Success).action as AgentAction.AdjustVolume
+        assertEquals("up", vol.direction)
     }
 
     @Test

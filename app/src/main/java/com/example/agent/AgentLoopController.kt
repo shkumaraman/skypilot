@@ -301,6 +301,16 @@ class AgentLoopController(
                 )
                 if (service.tap(action.x, action.y)) "ok" else "Failed tap"
             }
+            is AgentAction.DoubleTap -> {
+                overlayManager.showVisual(
+                    OverlayVisual.DoubleTapRing(
+                        id = idSeq.getAndIncrement(),
+                        x = action.x.toFloat(),
+                        y = action.y.toFloat()
+                    )
+                )
+                if (service.doubleTap(action.x, action.y)) "double tapped" else "Failed double tap"
+            }
             is AgentAction.LongPress -> {
                 overlayManager.showVisual(
                     OverlayVisual.TapRing(
@@ -324,6 +334,43 @@ class AgentLoopController(
                 )
                 if (service.swipe(action.x1, action.y1, action.x2, action.y2)) "ok" else "Failed swipe"
             }
+            is AgentAction.Drag -> {
+                overlayManager.showVisual(
+                    OverlayVisual.SwipeTrail(
+                        id = idSeq.getAndIncrement(),
+                        x1 = action.x1.toFloat(),
+                        y1 = action.y1.toFloat(),
+                        x2 = action.x2.toFloat(),
+                        y2 = action.y2.toFloat()
+                    )
+                )
+                if (service.drag(action.x1, action.y1, action.x2, action.y2, action.holdMs)) "dragged" else "Failed drag"
+            }
+            is AgentAction.PinchZoom -> {
+                overlayManager.showVisual(
+                    OverlayVisual.PinchRing(
+                        id = idSeq.getAndIncrement(),
+                        x = action.x.toFloat(),
+                        y = action.y.toFloat(),
+                        zoomIn = action.zoomIn,
+                        spanPx = action.spanPx.toFloat()
+                    )
+                )
+                if (service.pinchZoom(action.x, action.y, action.zoomIn, action.spanPx)) {
+                    if (action.zoomIn) "zoomed in" else "zoomed out"
+                } else {
+                    "Failed pinch zoom"
+                }
+            }
+            is AgentAction.DrawPath -> {
+                overlayManager.showVisual(
+                    OverlayVisual.DrawTrail(
+                        id = idSeq.getAndIncrement(),
+                        points = action.points
+                    )
+                )
+                if (service.drawPath(action.points, action.durationMs)) "drew ${action.points.size} pts" else "Failed draw path"
+            }
             is AgentAction.TypeText -> {
                 if (service.typeText(action.text)) "typed" else "Failed: no editable field"
             }
@@ -333,6 +380,24 @@ class AgentLoopController(
             is AgentAction.Back -> if (service.pressBack()) "ok" else "Failed back"
             is AgentAction.Home -> if (service.pressHome()) "ok" else "Failed home"
             is AgentAction.Recents -> if (service.pressRecents()) "ok" else "Failed recents"
+            is AgentAction.OpenNotifications -> if (service.openNotifications()) "opened notifications" else "Failed notifications"
+            is AgentAction.OpenQuickSettings -> if (service.openQuickSettings()) "opened quick settings" else "Failed quick settings"
+            is AgentAction.TakeScreenshot -> if (service.takeScreenshotAction()) "screenshot taken" else "Failed screenshot"
+            is AgentAction.PressEnter -> if (service.pressEnter()) "entered" else "Failed enter"
+            is AgentAction.SetClipboard -> if (service.setClipboard(action.text)) "copied" else "Failed clipboard"
+            is AgentAction.CopySelection -> if (service.copySelection()) "copied selection" else "Failed copy"
+            is AgentAction.PasteText -> if (service.pasteText()) "pasted" else "Failed paste"
+            is AgentAction.ClearText -> if (service.clearText()) "cleared text" else "Failed clear"
+            is AgentAction.SelectAll -> if (service.selectAll()) "selected all" else "Failed select all"
+            is AgentAction.ShareText -> if (service.shareText(action.text)) "opened share sheet" else "Failed share"
+            is AgentAction.AdjustVolume -> if (service.adjustVolume(action.direction)) "volume ${action.direction}" else "Failed volume"
+            is AgentAction.OpenUrl -> if (service.openUrl(action.url)) "opened url" else "Failed open url"
+            is AgentAction.WebSearch -> if (service.webSearch(action.query)) "searching web" else "Failed web search"
+            is AgentAction.OpenSettings -> if (service.openSettings(action.section)) "opened ${action.section} settings" else "Failed settings"
+            is AgentAction.Wait -> {
+                interruptibleDelay(action.ms)
+                "waited ${action.ms}ms"
+            }
             is AgentAction.OpenApp -> {
                 if (service.openApp(action.target)) "opened ${action.target}" else "Failed: app not found"
             }

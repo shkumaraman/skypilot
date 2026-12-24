@@ -2,6 +2,7 @@ package com.example.network
 
 import com.example.model.AgentAction
 import com.example.model.AnnotationShape
+import com.example.model.ScreenPoint
 import com.example.model.ScrollDirection
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
@@ -39,6 +40,11 @@ object ActionJsonParser {
                 val y = readInt(map["y"]) ?: return ParseResult.Failure("tap requires numeric 'y'.")
                 ParseResult.Success(AgentAction.Tap(x.coerceIn(0, maxW), y.coerceIn(0, maxH), reason))
             }
+            "double_tap" -> {
+                val x = readInt(map["x"]) ?: return ParseResult.Failure("double_tap requires numeric 'x'.")
+                val y = readInt(map["y"]) ?: return ParseResult.Failure("double_tap requires numeric 'y'.")
+                ParseResult.Success(AgentAction.DoubleTap(x.coerceIn(0, maxW), y.coerceIn(0, maxH), reason))
+            }
             "long_press" -> {
                 val x = readInt(map["x"]) ?: return ParseResult.Failure("long_press requires numeric 'x'.")
                 val y = readInt(map["y"]) ?: return ParseResult.Failure("long_press requires numeric 'y'.")
@@ -58,6 +64,68 @@ object ActionJsonParser {
                         reason
                     )
                 )
+            }
+            "drag" -> {
+                val x1 = readInt(map["x1"]) ?: return ParseResult.Failure("drag requires numeric 'x1'.")
+                val y1 = readInt(map["y1"]) ?: return ParseResult.Failure("drag requires numeric 'y1'.")
+                val x2 = readInt(map["x2"]) ?: return ParseResult.Failure("drag requires numeric 'x2'.")
+                val y2 = readInt(map["y2"]) ?: return ParseResult.Failure("drag requires numeric 'y2'.")
+                val holdMs = (readInt(map["hold_ms"]) ?: 350).toLong().coerceIn(80L, 1200L)
+                ParseResult.Success(
+                    AgentAction.Drag(
+                        x1.coerceIn(0, maxW),
+                        y1.coerceIn(0, maxH),
+                        x2.coerceIn(0, maxW),
+                        y2.coerceIn(0, maxH),
+                        holdMs,
+                        reason
+                    )
+                )
+            }
+            "pinch_zoom" -> {
+                val x = readInt(map["x"]) ?: (maxW / 2)
+                val y = readInt(map["y"]) ?: (maxH / 2)
+                val rawDir = (map["direction"] ?: map["mode"])?.toString()?.trim()?.lowercase().orEmpty()
+                val zoomIn = when (rawDir) {
+                    "in", "zoom_in", "expand", "spread" -> true
+                    "out", "zoom_out", "shrink", "pinch" -> false
+                    else -> return ParseResult.Failure("pinch_zoom requires direction 'in' or 'out'.")
+                }
+                val spanPx = (readInt(map["span"]) ?: 360).coerceIn(120, (minOf(maxW, maxH) * 0.85f).toInt().coerceAtLeast(160))
+                ParseResult.Success(
+                    AgentAction.PinchZoom(
+                        x.coerceIn(0, maxW),
+                        y.coerceIn(0, maxH),
+                        zoomIn,
+                        spanPx,
+                        reason
+                    )
+                )
+            }
+            "draw_path" -> {
+                val rawPoints = map["points"] as? List<*>
+                    ?: return ParseResult.Failure("draw_path requires 'points' array.")
+                val points = rawPoints.mapNotNull { entry ->
+                    when (entry) {
+                        is Map<*, *> -> {
+                            val px = readInt(entry["x"]) ?: return@mapNotNull null
+                            val py = readInt(entry["y"]) ?: return@mapNotNull null
+                            ScreenPoint(px.coerceIn(0, maxW), py.coerceIn(0, maxH))
+                        }
+                        is List<*> -> {
+                            if (entry.size < 2) return@mapNotNull null
+                            val px = readInt(entry[0]) ?: return@mapNotNull null
+                            val py = readInt(entry[1]) ?: return@mapNotNull null
+                            ScreenPoint(px.coerceIn(0, maxW), py.coerceIn(0, maxH))
+                        }
+                        else -> null
+                    }
+                }.take(60)
+                if (points.size < 2) {
+                    return ParseResult.Failure("draw_path requires at least 2 valid points.")
+                }
+                val durationMs = (readInt(map["duration_ms"]) ?: 700).toLong().coerceIn(200L, 2500L)
+                ParseResult.Success(AgentAction.DrawPath(points, durationMs, reason))
             }
             "type" -> {
                 val text = map["text"]?.toString()
@@ -83,6 +151,66 @@ object ActionJsonParser {
                 } else {
                     ParseResult.Success(AgentAction.OpenApp(target, reason))
                 }
+            }
+            "open_url" -> {
+                val rawUrl = (map["url"] ?: map["link"] ?: map["target"])?.toString()?.trim().orEmpty()
+                if (rawUrl.isEmpty()) {
+                    ParseResult.Failure("open_url requires 'url'.")
+                } else {
+                    val normalized = when {
+                        rawUrl.startsWith("http://", ignoreCase = true) -> rawUrl
+                        rawUrl.startsWith("https://", ignoreCase = true) -> rawUrl
+                        else -> "https://$rawUrl"
+                    }
+                    ParseResult.Success(AgentAction.OpenUrl(normalized, reason))
+                }
+            }
+            "web_search" -> {
+                val query = (map["query"] ?: map["text"] ?: map["q"])?.toString()?.trim().orEmpty()
+                if (query.isEmpty()) {
+                    ParseResult.Failure("web_search requires 'query'.")
+                } else {
+                    ParseResult.Success(AgentAction.WebSearch(query, reason))
+                }
+            }
+            "press_enter" -> ParseResult.Success(AgentAction.PressEnter(reason))
+            "clipboard_set" -> {
+                val text = map["text"]?.toString()
+                    ?: return ParseResult.Failure("clipboard_set requires 'text'.")
+                ParseResult.Success(AgentAction.SetClipboard(text, reason))
+            }
+            "copy_selection", "copy" -> ParseResult.Success(AgentAction.CopySelection(reason))
+            "paste" -> ParseResult.Success(AgentAction.PasteText(reason))
+            "clear_text", "clear" -> ParseResult.Success(AgentAction.ClearText(reason))
+            "select_all" -> ParseResult.Success(AgentAction.SelectAll(reason))
+            "share_text", "share" -> {
+                val text = map["text"]?.toString()?.trim().orEmpty()
+                if (text.isEmpty()) {
+                    ParseResult.Failure("share_text requires 'text'.")
+                } else {
+                    ParseResult.Success(AgentAction.ShareText(text, reason))
+                }
+            }
+            "volume" -> {
+                val dir = (map["direction"] ?: map["mode"])?.toString()?.trim()?.lowercase().orEmpty()
+                if (dir !in setOf("up", "down", "mute")) {
+                    ParseResult.Failure("volume requires direction 'up', 'down', or 'mute'.")
+                } else {
+                    ParseResult.Success(AgentAction.AdjustVolume(dir, reason))
+                }
+            }
+            "open_settings" -> {
+                val section = (map["section"] ?: map["page"] ?: map["name"])?.toString()?.trim()?.lowercase()
+                    .orEmpty()
+                    .ifEmpty { "main" }
+                ParseResult.Success(AgentAction.OpenSettings(section, reason))
+            }
+            "notifications" -> ParseResult.Success(AgentAction.OpenNotifications(reason))
+            "quick_settings" -> ParseResult.Success(AgentAction.OpenQuickSettings(reason))
+            "take_screenshot" -> ParseResult.Success(AgentAction.TakeScreenshot(reason))
+            "wait" -> {
+                val ms = (readInt(map["ms"]) ?: 1200).toLong().coerceIn(200L, 5000L)
+                ParseResult.Success(AgentAction.Wait(ms, reason))
             }
             "annotate" -> {
                 val x = readInt(map["x"]) ?: return ParseResult.Failure("annotate requires numeric 'x'.")

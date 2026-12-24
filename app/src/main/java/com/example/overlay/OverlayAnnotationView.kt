@@ -87,6 +87,9 @@ class OverlayAnnotationView(context: Context) : View(context) {
             needsNextFrame = true
             when (visual) {
                 is OverlayVisual.TapRing -> drawTapRing(canvas, visual, progress)
+                is OverlayVisual.DoubleTapRing -> drawDoubleTapRing(canvas, visual, progress)
+                is OverlayVisual.PinchRing -> drawPinchRing(canvas, visual, progress)
+                is OverlayVisual.DrawTrail -> drawFreehandTrail(canvas, visual, progress)
                 is OverlayVisual.SwipeTrail -> drawSwipeTrail(canvas, visual, progress)
                 is OverlayVisual.GuideMarker -> drawGuideMarker(canvas, visual, progress)
             }
@@ -116,6 +119,70 @@ class OverlayAnnotationView(context: Context) : View(context) {
         ringPaint.strokeWidth = 2f * density
         ringPaint.alpha = (alpha * 0.8f).toInt()
         canvas.drawCircle(visual.x, visual.y, r2, ringPaint)
+    }
+
+    private fun drawDoubleTapRing(canvas: Canvas, visual: OverlayVisual.DoubleTapRing, progress: Float) {
+        val alpha = ((1f - progress) * 255).toInt().coerceIn(0, 255)
+        val r1 = 16f * density + 58f * density * progress
+        val p2 = (progress - 0.18f).coerceIn(0f, 1f)
+        val r2 = 14f * density + 48f * density * p2
+        ringPaint.color = AMBER
+        ringPaint.strokeWidth = 3f * density
+        ringPaint.alpha = alpha
+        canvas.drawCircle(visual.x, visual.y, r1, ringPaint)
+        if (p2 > 0f) {
+            ringPaint.color = BRAND_BLUE
+            ringPaint.alpha = ((1f - p2) * 230).toInt().coerceIn(0, 255)
+            canvas.drawCircle(visual.x, visual.y, r2, ringPaint)
+        }
+    }
+
+    private fun drawPinchRing(canvas: Canvas, visual: OverlayVisual.PinchRing, progress: Float) {
+        val alpha = ((1f - progress) * 255).toInt().coerceIn(0, 255)
+        val maxSpan = visual.spanPx * 0.45f
+        val start = if (visual.zoomIn) 22f * density else maxSpan
+        val end = if (visual.zoomIn) maxSpan else 22f * density
+        val dist = start + (end - start) * progress
+        val dx = dist * 0.707f
+        val dy = dist * 0.707f
+        val p1x = visual.x - dx
+        val p1y = visual.y + dy
+        val p2x = visual.x + dx
+        val p2y = visual.y - dy
+
+        swipePaint.shader = null
+        swipePaint.color = BRAND_BLUE
+        swipePaint.strokeWidth = 3f * density
+        swipePaint.alpha = (alpha * 0.75f).toInt()
+        canvas.drawLine(p1x, p1y, p2x, p2y, swipePaint)
+
+        fillGlowPaint.color = BRAND_BLUE
+        fillGlowPaint.alpha = alpha
+        canvas.drawCircle(p1x, p1y, 8f * density, fillGlowPaint)
+        canvas.drawCircle(p2x, p2y, 8f * density, fillGlowPaint)
+
+        ringPaint.color = AMBER
+        ringPaint.strokeWidth = 2.2f * density
+        ringPaint.alpha = alpha
+        canvas.drawCircle(p1x, p1y, 16f * density, ringPaint)
+        canvas.drawCircle(p2x, p2y, 16f * density, ringPaint)
+    }
+
+    private fun drawFreehandTrail(canvas: Canvas, visual: OverlayVisual.DrawTrail, progress: Float) {
+        if (visual.points.size < 2) return
+        val alpha = ((1f - progress) * 255).toInt().coerceIn(0, 255)
+        val drawCount = ((visual.points.size * (progress * 2f)).toInt()).coerceIn(2, visual.points.size)
+        val path = Path().apply {
+            moveTo(visual.points[0].x.toFloat(), visual.points[0].y.toFloat())
+            for (i in 1 until drawCount) {
+                lineTo(visual.points[i].x.toFloat(), visual.points[i].y.toFloat())
+            }
+        }
+        swipePaint.shader = null
+        swipePaint.color = AMBER
+        swipePaint.strokeWidth = 4.5f * density
+        swipePaint.alpha = alpha
+        canvas.drawPath(path, swipePaint)
     }
 
     private fun drawSwipeTrail(canvas: Canvas, visual: OverlayVisual.SwipeTrail, progress: Float) {

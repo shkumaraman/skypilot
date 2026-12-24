@@ -51,7 +51,7 @@ data class EndpointPreset(
                 label = "NVIDIA",
                 format = ProviderFormat.OPENAI_COMPATIBLE,
                 baseUrl = "https://integrate.api.nvidia.com/v1",
-                modelName = "moonshotai/kimi-k3.1-pro"
+                modelName = "nvidia/nemotron-3.5-super-vl-120b-a12b"
             ),
             EndpointPreset(
                 id = "local",
@@ -104,6 +104,11 @@ data class ScreenNode(
     val y: Int
 )
 
+data class ScreenPoint(
+    val x: Int,
+    val y: Int
+)
+
 enum class ScrollDirection(val wireName: String) {
     UP("up"),
     DOWN("down"),
@@ -149,6 +154,10 @@ sealed class AgentAction {
         override val actionName: String = "tap"
     }
 
+    data class DoubleTap(val x: Int, val y: Int, override val reason: String = "") : AgentAction() {
+        override val actionName: String = "double_tap"
+    }
+
     data class LongPress(val x: Int, val y: Int, override val reason: String = "") : AgentAction() {
         override val actionName: String = "long_press"
     }
@@ -161,6 +170,35 @@ sealed class AgentAction {
         override val reason: String = ""
     ) : AgentAction() {
         override val actionName: String = "swipe"
+    }
+
+    data class Drag(
+        val x1: Int,
+        val y1: Int,
+        val x2: Int,
+        val y2: Int,
+        val holdMs: Long = 350L,
+        override val reason: String = ""
+    ) : AgentAction() {
+        override val actionName: String = "drag"
+    }
+
+    data class PinchZoom(
+        val x: Int,
+        val y: Int,
+        val zoomIn: Boolean,
+        val spanPx: Int = 360,
+        override val reason: String = ""
+    ) : AgentAction() {
+        override val actionName: String = "pinch_zoom"
+    }
+
+    data class DrawPath(
+        val points: List<ScreenPoint>,
+        val durationMs: Long = 700L,
+        override val reason: String = ""
+    ) : AgentAction() {
+        override val actionName: String = "draw_path"
     }
 
     data class TypeText(val text: String, override val reason: String = "") : AgentAction() {
@@ -187,6 +225,66 @@ sealed class AgentAction {
         override val actionName: String = "open_app"
     }
 
+    data class OpenUrl(val url: String, override val reason: String = "") : AgentAction() {
+        override val actionName: String = "open_url"
+    }
+
+    data class WebSearch(val query: String, override val reason: String = "") : AgentAction() {
+        override val actionName: String = "web_search"
+    }
+
+    data class PressEnter(override val reason: String = "") : AgentAction() {
+        override val actionName: String = "press_enter"
+    }
+
+    data class SetClipboard(val text: String, override val reason: String = "") : AgentAction() {
+        override val actionName: String = "clipboard_set"
+    }
+
+    data class CopySelection(override val reason: String = "") : AgentAction() {
+        override val actionName: String = "copy_selection"
+    }
+
+    data class PasteText(override val reason: String = "") : AgentAction() {
+        override val actionName: String = "paste"
+    }
+
+    data class ClearText(override val reason: String = "") : AgentAction() {
+        override val actionName: String = "clear_text"
+    }
+
+    data class SelectAll(override val reason: String = "") : AgentAction() {
+        override val actionName: String = "select_all"
+    }
+
+    data class ShareText(val text: String, override val reason: String = "") : AgentAction() {
+        override val actionName: String = "share_text"
+    }
+
+    data class AdjustVolume(val direction: String, override val reason: String = "") : AgentAction() {
+        override val actionName: String = "volume"
+    }
+
+    data class OpenSettings(val section: String, override val reason: String = "") : AgentAction() {
+        override val actionName: String = "open_settings"
+    }
+
+    data class OpenNotifications(override val reason: String = "") : AgentAction() {
+        override val actionName: String = "notifications"
+    }
+
+    data class OpenQuickSettings(override val reason: String = "") : AgentAction() {
+        override val actionName: String = "quick_settings"
+    }
+
+    data class TakeScreenshot(override val reason: String = "") : AgentAction() {
+        override val actionName: String = "take_screenshot"
+    }
+
+    data class Wait(val ms: Long, override val reason: String = "") : AgentAction() {
+        override val actionName: String = "wait"
+    }
+
     data class Annotate(
         val x: Int,
         val y: Int,
@@ -209,14 +307,33 @@ sealed class AgentAction {
     fun compactSignature(): String {
         return when (this) {
             is Tap -> "tap($x,$y)"
+            is DoubleTap -> "double_tap($x,$y)"
             is LongPress -> "long_press($x,$y)"
             is Swipe -> "swipe($x1,$y1->$x2,$y2)"
+            is Drag -> "drag($x1,$y1->$x2,$y2)"
+            is PinchZoom -> "pinch_zoom($x,$y,${if (zoomIn) "in" else "out"})"
+            is DrawPath -> "draw_path(${points.size}pts)"
             is TypeText -> "type(\"${text.take(24)}\")"
             is Scroll -> "scroll(${direction.wireName})"
             is Back -> "back()"
             is Home -> "home()"
             is Recents -> "recents()"
             is OpenApp -> "open_app($target)"
+            is OpenUrl -> "open_url(${url.take(28)})"
+            is WebSearch -> "web_search(\"${query.take(24)}\")"
+            is PressEnter -> "press_enter()"
+            is SetClipboard -> "clipboard_set(\"${text.take(20)}\")"
+            is CopySelection -> "copy_selection()"
+            is PasteText -> "paste()"
+            is ClearText -> "clear_text()"
+            is SelectAll -> "select_all()"
+            is ShareText -> "share_text(\"${text.take(20)}\")"
+            is AdjustVolume -> "volume($direction)"
+            is OpenSettings -> "open_settings($section)"
+            is OpenNotifications -> "notifications()"
+            is OpenQuickSettings -> "quick_settings()"
+            is TakeScreenshot -> "take_screenshot()"
+            is Wait -> "wait(${ms}ms)"
             is Annotate -> "annotate($x,$y,${shape.wireName},\"${label.take(20)}\")"
             is AskConfirm -> "ask_confirm(\"${reason.take(24)}\")"
             is Done -> "done(\"${summary.take(24)}\")"
@@ -262,6 +379,31 @@ sealed class OverlayVisual {
         val isLongPress: Boolean = false,
         override val createdAtMs: Long = System.currentTimeMillis(),
         override val durationMs: Long = 750L
+    ) : OverlayVisual()
+
+    data class DoubleTapRing(
+        override val id: Long,
+        val x: Float,
+        val y: Float,
+        override val createdAtMs: Long = System.currentTimeMillis(),
+        override val durationMs: Long = 850L
+    ) : OverlayVisual()
+
+    data class PinchRing(
+        override val id: Long,
+        val x: Float,
+        val y: Float,
+        val zoomIn: Boolean,
+        val spanPx: Float = 260f,
+        override val createdAtMs: Long = System.currentTimeMillis(),
+        override val durationMs: Long = 900L
+    ) : OverlayVisual()
+
+    data class DrawTrail(
+        override val id: Long,
+        val points: List<ScreenPoint>,
+        override val createdAtMs: Long = System.currentTimeMillis(),
+        override val durationMs: Long = 1400L
     ) : OverlayVisual()
 
     data class SwipeTrail(

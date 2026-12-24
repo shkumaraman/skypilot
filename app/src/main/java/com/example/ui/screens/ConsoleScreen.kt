@@ -1,9 +1,8 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.slideInVertically
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -28,10 +27,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Mic
@@ -40,10 +41,12 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -56,7 +59,6 @@ import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.SuggestionChipDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
@@ -64,11 +66,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.AgentConfig
 import com.example.model.AgentPhase
@@ -81,7 +90,6 @@ import com.example.ui.components.StudioSectionCard
 import com.example.ui.components.TelemetryPill
 import com.example.ui.theme.AmberSoft
 import com.example.ui.theme.BrandAmber
-import com.example.ui.theme.BrandAmberSoft
 import com.example.ui.theme.BrandBlue
 import com.example.ui.theme.BrandBlueSoft
 import com.example.ui.theme.CoralCrimson
@@ -120,19 +128,11 @@ fun ConsoleScreen(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val listState = rememberLazyListState()
-    LaunchedEffect(logs.size) {
-        if (logs.isNotEmpty()) {
-            listState.animateScrollToItem(logs.lastIndex)
-        }
-    }
-
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
     ) {
         LazyColumn(
-            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 680.dp),
@@ -225,50 +225,10 @@ fun ConsoleScreen(
             }
 
             item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = stringResource(R.string.console_step_log_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    if (logs.isNotEmpty()) {
-                        TextButton(
-                            onClick = onClearLogs,
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("clear_logs_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.DeleteSweep,
-                                contentDescription = stringResource(R.string.console_clear_log),
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(text = stringResource(R.string.console_clear_log))
-                        }
-                    }
-                }
-            }
-
-            if (logs.isEmpty()) {
-                item {
-                    EmptyLogCard()
-                }
-            } else {
-                items(items = logs, key = { it.id }) { entry ->
-                    AnimatedVisibility(
-                        visible = true,
-                        enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { it / 3 }
-                    ) {
-                        StepLogRow(entry = entry)
-                    }
-                }
+                TerminalLogBox(
+                    logs = logs,
+                    onClearLogs = onClearLogs
+                )
             }
 
             item {
@@ -771,97 +731,174 @@ private fun StatusResultBanner(
 }
 
 @Composable
-private fun EmptyLogCard() {
-    StudioSectionCard {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 18.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Image(
-                painter = painterResource(R.drawable.skypilot_logo),
-                contentDescription = null,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.size(44.dp)
-            )
-            Text(
-                text = stringResource(R.string.console_empty_title),
-                style = MaterialTheme.typography.titleMedium,
-                color = InkPrimary
-            )
-            Text(
-                text = stringResource(R.string.console_empty_body),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
+private fun TerminalLogBox(
+    logs: List<StepLogEntry>,
+    onClearLogs: () -> Unit
+) {
+    val context = LocalContext.current
+    val terminalListState = rememberLazyListState()
 
-@Composable
-private fun StepLogRow(entry: StepLogEntry) {
-    val (accent, container) = when (entry.status) {
-        StepStatus.OK -> if (entry.isBargeIn) SignalAmber to AmberSoft else MintEmerald to EmeraldSoft
-        StepStatus.ERROR -> CoralCrimson to CrimsonSoft
-        StepStatus.AWAITING_CONFIRM -> SignalAmber to AmberSoft
-        StepStatus.EXECUTING, StepStatus.THINKING -> BrandBlue to BrandBlueSoft
-        StepStatus.SKIPPED -> BrandAmber to BrandAmberSoft
+    LaunchedEffect(logs.size) {
+        if (logs.isNotEmpty()) {
+            terminalListState.animateScrollToItem(logs.lastIndex)
+        }
     }
 
     Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = PureWhite,
-        border = BorderStroke(
-            1.dp,
-            if (entry.isBargeIn) SignalAmber.copy(alpha = 0.6f)
-            else MaterialTheme.colorScheme.outlineVariant
-        )
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("terminal_log_box"),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text(
-                text = "#${entry.stepNumber}",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp)
-            )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    TelemetryPill(
-                        text = entry.badge,
-                        accent = accent,
-                        backgroundColor = container
+                    Icon(
+                        imageVector = Icons.Default.Terminal,
+                        contentDescription = null,
+                        tint = BrandBlue,
+                        modifier = Modifier.size(18.dp)
                     )
-                    if (entry.latencyMs > 0L) {
+                    Text(
+                        text = stringResource(R.string.console_step_log_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = InkPrimary
+                    )
+                    TelemetryPill(
+                        text = "${logs.size}",
+                        accent = BrandBlue,
+                        backgroundColor = BrandBlueSoft
+                    )
+                }
+
+                if (logs.isNotEmpty()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = {
+                                val text = logs.joinToString("\n") { entry ->
+                                    val latency = if (entry.latencyMs > 0L) " (${entry.latencyMs}ms)" else ""
+                                    "#${entry.stepNumber.toString().padStart(2, '0')} [${entry.badge}] ${entry.detail}$latency"
+                                }
+                                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                                clipboard?.setPrimaryClip(ClipData.newPlainText("SkyPilot logs", text))
+                                Toast.makeText(context, "Logs copied", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.testTag("copy_logs_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ContentCopy,
+                                contentDescription = "Copy logs",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = onClearLogs,
+                            modifier = Modifier.testTag("clear_logs_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteSweep,
+                                contentDescription = stringResource(R.string.console_clear_log),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 160.dp, max = 260.dp),
+                color = MaterialTheme.colorScheme.background
+            ) {
+                if (logs.isEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         Text(
-                            text = "${entry.latencyMs}ms",
-                            style = MaterialTheme.typography.labelSmall,
+                            text = "$ skypilot --ready",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = BrandBlue
+                        )
+                        Text(
+                            text = stringResource(R.string.console_empty_body),
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                } else {
+                    SelectionContainer {
+                        LazyColumn(
+                            state = terminalListState,
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            items(items = logs, key = { it.id }) { entry ->
+                                TerminalLogLine(entry = entry)
+                            }
+                        }
+                    }
                 }
-                Text(
-                    text = entry.detail,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = InkPrimary
-                )
             }
         }
     }
+}
+
+@Composable
+private fun TerminalLogLine(entry: StepLogEntry) {
+    val badgeColor = when (entry.status) {
+        StepStatus.OK -> if (entry.isBargeIn) SignalAmber else MintEmerald
+        StepStatus.ERROR -> CoralCrimson
+        StepStatus.AWAITING_CONFIRM -> SignalAmber
+        StepStatus.EXECUTING, StepStatus.THINKING -> BrandBlue
+        StepStatus.SKIPPED -> BrandAmber
+    }
+    val line = buildAnnotatedString {
+        withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant)) {
+            append("#${entry.stepNumber.toString().padStart(2, '0')} ")
+        }
+        withStyle(SpanStyle(color = badgeColor, fontWeight = FontWeight.Bold)) {
+            append("[${entry.badge}] ")
+        }
+        withStyle(SpanStyle(color = InkPrimary)) {
+            append(entry.detail)
+        }
+        if (entry.latencyMs > 0L) {
+            withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant)) {
+                append("  ${entry.latencyMs}ms")
+            }
+        }
+    }
+    Text(
+        text = line,
+        fontFamily = FontFamily.Monospace,
+        fontSize = 11.5.sp,
+        lineHeight = 16.sp,
+        modifier = Modifier.fillMaxWidth()
+    )
 }
 
 private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)

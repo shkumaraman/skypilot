@@ -171,13 +171,12 @@ class OverlayManager(
         statusPill?.visibility = if (showPill) View.VISIBLE else View.GONE
 
         statusText?.text = when {
-            listeningNow && listeningText.isNotBlank() -> listeningText
+            listeningText.isNotBlank() -> listeningText
             currentPhase is AgentPhase.Thinking -> "S$currentStep/$currentMaxSteps · Thinking"
             currentPhase is AgentPhase.Acting -> "S$currentStep/$currentMaxSteps · ${(currentPhase as AgentPhase.Acting).label}"
             currentPhase is AgentPhase.Paused -> "Paused"
             currentPhase is AgentPhase.AwaitingConfirm -> "Confirm"
-            listeningNow -> "Hands-free · Listening…"
-            continuousMic -> "Mic on · Speak anytime"
+            continuousMic -> "Mic ON · Speak anytime"
             currentPhase is AgentPhase.Completed -> "Done · Tap icon for mic"
             currentPhase is AgentPhase.Error -> "Tap icon to retry"
             else -> "Mic muted"
