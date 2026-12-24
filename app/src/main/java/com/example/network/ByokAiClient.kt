@@ -1,0 +1,343 @@
+package com.example.network
+
+import com.example.model.AgentConfig
+import com.example.model.ProviderFormat
+import com.squareup.moshi.Moshi
+import com.squareup.moshi.Types
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+sealed class AiResponse {
+    data class Success(val rawText: String, val latencyMs: Long) : AiResponse()
+    data class Failure(val message: String, val latencyMs: Long = 0L) : AiResponse()
+}
+
+sealed class TestConnectionResult {
+    data class Success(val latencyMs: Long, val detail: String) : TestConnectionResult()
+    data class Failure(val message: String) : TestConnectionResult()
+}
+
+class ByokAiClient(
+    private val client: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .writeTimeout(20, TimeUnit.SECONDS)
+        .build()
+) {
+
+    private val moshi = Moshi.Builder().build()
+    private val mapAdapter = moshi.adapter<Map<String, Any?>>(
+        Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
+    )
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+
+    suspend fun testConnection(config: AgentConfig): TestConnectionResult {
+        val validationError = validateConfig(config)
+        if (validationError != null) return TestConnectionResult.Failure(validationError)
+        return when (val result = requestCompletion(
+            config = config,
+            systemPrompt = "Reply with {\"status\":\"ok\"}.",
+            userPrompt = "Ping",
+            imageBase64Jpeg = null,
+            maxTokens = 24
+        )) {
+            is AiResponse.Success -> TestConnectionResult.Success(
+                latencyMs = result.latencyMs,
+                detail = "Connected in ${result.latencyMs} ms"
+            )
+            is AiResponse.Failure -> TestConnectionResult.Failure(result.message)
+        }
+    }
+
+    suspend fun requestAction(
+        config: AgentConfig,
+        systemPrompt: String,
+        userPrompt: String,
+        imageBase64Jpeg: String?
+    ): AiResponse {
+        val validationError = validateConfig(config)
+        if (validationError != null) return AiResponse.Failure(validationError)
+        return requestCompletion(
+            config = config,
+            systemPrompt = systemPrompt,
+            userPrompt = userPrompt,
+            imageBase64Jpeg = imageBase64Jpeg,
+            maxTokens = 256
+        )
+    }
+
+    internal fun buildOpenAiUrl(baseUrl: String): String {
+        val clean = baseUrl.trim().trimEnd('/')
+        return when {
+            clean.endsWith("/chat/completions") -> clean
+            else -> "$clean/chat/completions"
+        }
+    }
+
+    internal fun buildGeminiUrl(baseUrl: String, modelName: String): String {
+        val clean = baseUrl.trim().trimEnd('/')
+        val cleanModel = modelName.trim().removePrefix("models/")
+        return if (clean.endsWith(":generateContent")) {
+            clean
+        } else {
+            "$clean/models/$cleanModel:generateContent"
+        }
+    }
+
+    internal fun buildOpenAiBody(
+        modelName: String,
+        systemPrompt: String,
+        userPrompt: String,
+        imageBase64Jpeg: String?,
+        maxTokens: Int,
+        includeJsonMode: Boolean
+    ): String {
+        val userContent: Any = if (!imageBase64Jpeg.isNullOrBlank()) {
+            listOf(
+                mapOf("type" to "text", "text" to userPrompt),
+                mapOf(
+                    "type" to "image_url",
+                    "image_url" to mapOf("url" to "data:image/jpeg;base64,$imageBase64Jpeg")
+                )
+            )
+        } else {
+            userPrompt
+        }
+        val payload = buildMap<String, Any> {
+            put("model", modelName.trim())
+            put("temperature", 0.1)
+            put("max_tokens", maxTokens)
+            put(
+                "messages",
+                listOf(
+                    mapOf("role" to "system", "content" to systemPrompt),
+                    mapOf("role" to "user", "content" to userContent)
+                )
+            )
+            if (includeJsonMode) {
+                put("response_format", mapOf("type" to "json_object"))
+            }
+        }
+        return mapAdapter.toJson(payload)
+    }
+
+    internal fun buildGeminiBody(
+        systemPrompt: String,
+        userPrompt: String,
+        imageBase64Jpeg: String?,
+        maxTokens: Int
+    ): String {
+        val parts = buildList {
+            add(mapOf("text" to userPrompt))
+            if (!imageBase64Jpeg.isNullOrBlank()) {
+                add(
+                    mapOf(
+                        "inlineData" to mapOf(
+                            "mimeType" to "image/jpeg",
+                            "data" to imageBase64Jpeg
+                        )
+                    )
+                )
+            }
+        }
+        val payload = mapOf(
+            "systemInstruction" to mapOf(
+                "parts" to listOf(mapOf("text" to systemPrompt))
+            ),
+            "contents" to listOf(
+                mapOf("role" to "user", "parts" to parts)
+            ),
+            "generationConfig" to mapOf(
+                "temperature" to 0.1,
+                "maxOutputTokens" to maxTokens,
+                "responseMimeType" to "application/json"
+            )
+        )
+        return mapAdapter.toJson(payload)
+    }
+
+    private suspend fun requestCompletion(
+        config: AgentConfig,
+        systemPrompt: String,
+        userPrompt: String,
+        imageBase64Jpeg: String?,
+        maxTokens: Int
+    ): AiResponse = withContext(Dispatchers.IO) {
+        val started = System.currentTimeMillis()
+        try {
+            when (config.providerFormat) {
+                ProviderFormat.OPENAI_COMPATIBLE -> executeOpenAi(
+                    config,
+                    systemPrompt,
+                    userPrompt,
+                    imageBase64Jpeg,
+                    maxTokens,
+                    includeJsonMode = true,
+                    started = started
+                )
+                ProviderFormat.GEMINI_NATIVE -> executeGemini(
+                    config,
+                    systemPrompt,
+                    userPrompt,
+                    imageBase64Jpeg,
+                    maxTokens,
+                    started = started
+                )
+            }
+        } catch (e: IOException) {
+            AiResponse.Failure(
+                message = "Network error: ${e.message ?: "unable to reach endpoint"}",
+                latencyMs = System.currentTimeMillis() - started
+            )
+        } catch (e: IllegalArgumentException) {
+            AiResponse.Failure(
+                message = "Invalid endpoint URL: ${e.message ?: "check format"}",
+                latencyMs = System.currentTimeMillis() - started
+            )
+        } catch (e: Exception) {
+            AiResponse.Failure(
+                message = "Request failed: ${e.message ?: "unexpected error"}",
+                latencyMs = System.currentTimeMillis() - started
+            )
+        }
+    }
+
+    private fun executeOpenAi(
+        config: AgentConfig,
+        systemPrompt: String,
+        userPrompt: String,
+        imageBase64Jpeg: String?,
+        maxTokens: Int,
+        includeJsonMode: Boolean,
+        started: Long
+    ): AiResponse {
+        val url = buildOpenAiUrl(config.baseUrl)
+        val bodyJson = buildOpenAiBody(
+            modelName = config.modelName,
+            systemPrompt = systemPrompt,
+            userPrompt = userPrompt,
+            imageBase64Jpeg = imageBase64Jpeg,
+            maxTokens = maxTokens,
+            includeJsonMode = includeJsonMode
+        )
+        val requestBuilder = Request.Builder()
+            .url(url)
+            .header("Content-Type", "application/json")
+            .post(bodyJson.toRequestBody(jsonMediaType))
+        if (config.apiKey.isNotBlank()) {
+            requestBuilder.header("Authorization", "Bearer ${config.apiKey.trim()}")
+        }
+        client.newCall(requestBuilder.build()).execute().use { response ->
+            val raw = response.body?.string().orEmpty()
+            val elapsed = System.currentTimeMillis() - started
+            if (!response.isSuccessful) {
+                if (response.code == 400 && includeJsonMode && raw.contains("response_format", ignoreCase = true)) {
+                    return executeOpenAi(
+                        config,
+                        systemPrompt,
+                        userPrompt,
+                        imageBase64Jpeg,
+                        maxTokens,
+                        includeJsonMode = false,
+                        started = started
+                    )
+                }
+                return AiResponse.Failure(formatHttpError(response.code, raw), elapsed)
+            }
+            val text = extractOpenAiText(raw)
+                ?: return AiResponse.Failure("Endpoint returned empty choices content.", elapsed)
+            return AiResponse.Success(text, elapsed)
+        }
+    }
+
+    private fun executeGemini(
+        config: AgentConfig,
+        systemPrompt: String,
+        userPrompt: String,
+        imageBase64Jpeg: String?,
+        maxTokens: Int,
+        started: Long
+    ): AiResponse {
+        val url = buildGeminiUrl(config.baseUrl, config.modelName)
+        val bodyJson = buildGeminiBody(systemPrompt, userPrompt, imageBase64Jpeg, maxTokens)
+        val requestBuilder = Request.Builder()
+            .url(url)
+            .header("Content-Type", "application/json")
+            .post(bodyJson.toRequestBody(jsonMediaType))
+        if (config.apiKey.isNotBlank()) {
+            requestBuilder.header("x-goog-api-key", config.apiKey.trim())
+        }
+        client.newCall(requestBuilder.build()).execute().use { response ->
+            val raw = response.body?.string().orEmpty()
+            val elapsed = System.currentTimeMillis() - started
+            if (!response.isSuccessful) {
+                return AiResponse.Failure(formatHttpError(response.code, raw), elapsed)
+            }
+            val text = extractGeminiText(raw)
+                ?: return AiResponse.Failure("Gemini endpoint returned no candidate text.", elapsed)
+            return AiResponse.Success(text, elapsed)
+        }
+    }
+
+    private fun extractOpenAiText(rawJson: String): String? {
+        val map = mapAdapter.fromJson(rawJson) ?: return null
+        val choices = map["choices"] as? List<*> ?: return null
+        val first = choices.firstOrNull() as? Map<*, *> ?: return null
+        val message = first["message"] as? Map<*, *> ?: return null
+        val content = message["content"] ?: return null
+        return when (content) {
+            is String -> content.trim()
+            is List<*> -> content.mapNotNull { item ->
+                (item as? Map<*, *>)?.get("text")?.toString()
+            }.joinToString("\n").trim()
+            else -> content.toString().trim()
+        }.takeIf { it.isNotEmpty() }
+    }
+
+    private fun extractGeminiText(rawJson: String): String? {
+        val map = mapAdapter.fromJson(rawJson) ?: return null
+        val candidates = map["candidates"] as? List<*> ?: return null
+        val first = candidates.firstOrNull() as? Map<*, *> ?: return null
+        val content = first["content"] as? Map<*, *> ?: return null
+        val parts = content["parts"] as? List<*> ?: return null
+        return parts.mapNotNull { part ->
+            (part as? Map<*, *>)?.get("text")?.toString()
+        }.joinToString("").trim().takeIf { it.isNotEmpty() }
+    }
+
+    private fun formatHttpError(code: Int, rawBody: String): String {
+        val extracted = try {
+            val map = mapAdapter.fromJson(rawBody)
+            val errObj = map?.get("error")
+            when (errObj) {
+                is Map<*, *> -> errObj["message"]?.toString()
+                is String -> errObj
+                else -> null
+            }
+        } catch (_: Exception) {
+            null
+        }
+        val clean = extracted?.take(160)?.trim().orEmpty()
+        return if (clean.isNotEmpty()) "HTTP $code: $clean" else "HTTP $code from endpoint."
+    }
+
+    private fun validateConfig(config: AgentConfig): String? {
+        val url = config.baseUrl.trim()
+        if (url.isEmpty()) return "Base URL is required."
+        if (!url.startsWith("https://") && !url.startsWith("http://")) {
+            return "Base URL must start with https:// or http://."
+        }
+        if (config.modelName.trim().isEmpty()) return "Model name is required."
+        val isLocal = url.contains("localhost") || url.contains("127.0.0.1") || url.contains("10.0.2.2")
+        if (!isLocal && config.apiKey.trim().isEmpty()) {
+            return "API key is required for remote endpoints."
+        }
+        return null
+    }
+}

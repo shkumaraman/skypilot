@@ -1,0 +1,131 @@
+package com.example.config
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import com.example.model.AgentConfig
+import com.example.model.AgentMode
+import com.example.model.PerceptionMode
+import com.example.model.ProviderFormat
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+class EncryptedConfigStore(context: Context) {
+
+    private val prefs: SharedPreferences =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun load(): AgentConfig {
+        val formatName = prefs.getString(KEY_PROVIDER_FORMAT, ProviderFormat.OPENAI_COMPATIBLE.name)
+        val format = ProviderFormat.entries.firstOrNull { it.name == formatName }
+            ?: ProviderFormat.OPENAI_COMPATIBLE
+        val modeName = prefs.getString(KEY_AGENT_MODE, AgentMode.ACT.name)
+        val mode = AgentMode.entries.firstOrNull { it.name == modeName } ?: AgentMode.ACT
+        val perceptionName = prefs.getString(KEY_PERCEPTION_MODE, PerceptionMode.UI_TREE.name)
+        val perception = PerceptionMode.entries.firstOrNull { it.name == perceptionName }
+            ?: PerceptionMode.UI_TREE
+        val maxSteps = prefs.getInt(KEY_MAX_STEPS, AgentConfig.DEFAULT_MAX_STEPS)
+            .coerceIn(AgentConfig.MIN_MAX_STEPS, AgentConfig.MAX_MAX_STEPS)
+        val decryptedKey = decrypt(prefs.getString(KEY_API_KEY_ENC, null)).orEmpty()
+        return AgentConfig(
+            providerFormat = format,
+            baseUrl = prefs.getString(KEY_BASE_URL, "https://api.openai.com/v1").orEmpty(),
+            apiKey = decryptedKey,
+            modelName = prefs.getString(KEY_MODEL_NAME, "gpt-4o").orEmpty(),
+            agentMode = mode,
+            perceptionMode = perception,
+            maxSteps = maxSteps,
+            isVerified = prefs.getBoolean(KEY_VERIFIED, false),
+            lastVerifiedSignature = prefs.getString(KEY_VERIFIED_SIG, "").orEmpty()
+        )
+    }
+
+    fun save(config: AgentConfig) {
+        val encryptedKey = if (config.apiKey.isBlank()) "" else encrypt(config.apiKey.trim())
+        prefs.edit()
+            .putString(KEY_PROVIDER_FORMAT, config.providerFormat.name)
+            .putString(KEY_BASE_URL, config.baseUrl.trim())
+            .putString(KEY_API_KEY_ENC, encryptedKey)
+            .putString(KEY_MODEL_NAME, config.modelName.trim())
+            .putString(KEY_AGENT_MODE, config.agentMode.name)
+            .putString(KEY_PERCEPTION_MODE, config.perceptionMode.name)
+            .putInt(
+                KEY_MAX_STEPS,
+                config.maxSteps.coerceIn(AgentConfig.MIN_MAX_STEPS, AgentConfig.MAX_MAX_STEPS)
+            )
+            .putBoolean(KEY_VERIFIED, config.isVerified)
+            .putString(KEY_VERIFIED_SIG, config.lastVerifiedSignature)
+            .apply()
+    }
+
+    private fun getOrCreateKey(): SecretKey {
+        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
+        if (existing != null) return existing
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+        val spec = KeyGenParameterSpec.Builder(
+            KEY_ALIAS,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .build()
+        generator.init(spec)
+        return generator.generateKey()
+    }
+
+    private fun encrypt(plainText: String): String {
+        return try {
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+            val iv = cipher.iv
+            val cipherBytes = cipher.doFinal(plainText.toByteArray(Charsets.UTF_8))
+            val combined = ByteArray(1 + iv.size + cipherBytes.size)
+            combined[0] = iv.size.toByte()
+            System.arraycopy(iv, 0, combined, 1, iv.size)
+            System.arraycopy(cipherBytes, 0, combined, 1 + iv.size, cipherBytes.size)
+            Base64.encodeToString(combined, Base64.NO_WRAP)
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private fun decrypt(encoded: String?): String? {
+        if (encoded.isNullOrBlank()) return null
+        return try {
+            val combined = Base64.decode(encoded, Base64.NO_WRAP)
+            if (combined.size < 2) return null
+            val ivLen = combined[0].toInt() and 0xFF
+            if (combined.size <= 1 + ivLen) return null
+            val iv = combined.copyOfRange(1, 1 + ivLen)
+            val cipherBytes = combined.copyOfRange(1 + ivLen, combined.size)
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
+            String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    companion object {
+        private const val PREFS_NAME = "skypilot_keystore_config"
+        private const val ANDROID_KEYSTORE = "AndroidKeyStore"
+        private const val KEY_ALIAS = "skypilot_api_key_aes256"
+        private const val TRANSFORMATION = "AES/GCM/NoPadding"
+        private const val KEY_PROVIDER_FORMAT = "provider_format"
+        private const val KEY_BASE_URL = "base_url"
+        private const val KEY_API_KEY_ENC = "api_key_enc"
+        private const val KEY_MODEL_NAME = "model_name"
+        private const val KEY_AGENT_MODE = "agent_mode"
+        private const val KEY_PERCEPTION_MODE = "perception_mode"
+        private const val KEY_MAX_STEPS = "max_steps"
+        private const val KEY_VERIFIED = "verified"
+        private const val KEY_VERIFIED_SIG = "verified_sig"
+    }
+}

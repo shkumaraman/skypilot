@@ -1,0 +1,306 @@
+package com.example.model
+
+enum class ProviderFormat(val label: String) {
+    OPENAI_COMPATIBLE("OpenAI-Compatible"),
+    GEMINI_NATIVE("Gemini Native")
+}
+
+enum class AgentMode(val label: String) {
+    ACT("Act"),
+    GUIDE("Guide")
+}
+
+enum class PerceptionMode(val label: String) {
+    UI_TREE("Fast UI Tree"),
+    LIVE_FRAME("Live Frame Stream")
+}
+
+enum class AppTab {
+    CONSOLE,
+    SETUP,
+    SETTINGS
+}
+
+data class EndpointPreset(
+    val id: String,
+    val label: String,
+    val format: ProviderFormat,
+    val baseUrl: String,
+    val modelName: String
+) {
+    companion object {
+        val ALL = listOf(
+            EndpointPreset(
+                id = "openai",
+                label = "OpenAI",
+                format = ProviderFormat.OPENAI_COMPATIBLE,
+                baseUrl = "https://api.openai.com/v1",
+                modelName = "gpt-4o"
+            ),
+            EndpointPreset(
+                id = "openrouter",
+                label = "OpenRouter",
+                format = ProviderFormat.OPENAI_COMPATIBLE,
+                baseUrl = "https://openrouter.ai/api/v1",
+                modelName = "google/gemini-2.5-flash"
+            ),
+            EndpointPreset(
+                id = "gemini",
+                label = "Gemini",
+                format = ProviderFormat.GEMINI_NATIVE,
+                baseUrl = "https://generativelanguage.googleapis.com/v1beta",
+                modelName = "gemini-2.5-flash"
+            ),
+            EndpointPreset(
+                id = "local",
+                label = "Local",
+                format = ProviderFormat.OPENAI_COMPATIBLE,
+                baseUrl = "http://10.0.2.2:11434/v1",
+                modelName = "llama3.2-vision"
+            )
+        )
+    }
+}
+
+data class AgentConfig(
+    val providerFormat: ProviderFormat = ProviderFormat.OPENAI_COMPATIBLE,
+    val baseUrl: String = "https://api.openai.com/v1",
+    val apiKey: String = "",
+    val modelName: String = "gpt-4o",
+    val agentMode: AgentMode = AgentMode.ACT,
+    val perceptionMode: PerceptionMode = PerceptionMode.UI_TREE,
+    val maxSteps: Int = DEFAULT_MAX_STEPS,
+    val isVerified: Boolean = false,
+    val lastVerifiedSignature: String = ""
+) {
+    fun credentialSignature(): String {
+        return "${providerFormat.name}|${baseUrl.trim().trimEnd('/')}|${modelName.trim()}|${apiKey.hashCode()}"
+    }
+
+    fun isReadyToRun(): Boolean {
+        return isVerified &&
+            baseUrl.isNotBlank() &&
+            modelName.isNotBlank() &&
+            lastVerifiedSignature == credentialSignature()
+    }
+
+    companion object {
+        const val DEFAULT_MAX_STEPS = 20
+        const val MIN_MAX_STEPS = 5
+        const val MAX_MAX_STEPS = 50
+    }
+}
+
+data class ScreenNode(
+    val index: Int,
+    val text: String,
+    val contentDescription: String,
+    val resourceId: String,
+    val className: String,
+    val clickable: Boolean,
+    val editable: Boolean,
+    val x: Int,
+    val y: Int
+)
+
+enum class ScrollDirection(val wireName: String) {
+    UP("up"),
+    DOWN("down"),
+    LEFT("left"),
+    RIGHT("right");
+
+    companion object {
+        fun fromRaw(raw: String): ScrollDirection? {
+            return when (raw.trim().lowercase()) {
+                "up" -> UP
+                "down" -> DOWN
+                "left" -> LEFT
+                "right" -> RIGHT
+                else -> null
+            }
+        }
+    }
+}
+
+enum class AnnotationShape(val wireName: String) {
+    CIRCLE("circle"),
+    ARROW("arrow"),
+    RING("ring"),
+    LABEL("label");
+
+    companion object {
+        fun fromRaw(raw: String?): AnnotationShape {
+            return when (raw?.trim()?.lowercase()) {
+                "arrow" -> ARROW
+                "ring" -> RING
+                "label" -> LABEL
+                else -> CIRCLE
+            }
+        }
+    }
+}
+
+sealed class AgentAction {
+    abstract val actionName: String
+    abstract val reason: String
+
+    data class Tap(val x: Int, val y: Int, override val reason: String = "") : AgentAction() {
+        override val actionName: String = "tap"
+    }
+
+    data class LongPress(val x: Int, val y: Int, override val reason: String = "") : AgentAction() {
+        override val actionName: String = "long_press"
+    }
+
+    data class Swipe(
+        val x1: Int,
+        val y1: Int,
+        val x2: Int,
+        val y2: Int,
+        override val reason: String = ""
+    ) : AgentAction() {
+        override val actionName: String = "swipe"
+    }
+
+    data class TypeText(val text: String, override val reason: String = "") : AgentAction() {
+        override val actionName: String = "type"
+    }
+
+    data class Scroll(val direction: ScrollDirection, override val reason: String = "") : AgentAction() {
+        override val actionName: String = "scroll"
+    }
+
+    data class Back(override val reason: String = "") : AgentAction() {
+        override val actionName: String = "back"
+    }
+
+    data class Home(override val reason: String = "") : AgentAction() {
+        override val actionName: String = "home"
+    }
+
+    data class Recents(override val reason: String = "") : AgentAction() {
+        override val actionName: String = "recents"
+    }
+
+    data class OpenApp(val target: String, override val reason: String = "") : AgentAction() {
+        override val actionName: String = "open_app"
+    }
+
+    data class Annotate(
+        val x: Int,
+        val y: Int,
+        val label: String,
+        val shape: AnnotationShape,
+        override val reason: String = ""
+    ) : AgentAction() {
+        override val actionName: String = "annotate"
+    }
+
+    data class AskConfirm(override val reason: String) : AgentAction() {
+        override val actionName: String = "ask_confirm"
+    }
+
+    data class Done(val summary: String) : AgentAction() {
+        override val actionName: String = "done"
+        override val reason: String = summary
+    }
+
+    fun compactSignature(): String {
+        return when (this) {
+            is Tap -> "tap($x,$y)"
+            is LongPress -> "long_press($x,$y)"
+            is Swipe -> "swipe($x1,$y1->$x2,$y2)"
+            is TypeText -> "type(\"${text.take(24)}\")"
+            is Scroll -> "scroll(${direction.wireName})"
+            is Back -> "back()"
+            is Home -> "home()"
+            is Recents -> "recents()"
+            is OpenApp -> "open_app($target)"
+            is Annotate -> "annotate($x,$y,${shape.wireName},\"${label.take(20)}\")"
+            is AskConfirm -> "ask_confirm(\"${reason.take(24)}\")"
+            is Done -> "done(\"${summary.take(24)}\")"
+        }
+    }
+}
+
+enum class StepStatus {
+    THINKING,
+    EXECUTING,
+    OK,
+    AWAITING_CONFIRM,
+    SKIPPED,
+    ERROR
+}
+
+data class StepLogEntry(
+    val id: Long,
+    val stepNumber: Int,
+    val timestampMs: Long,
+    val badge: String,
+    val detail: String,
+    val status: StepStatus,
+    val latencyMs: Long = 0L,
+    val isBargeIn: Boolean = false
+)
+
+data class ActionHistoryEntry(
+    val stepNumber: Int,
+    val signature: String,
+    val outcome: String
+)
+
+sealed class OverlayVisual {
+    abstract val id: Long
+    abstract val createdAtMs: Long
+    abstract val durationMs: Long
+
+    data class TapRing(
+        override val id: Long,
+        val x: Float,
+        val y: Float,
+        val isLongPress: Boolean = false,
+        override val createdAtMs: Long = System.currentTimeMillis(),
+        override val durationMs: Long = 750L
+    ) : OverlayVisual()
+
+    data class SwipeTrail(
+        override val id: Long,
+        val x1: Float,
+        val y1: Float,
+        val x2: Float,
+        val y2: Float,
+        override val createdAtMs: Long = System.currentTimeMillis(),
+        override val durationMs: Long = 900L
+    ) : OverlayVisual()
+
+    data class GuideMarker(
+        override val id: Long,
+        val x: Float,
+        val y: Float,
+        val label: String,
+        val shape: AnnotationShape,
+        override val createdAtMs: Long = System.currentTimeMillis(),
+        override val durationMs: Long = 4500L
+    ) : OverlayVisual()
+}
+
+sealed class AgentPhase {
+    data object Idle : AgentPhase()
+    data class Thinking(val step: Int) : AgentPhase()
+    data class Acting(val step: Int, val label: String) : AgentPhase()
+    data object Paused : AgentPhase()
+    data class AwaitingConfirm(val reason: String, val step: Int) : AgentPhase()
+    data class Completed(val summary: String) : AgentPhase()
+    data class Error(val message: String) : AgentPhase()
+
+    val isActive: Boolean
+        get() = this is Thinking || this is Acting || this is Paused || this is AwaitingConfirm
+}
+
+data class PermissionSnapshot(
+    val accessibilityEnabled: Boolean = false,
+    val overlayEnabled: Boolean = false,
+    val micGranted: Boolean = false,
+    val notificationsGranted: Boolean = false,
+    val mediaProjectionReady: Boolean = false
+)

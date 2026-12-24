@@ -1,0 +1,6 @@
+{
+  "name": "SkyPilot",
+  "description": "Standalone BYOK autonomous phone-use agent with voice barge-in, UI tree and live frame perception, dual OpenAI/Gemini support, and floating overlay annotations.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

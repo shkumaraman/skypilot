@@ -1,0 +1,265 @@
+package com.example.ui
+
+import android.Manifest
+import android.app.Application
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.SkyPilotApp
+import com.example.accessibility.SkyPilotAccessibilityService
+import com.example.capture.ScreenCaptureService
+import com.example.model.AgentConfig
+import com.example.model.AgentMode
+import com.example.model.AgentPhase
+import com.example.model.AppTab
+import com.example.model.EndpointPreset
+import com.example.model.PerceptionMode
+import com.example.model.PermissionSnapshot
+import com.example.model.ProviderFormat
+import com.example.model.StepLogEntry
+import com.example.network.TestConnectionResult
+import com.example.voice.SpeechInputController
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class ConnectionTestUiState(
+    val isTesting: Boolean = false,
+    val statusMessage: String? = null,
+    val isError: Boolean = false
+)
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val app = application as SkyPilotApp
+    private val speechController = SpeechInputController(
+        context = application,
+        onFinalResult = { spoken -> onVoiceResult(spoken) }
+    )
+
+    private val _selectedTab = MutableStateFlow(AppTab.CONSOLE)
+    val selectedTab: StateFlow<AppTab> = _selectedTab.asStateFlow()
+
+    private val _commandInput = MutableStateFlow("")
+    val commandInput: StateFlow<String> = _commandInput.asStateFlow()
+
+    private val _draftConfig = MutableStateFlow(app.configState.value)
+    val draftConfig: StateFlow<AgentConfig> = _draftConfig.asStateFlow()
+
+    val savedConfig: StateFlow<AgentConfig> = app.configState
+
+    private val _testState = MutableStateFlow(ConnectionTestUiState())
+    val testState: StateFlow<ConnectionTestUiState> = _testState.asStateFlow()
+
+    private val _permissions = MutableStateFlow(PermissionSnapshot())
+    val permissions: StateFlow<PermissionSnapshot> = _permissions.asStateFlow()
+
+    val phase: StateFlow<AgentPhase> = app.agentController.phase
+    val activeGoal: StateFlow<String> = app.agentController.activeGoal
+    val currentStep: StateFlow<Int> = app.agentController.currentStep
+    val logs: StateFlow<List<StepLogEntry>> = app.agentController.logs
+
+    val isListening: StateFlow<Boolean> = speechController.isListening
+    val partialSpeech: StateFlow<String> = speechController.partialText
+    val speechError: StateFlow<String?> = speechController.error
+
+    init {
+        refreshPermissions()
+    }
+
+    fun selectTab(tab: AppTab) {
+        _selectedTab.value = tab
+        if (tab == AppTab.SETUP || tab == AppTab.CONSOLE) {
+            refreshPermissions()
+        }
+    }
+
+    fun updateCommandInput(text: String) {
+        _commandInput.value = text
+    }
+
+    fun applyPreset(preset: EndpointPreset) {
+        _draftConfig.update { current ->
+            val updated = current.copy(
+                providerFormat = preset.format,
+                baseUrl = preset.baseUrl,
+                modelName = preset.modelName
+            )
+            updated.copy(
+                isVerified = updated.lastVerifiedSignature == updated.credentialSignature()
+            )
+        }
+        _testState.value = ConnectionTestUiState()
+    }
+
+    fun updateProviderFormat(format: ProviderFormat) {
+        _draftConfig.update { current ->
+            val updated = current.copy(providerFormat = format)
+            updated.copy(
+                isVerified = updated.lastVerifiedSignature == updated.credentialSignature()
+            )
+        }
+        _testState.value = ConnectionTestUiState()
+    }
+
+    fun updateBaseUrl(url: String) {
+        _draftConfig.update { current ->
+            val updated = current.copy(baseUrl = url)
+            updated.copy(
+                isVerified = updated.lastVerifiedSignature == updated.credentialSignature()
+            )
+        }
+    }
+
+    fun updateApiKey(key: String) {
+        _draftConfig.update { current ->
+            val updated = current.copy(apiKey = key)
+            updated.copy(
+                isVerified = updated.lastVerifiedSignature == updated.credentialSignature()
+            )
+        }
+    }
+
+    fun updateModelName(model: String) {
+        _draftConfig.update { current ->
+            val updated = current.copy(modelName = model)
+            updated.copy(
+                isVerified = updated.lastVerifiedSignature == updated.credentialSignature()
+            )
+        }
+    }
+
+    fun updateAgentMode(mode: AgentMode) {
+        _draftConfig.update { it.copy(agentMode = mode) }
+        val updated = app.configState.value.copy(agentMode = mode)
+        app.updateStoredConfig(updated)
+    }
+
+    fun updatePerceptionMode(mode: PerceptionMode) {
+        _draftConfig.update { it.copy(perceptionMode = mode) }
+        val updated = app.configState.value.copy(perceptionMode = mode)
+        app.updateStoredConfig(updated)
+    }
+
+    fun updateMaxSteps(steps: Int) {
+        val clamped = steps.coerceIn(AgentConfig.MIN_MAX_STEPS, AgentConfig.MAX_MAX_STEPS)
+        _draftConfig.update { it.copy(maxSteps = clamped) }
+        val updated = app.configState.value.copy(maxSteps = clamped)
+        app.updateStoredConfig(updated)
+    }
+
+    fun testAndSaveConfig() {
+        val candidate = _draftConfig.value
+        _testState.value = ConnectionTestUiState(isTesting = true)
+        viewModelScope.launch {
+            when (val result = app.aiClient.testConnection(candidate)) {
+                is TestConnectionResult.Success -> {
+                    val verified = candidate.copy(
+                        isVerified = true,
+                        lastVerifiedSignature = candidate.credentialSignature()
+                    )
+                    app.updateStoredConfig(verified)
+                    _draftConfig.value = verified
+                    _testState.value = ConnectionTestUiState(
+                        isTesting = false,
+                        statusMessage = result.detail,
+                        isError = false
+                    )
+                }
+                is TestConnectionResult.Failure -> {
+                    val unverified = candidate.copy(isVerified = false)
+                    _draftConfig.value = unverified
+                    _testState.value = ConnectionTestUiState(
+                        isTesting = false,
+                        statusMessage = result.message,
+                        isError = true
+                    )
+                }
+            }
+        }
+    }
+
+    fun submitCommandOrBargeIn() {
+        val text = _commandInput.value.trim()
+        if (text.isEmpty()) return
+        if (phase.value.isActive) {
+            app.agentController.submitBargeIn(text)
+            _commandInput.value = ""
+        } else {
+            app.agentController.start(text)
+        }
+    }
+
+    fun togglePause() = app.agentController.togglePause()
+
+    fun stopAgent() = app.agentController.stop()
+
+    fun resolveConfirm(approved: Boolean) = app.agentController.resolveConfirm(approved)
+
+    fun clearLogs() = app.agentController.clearLogs()
+
+    fun toggleMic() = speechController.toggleListening()
+
+    fun clearSpeechError() = speechController.clearError()
+
+    fun previewOverlay() {
+        app.overlayManager.previewOverlay(app.getString(com.example.R.string.overlay_test_label))
+    }
+
+    fun applyQuickPrompt(prompt: String) {
+        _commandInput.value = prompt
+    }
+
+    fun onMediaProjectionResult(resultCode: Int, data: Intent) {
+        ScreenCaptureService.start(app, resultCode, data)
+        refreshPermissions()
+    }
+
+    fun stopMediaProjection() {
+        ScreenCaptureService.stop(app)
+        refreshPermissions()
+    }
+
+    fun refreshPermissions() {
+        val micGranted = ContextCompat.checkSelfPermission(
+            app,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        val notificationsGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                app,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+        _permissions.value = PermissionSnapshot(
+            accessibilityEnabled = SkyPilotAccessibilityService.isConnected.value,
+            overlayEnabled = Settings.canDrawOverlays(app),
+            micGranted = micGranted,
+            notificationsGranted = notificationsGranted,
+            mediaProjectionReady = ScreenCaptureService.isCapturing.value
+        )
+    }
+
+    private fun onVoiceResult(spoken: String) {
+        _commandInput.value = spoken
+        if (phase.value.isActive) {
+            app.agentController.submitBargeIn(spoken)
+            _commandInput.value = ""
+        } else if (savedConfig.value.isReadyToRun() && permissions.value.accessibilityEnabled) {
+            app.agentController.start(spoken)
+        }
+    }
+
+    override fun onCleared() {
+        speechController.release()
+        super.onCleared()
+    }
+}
