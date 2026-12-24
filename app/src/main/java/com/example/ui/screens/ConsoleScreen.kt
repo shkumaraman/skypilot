@@ -5,12 +5,13 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,11 +38,9 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.TouchApp
-import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledIconButton
@@ -58,45 +57,40 @@ import androidx.compose.material3.SuggestionChipDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.AgentConfig
-import com.example.model.AgentMode
 import com.example.model.AgentPhase
 import com.example.model.PerceptionMode
 import com.example.model.PermissionSnapshot
 import com.example.model.StepLogEntry
 import com.example.model.StepStatus
-import com.example.ui.components.SegmentedChoiceRow
 import com.example.ui.components.StatusPulseDot
 import com.example.ui.components.StudioSectionCard
 import com.example.ui.components.TelemetryPill
-import com.example.ui.theme.AmberMuted
-import com.example.ui.theme.CobaltMuted
+import com.example.ui.theme.AmberSoft
+import com.example.ui.theme.BrandAmber
+import com.example.ui.theme.BrandAmberSoft
+import com.example.ui.theme.BrandBlue
+import com.example.ui.theme.BrandBlueSoft
 import com.example.ui.theme.CoralCrimson
-import com.example.ui.theme.CrimsonMuted
-import com.example.ui.theme.CyanMuted
-import com.example.ui.theme.DeepInk
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.EmeraldMuted
+import com.example.ui.theme.CrimsonSoft
+import com.example.ui.theme.EmeraldSoft
+import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.MintEmerald
-import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SignalAmber
-import com.example.ui.theme.SkyCobalt
 
 @Composable
 fun ConsoleScreen(
@@ -107,13 +101,14 @@ fun ConsoleScreen(
     currentStep: Int,
     commandInput: String,
     logs: List<StepLogEntry>,
+    isOrbVisible: Boolean,
     isListening: Boolean,
     partialSpeech: String,
     speechError: String?,
     onCommandChange: (String) -> Unit,
     onQuickPrompt: (String) -> Unit,
-    onModeChange: (AgentMode) -> Unit,
-    onSubmit: () -> Unit,
+    onStartOrSubmit: () -> Unit,
+    onHideOrb: () -> Unit,
     onMicClick: () -> Unit,
     onClearSpeechError: () -> Unit,
     onTogglePause: () -> Unit,
@@ -145,10 +140,12 @@ fun ConsoleScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item {
-                ConsoleHeroHeader(
+                ConsoleHeaderRow(
                     config = config,
                     phase = phase,
-                    currentStep = currentStep
+                    currentStep = currentStep,
+                    isOrbVisible = isOrbVisible,
+                    onHideOrb = onHideOrb
                 )
             }
 
@@ -158,20 +155,20 @@ fun ConsoleScreen(
                         title = stringResource(R.string.console_verify_banner_title),
                         body = stringResource(R.string.console_verify_banner_body),
                         accent = SignalAmber,
-                        container = AmberMuted,
+                        container = AmberSoft,
                         tag = "banner_open_settings",
                         onClick = onOpenSettings
                     )
                 }
             }
 
-            if (!permissions.accessibilityEnabled) {
+            if (!permissions.accessibilityEnabled || !permissions.overlayEnabled) {
                 item {
                     ReadinessBanner(
                         title = stringResource(R.string.console_perm_banner_title),
                         body = stringResource(R.string.console_perm_banner_body),
                         accent = CoralCrimson,
-                        container = CrimsonMuted,
+                        container = CrimsonSoft,
                         tag = "banner_open_setup",
                         onClick = onOpenSetup
                     )
@@ -193,7 +190,7 @@ fun ConsoleScreen(
                     StatusResultBanner(
                         text = phase.summary,
                         accent = MintEmerald,
-                        container = EmeraldMuted,
+                        container = EmeraldSoft,
                         isError = false
                     )
                 }
@@ -202,14 +199,14 @@ fun ConsoleScreen(
                     StatusResultBanner(
                         text = phase.message,
                         accent = CoralCrimson,
-                        container = CrimsonMuted,
+                        container = CrimsonSoft,
                         isError = true
                     )
                 }
             }
 
             item {
-                CommandControlCard(
+                CommandInputCard(
                     config = config,
                     phase = phase,
                     activeGoal = activeGoal,
@@ -219,8 +216,7 @@ fun ConsoleScreen(
                     speechError = speechError,
                     onCommandChange = onCommandChange,
                     onQuickPrompt = onQuickPrompt,
-                    onModeChange = onModeChange,
-                    onSubmit = onSubmit,
+                    onSubmit = onStartOrSubmit,
                     onMicClick = onMicClick,
                     onClearSpeechError = onClearSpeechError,
                     onTogglePause = onTogglePause,
@@ -283,166 +279,130 @@ fun ConsoleScreen(
 }
 
 @Composable
-private fun ConsoleHeroHeader(
+private fun ConsoleHeaderRow(
     config: AgentConfig,
     phase: AgentPhase,
-    currentStep: Int
+    currentStep: Int,
+    isOrbVisible: Boolean,
+    onHideOrb: () -> Unit
 ) {
-    val (statusLabel, accentColor, bgColor, pulsing) = when (phase) {
-        is AgentPhase.Idle -> Quad("IDLE", MaterialTheme.colorScheme.onSurfaceVariant, MaterialTheme.colorScheme.surfaceVariant, false)
-        is AgentPhase.Thinking -> Quad("THINKING", ElectricCyan, CyanMuted, true)
-        is AgentPhase.Acting -> Quad(phase.label.uppercase(), ElectricCyan, CyanMuted, true)
-        is AgentPhase.Paused -> Quad("PAUSED", SignalAmber, AmberMuted, false)
-        is AgentPhase.AwaitingConfirm -> Quad("CONFIRM", SignalAmber, AmberMuted, true)
-        is AgentPhase.Completed -> Quad("DONE", MintEmerald, EmeraldMuted, false)
-        is AgentPhase.Error -> Quad("ERROR", CoralCrimson, CrimsonMuted, false)
+    val (statusLabel, accentColor, bgColor, pulsing) = when {
+        phase is AgentPhase.Thinking -> Quad("THINKING", BrandBlue, BrandBlueSoft, true)
+        phase is AgentPhase.Acting -> Quad(phase.label.uppercase(), BrandBlue, BrandBlueSoft, true)
+        phase is AgentPhase.Paused -> Quad("PAUSED", SignalAmber, AmberSoft, false)
+        phase is AgentPhase.AwaitingConfirm -> Quad("CONFIRM", SignalAmber, AmberSoft, true)
+        phase is AgentPhase.Completed -> Quad("DONE", MintEmerald, EmeraldSoft, false)
+        phase is AgentPhase.Error -> Quad("ERROR", CoralCrimson, CrimsonSoft, false)
+        isOrbVisible -> Quad("ON SCREEN", MintEmerald, EmeraldSoft, true)
+        else -> Quad("READY", MaterialTheme.colorScheme.onSurfaceVariant, MaterialTheme.colorScheme.surfaceVariant, false)
     }
 
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            1.dp,
-            if (pulsing) ElectricCyan.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant
-        )
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(142.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val center = Offset(size.width * 0.86f, size.height * 0.42f)
-                drawRect(
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(
-                            ObsidianBg,
-                            ObsidianBg.copy(alpha = 0.92f),
-                            CyanMuted.copy(alpha = 0.52f)
-                        )
-                    )
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            ElectricCyan.copy(alpha = 0.22f),
-                            SkyCobalt.copy(alpha = 0.08f),
-                            Color.Transparent
-                        ),
-                        center = center,
-                        radius = size.height * 1.4f
-                    ),
-                    radius = size.height * 1.4f,
-                    center = center
-                )
-                val radii = listOf(0.32f, 0.62f, 0.92f, 1.25f)
-                radii.forEachIndexed { idx, factor ->
-                    drawCircle(
-                        color = ElectricCyan.copy(alpha = 0.26f - idx * 0.05f),
-                        radius = size.height * factor,
-                        center = center,
-                        style = Stroke(width = if (idx == 0) 2f else 1.3f)
-                    )
-                }
-                drawLine(
-                    color = SkyCobalt.copy(alpha = 0.14f),
-                    start = Offset(0f, size.height * 0.68f),
-                    end = Offset(size.width, size.height * 0.68f),
-                    strokeWidth = 1f
-                )
-                drawLine(
-                    color = ElectricCyan.copy(alpha = 0.18f),
-                    start = center,
-                    end = Offset(center.x - size.height * 0.95f, center.y - size.height * 0.5f),
-                    strokeWidth = 1.5f
-                )
-            }
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.SpaceBetween
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    shape = CircleShape,
+                    color = PureWhite,
+                    border = BorderStroke(1.2.dp, BrandAmber)
                 ) {
-                    Column {
-                        Text(
-                            text = stringResource(R.string.app_name),
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        Text(
-                            text = if (config.modelName.isNotBlank()) config.modelName else "BYOK Agent",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = bgColor,
-                        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.5f))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            StatusPulseDot(color = accentColor, isPulsing = pulsing)
-                            Text(
-                                text = statusLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = accentColor,
-                                maxLines = 1
-                            )
-                        }
-                    }
+                    Image(
+                        painter = painterResource(R.drawable.skypilot_logo),
+                        contentDescription = stringResource(R.string.app_name),
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .padding(5.dp)
+                            .size(28.dp)
+                    )
                 }
+                Column {
+                    Text(
+                        text = stringResource(R.string.app_name),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = InkPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = buildString {
+                            append(if (config.perceptionMode == PerceptionMode.UI_TREE) "UI Tree" else "Live Frame")
+                            append(" · S$currentStep/${config.maxSteps}")
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+            }
 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (isOrbVisible) {
+                    IconButton(
+                        onClick = onHideOrb,
+                        modifier = Modifier.testTag("hide_floating_icon_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.VisibilityOff,
+                            contentDescription = stringResource(R.string.console_hide_orb),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = bgColor,
+                    border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f))
                 ) {
-                    TelemetryPill(
-                        text = if (config.agentMode == AgentMode.ACT) "ACT MODE" else "GUIDE MODE",
-                        accent = if (config.agentMode == AgentMode.ACT) ElectricCyan else SkyCobalt,
-                        backgroundColor = if (config.agentMode == AgentMode.ACT) CyanMuted else CobaltMuted
-                    )
-                    TelemetryPill(
-                        text = if (config.perceptionMode == PerceptionMode.UI_TREE) "UI TREE" else "LIVE FRAME",
-                        accent = SkyCobalt,
-                        backgroundColor = CobaltMuted
-                    )
-                    TelemetryPill(
-                        text = "S$currentStep/${config.maxSteps}",
-                        accent = MaterialTheme.colorScheme.onBackground,
-                        backgroundColor = MaterialTheme.colorScheme.surfaceVariant
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        StatusPulseDot(color = accentColor, isPulsing = pulsing)
+                        Text(
+                            text = statusLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = accentColor,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
-            if (phase.isActive && config.maxSteps > 0) {
-                LinearProgressIndicator(
-                    progress = { (currentStep.toFloat() / config.maxSteps.toFloat()).coerceIn(0f, 1f) },
-                    color = ElectricCyan,
-                    trackColor = CyanMuted.copy(alpha = 0.45f),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(3.dp)
-                        .align(Alignment.BottomCenter)
-                )
-            }
+        }
+
+        if (phase.isActive && config.maxSteps > 0) {
+            LinearProgressIndicator(
+                progress = { (currentStep.toFloat() / config.maxSteps.toFloat()).coerceIn(0f, 1f) },
+                color = BrandBlue,
+                trackColor = BrandBlueSoft,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(999.dp))
+            )
         }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CommandControlCard(
+private fun CommandInputCard(
     config: AgentConfig,
     phase: AgentPhase,
     activeGoal: String,
@@ -452,7 +412,6 @@ private fun CommandControlCard(
     speechError: String?,
     onCommandChange: (String) -> Unit,
     onQuickPrompt: (String) -> Unit,
-    onModeChange: (AgentMode) -> Unit,
     onSubmit: () -> Unit,
     onMicClick: () -> Unit,
     onClearSpeechError: () -> Unit,
@@ -460,41 +419,16 @@ private fun CommandControlCard(
     onStop: () -> Unit
 ) {
     val isActive = phase.isActive
-    val canStart = config.isReadyToRun()
 
     StudioSectionCard(
-        borderColor = if (isListening) ElectricCyan else MaterialTheme.colorScheme.outlineVariant
+        borderColor = if (isListening) BrandAmber else MaterialTheme.colorScheme.outlineVariant
     ) {
-        SegmentedChoiceRow(
-            options = listOf(
-                AgentMode.ACT to stringResource(R.string.settings_mode_act),
-                AgentMode.GUIDE to stringResource(R.string.settings_mode_guide)
-            ),
-            selected = config.agentMode,
-            onSelect = onModeChange,
-            testTagPrefix = "console_mode"
-        )
         if (isActive && activeGoal.isNotBlank()) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = if (config.agentMode == AgentMode.ACT) Icons.Default.TouchApp else Icons.Default.Visibility,
-                    contentDescription = null,
-                    tint = ElectricCyan,
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = activeGoal,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-            }
+            TelemetryPill(
+                text = activeGoal,
+                accent = BrandBlue,
+                backgroundColor = BrandBlueSoft
+            )
         }
 
         OutlinedTextField(
@@ -509,15 +443,15 @@ private fun CommandControlCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             },
-            minLines = 2,
-            maxLines = 4,
+            minLines = 1,
+            maxLines = 3,
             shape = RoundedCornerShape(12.dp),
             colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = ElectricCyan,
+                focusedBorderColor = BrandBlue,
                 unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
                 focusedContainerColor = MaterialTheme.colorScheme.background,
                 unfocusedContainerColor = MaterialTheme.colorScheme.background,
-                cursorColor = ElectricCyan
+                cursorColor = BrandBlue
             ),
             modifier = Modifier
                 .fillMaxWidth()
@@ -553,7 +487,7 @@ private fun CommandControlCard(
         if (!isActive) {
             val quickPrompts = listOf(
                 stringResource(R.string.console_prompt_wifi),
-                stringResource(R.string.console_prompt_guide_dark),
+                stringResource(R.string.console_prompt_youtube),
                 stringResource(R.string.console_prompt_scroll)
             )
             FlowRow(
@@ -572,7 +506,7 @@ private fun CommandControlCard(
                         },
                         colors = SuggestionChipDefaults.suggestionChipColors(
                             containerColor = MaterialTheme.colorScheme.background,
-                            labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            labelColor = InkPrimary
                         ),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier
@@ -591,8 +525,8 @@ private fun CommandControlCard(
             FilledIconButton(
                 onClick = onMicClick,
                 colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = if (isListening) ElectricCyan else MaterialTheme.colorScheme.surfaceVariant,
-                    contentColor = if (isListening) DeepInk else ElectricCyan
+                    containerColor = if (isListening) BrandAmber else BrandBlueSoft,
+                    contentColor = if (isListening) PureWhite else BrandBlue
                 ),
                 modifier = Modifier
                     .size(48.dp)
@@ -605,46 +539,30 @@ private fun CommandControlCard(
                 )
             }
 
-            if (isActive) {
-                Button(
-                    onClick = onSubmit,
-                    enabled = commandInput.isNotBlank(),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("barge_in_send_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Send,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
+            Button(
+                onClick = onSubmit,
+                enabled = isActive && commandInput.isNotBlank() || (!isActive && (config.isReadyToRun() || commandInput.isBlank())),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (isActive) BrandBlue else InkPrimary,
+                    contentColor = PureWhite
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag(if (isActive) "barge_in_send_button" else "start_button")
+            ) {
+                Icon(
+                    imageVector = if (isActive) Icons.AutoMirrored.Filled.Send else Icons.Default.PlayArrow,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(
+                        if (isActive) R.string.console_redirect else R.string.console_start
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(text = stringResource(R.string.console_redirect))
-                }
-            } else {
-                Button(
-                    onClick = onSubmit,
-                    enabled = canStart && commandInput.isNotBlank(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ElectricCyan,
-                        contentColor = DeepInk
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("start_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.PlayArrow,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(text = stringResource(R.string.console_start))
-                }
+                )
             }
         }
 
@@ -656,7 +574,7 @@ private fun CommandControlCard(
                 OutlinedButton(
                     onClick = onTogglePause,
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, SignalAmber.copy(alpha = 0.6f)),
+                    border = BorderStroke(1.dp, SignalAmber),
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)
@@ -681,7 +599,7 @@ private fun CommandControlCard(
                 OutlinedButton(
                     onClick = onStop,
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, CoralCrimson.copy(alpha = 0.65f)),
+                    border = BorderStroke(1.dp, CoralCrimson),
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)
@@ -712,7 +630,7 @@ private fun ConfirmActionCard(
 ) {
     StudioSectionCard(
         borderColor = SignalAmber,
-        containerColor = AmberMuted.copy(alpha = 0.35f)
+        containerColor = AmberSoft.copy(alpha = 0.6f)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -733,7 +651,7 @@ private fun ConfirmActionCard(
         Text(
             text = reason,
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onBackground
+            color = InkPrimary
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -754,8 +672,8 @@ private fun ConfirmActionCard(
                 onClick = onApprove,
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = ElectricCyan,
-                    contentColor = DeepInk
+                    containerColor = BrandBlue,
+                    contentColor = PureWhite
                 ),
                 modifier = Modifier
                     .weight(1f)
@@ -784,8 +702,8 @@ private fun ReadinessBanner(
             .clickable(onClick = onClick)
             .testTag(tag),
         shape = RoundedCornerShape(14.dp),
-        color = container.copy(alpha = 0.5f),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.5f))
+        color = container,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f))
     ) {
         Row(
             modifier = Modifier
@@ -810,7 +728,7 @@ private fun ReadinessBanner(
                 Text(
                     text = body,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onBackground
+                    color = InkPrimary
                 )
             }
         }
@@ -827,8 +745,8 @@ private fun StatusResultBanner(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
-        color = container.copy(alpha = 0.55f),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.55f))
+        color = container,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.5f))
     ) {
         Row(
             modifier = Modifier
@@ -846,7 +764,7 @@ private fun StatusResultBanner(
             Text(
                 text = text,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onBackground
+                color = InkPrimary
             )
         }
     }
@@ -858,20 +776,20 @@ private fun EmptyLogCard() {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 20.dp),
+                .padding(vertical = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Icon(
-                imageVector = Icons.Default.Radar,
+            Image(
+                painter = painterResource(R.drawable.skypilot_logo),
                 contentDescription = null,
-                tint = ElectricCyan.copy(alpha = 0.8f),
-                modifier = Modifier.size(34.dp)
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.size(44.dp)
             )
             Text(
                 text = stringResource(R.string.console_empty_title),
                 style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onBackground
+                color = InkPrimary
             )
             Text(
                 text = stringResource(R.string.console_empty_body),
@@ -885,17 +803,17 @@ private fun EmptyLogCard() {
 @Composable
 private fun StepLogRow(entry: StepLogEntry) {
     val (accent, container) = when (entry.status) {
-        StepStatus.OK -> if (entry.isBargeIn) SignalAmber to AmberMuted else MintEmerald to EmeraldMuted
-        StepStatus.ERROR -> CoralCrimson to CrimsonMuted
-        StepStatus.AWAITING_CONFIRM -> SignalAmber to AmberMuted
-        StepStatus.EXECUTING, StepStatus.THINKING -> ElectricCyan to CyanMuted
-        StepStatus.SKIPPED -> SkyCobalt to CobaltMuted
+        StepStatus.OK -> if (entry.isBargeIn) SignalAmber to AmberSoft else MintEmerald to EmeraldSoft
+        StepStatus.ERROR -> CoralCrimson to CrimsonSoft
+        StepStatus.AWAITING_CONFIRM -> SignalAmber to AmberSoft
+        StepStatus.EXECUTING, StepStatus.THINKING -> BrandBlue to BrandBlueSoft
+        StepStatus.SKIPPED -> BrandAmber to BrandAmberSoft
     }
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surface,
+        color = PureWhite,
         border = BorderStroke(
             1.dp,
             if (entry.isBargeIn) SignalAmber.copy(alpha = 0.6f)
@@ -939,7 +857,7 @@ private fun StepLogRow(entry: StepLogEntry) {
                 Text(
                     text = entry.detail,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onBackground
+                    color = InkPrimary
                 )
             }
         }

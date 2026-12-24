@@ -3,39 +3,39 @@ package com.example.ui.theme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
 
-private val SkyPilotDarkColorScheme = darkColorScheme(
-    primary = ElectricCyan,
-    onPrimary = DeepInk,
-    primaryContainer = CyanMuted,
-    onPrimaryContainer = ElectricCyan,
-    secondary = SkyCobalt,
-    onSecondary = DeepInk,
-    secondaryContainer = CobaltMuted,
-    onSecondaryContainer = SkyCobalt,
+private val SkyPilotLightColorScheme = lightColorScheme(
+    primary = BrandBlue,
+    onPrimary = PureWhite,
+    primaryContainer = BrandBlueSoft,
+    onPrimaryContainer = BrandBlue,
+    secondary = BrandAmber,
+    onSecondary = InkPrimary,
+    secondaryContainer = BrandAmberSoft,
+    onSecondaryContainer = InkPrimary,
     tertiary = MintEmerald,
-    onTertiary = DeepInk,
-    tertiaryContainer = EmeraldMuted,
+    onTertiary = PureWhite,
+    tertiaryContainer = EmeraldSoft,
     onTertiaryContainer = MintEmerald,
-    background = ObsidianBg,
-    onBackground = IceWhite,
-    surface = CarbonSurface,
-    onSurface = IceWhite,
-    surfaceVariant = SteelSurface,
-    onSurfaceVariant = CoolSlate,
-    surfaceContainerLowest = ObsidianBg,
-    surfaceContainerLow = CarbonSurface,
-    surfaceContainer = SteelSurface,
-    surfaceContainerHigh = ElevatedSurface,
-    surfaceContainerHighest = ElevatedSurface,
-    outline = HairlineBorderStrong,
-    outlineVariant = HairlineBorder,
+    background = LightCanvas,
+    onBackground = InkPrimary,
+    surface = LightSurface,
+    onSurface = InkPrimary,
+    surfaceVariant = LightSurfaceVariant,
+    onSurfaceVariant = InkSecondary,
+    surfaceContainerLowest = PureWhite,
+    surfaceContainerLow = LightCanvas,
+    surfaceContainer = LightSurfaceVariant,
+    surfaceContainerHigh = LightSurface,
+    surfaceContainerHighest = LightSurfaceVariant,
+    outline = LightBorderStrong,
+    outlineVariant = LightBorder,
     error = CoralCrimson,
-    onError = IceWhite,
-    errorContainer = CrimsonMuted,
+    onError = PureWhite,
+    errorContainer = CrimsonSoft,
     onErrorContainer = CoralCrimson
 )
 
@@ -50,7 +50,7 @@ private val SkyPilotShapes = Shapes(
 @Composable
 fun SkyPilotTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = SkyPilotDarkColorScheme,
+        colorScheme = SkyPilotLightColorScheme,
         typography = SkyPilotTypography,
         shapes = SkyPilotShapes,
         content = content

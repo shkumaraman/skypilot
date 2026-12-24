@@ -2,7 +2,6 @@ package com.example.overlay
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
@@ -17,19 +16,25 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import com.example.MainActivity
 import com.example.R
 import com.example.model.AgentPhase
 import com.example.model.AnnotationShape
 import com.example.model.OverlayVisual
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.abs
 
 class OverlayManager(
     private val context: Context,
+    private val onOrbTap: () -> Unit,
     private val onTogglePause: () -> Unit,
     private val onStop: () -> Unit,
+    private val onCloseOrb: () -> Unit,
     private val onConfirmApprove: () -> Unit,
     private val onConfirmCancel: () -> Unit
 ) {
@@ -39,27 +44,42 @@ class OverlayManager(
     private val density = context.resources.displayMetrics.density
 
     private var annotationView: OverlayAnnotationView? = null
-    private var pillContainer: LinearLayout? = null
-    private var pillParams: WindowManager.LayoutParams? = null
-    private var statusDot: View? = null
+    private var rootContainer: LinearLayout? = null
+    private var orbFrame: FrameLayout? = null
+    private var orbBg: GradientDrawable? = null
+    private var statusPill: LinearLayout? = null
     private var statusText: TextView? = null
     private var pauseButton: TextView? = null
+    private var stopButton: TextView? = null
     private var confirmCard: LinearLayout? = null
     private var confirmReasonView: TextView? = null
+    private var currentPhase: AgentPhase = AgentPhase.Idle
+    private var currentStep: Int = 0
+    private var currentMaxSteps: Int = 20
+    private var listeningNow: Boolean = false
+    private var listeningText: String = ""
     private var attached = false
+
+    private val _isOrbVisible = MutableStateFlow(false)
+    val isOrbVisible: StateFlow<Boolean> = _isOrbVisible.asStateFlow()
 
     fun canDrawOverlays(): Boolean = Settings.canDrawOverlays(context)
 
     fun show() {
         mainHandler.post {
-            if (!canDrawOverlays() || attached) return@post
-            try {
-                attachAnnotationLayer()
-                attachPillLayer()
-                attached = true
-            } catch (_: Exception) {
-                hideInternal()
+            if (!canDrawOverlays()) return@post
+            if (!attached) {
+                try {
+                    attachAnnotationLayer()
+                    attachOrbLayer()
+                    attached = true
+                    _isOrbVisible.value = true
+                } catch (_: Exception) {
+                    hideInternal()
+                    return@post
+                }
             }
+            renderState()
         }
     }
 
@@ -72,8 +92,9 @@ class OverlayManager(
             if (!attached && canDrawOverlays()) {
                 try {
                     attachAnnotationLayer()
-                    attachPillLayer()
+                    attachOrbLayer()
                     attached = true
+                    _isOrbVisible.value = true
                 } catch (_: Exception) {
                     return@post
                 }
@@ -110,45 +131,67 @@ class OverlayManager(
                 label = label,
                 shape = AnnotationShape.ARROW,
                 createdAtMs = now,
-                durationMs = 2600L
+                durationMs = 2400L
             )
         )
     }
 
     fun updatePhase(phase: AgentPhase, step: Int, maxSteps: Int) {
         mainHandler.post {
-            if (!attached) return@post
-            val dotColor = when (phase) {
-                is AgentPhase.Thinking, is AgentPhase.Acting -> CYAN
-                is AgentPhase.Paused, is AgentPhase.AwaitingConfirm -> AMBER
-                is AgentPhase.Completed -> EMERALD
-                is AgentPhase.Error -> CRIMSON
-                is AgentPhase.Idle -> SLATE
-            }
-            (statusDot?.background as? GradientDrawable)?.setColor(dotColor)
+            currentPhase = phase
+            currentStep = step
+            currentMaxSteps = maxSteps
+            if (attached) renderState()
+        }
+    }
 
-            statusText?.text = when (phase) {
-                is AgentPhase.Thinking -> "S${phase.step}/$maxSteps · Thinking"
-                is AgentPhase.Acting -> "S${phase.step}/$maxSteps · ${phase.label}"
-                is AgentPhase.Paused -> "Paused"
-                is AgentPhase.AwaitingConfirm -> "Confirm"
-                is AgentPhase.Completed -> "Done"
-                is AgentPhase.Error -> "Error"
-                is AgentPhase.Idle -> "Ready $step/$maxSteps"
-            }
+    fun updateListening(isListening: Boolean, partialText: String) {
+        mainHandler.post {
+            listeningNow = isListening
+            listeningText = partialText
+            if (attached) renderState()
+        }
+    }
 
-            pauseButton?.text = if (phase is AgentPhase.Paused) {
-                context.getString(R.string.overlay_resume)
-            } else {
-                context.getString(R.string.overlay_pause)
-            }
+    private fun renderState() {
+        val ringColor = when {
+            listeningNow -> AMBER
+            currentPhase is AgentPhase.Thinking || currentPhase is AgentPhase.Acting -> BLUE
+            currentPhase is AgentPhase.Paused || currentPhase is AgentPhase.AwaitingConfirm -> AMBER_DARK
+            currentPhase is AgentPhase.Completed -> EMERALD
+            currentPhase is AgentPhase.Error -> CRIMSON
+            else -> BORDER
+        }
+        orbBg?.setStroke(dp(if (listeningNow || currentPhase.isActive) 3 else 2), ringColor)
 
-            if (phase is AgentPhase.AwaitingConfirm) {
-                confirmReasonView?.text = phase.reason
-                confirmCard?.visibility = View.VISIBLE
-            } else {
-                confirmCard?.visibility = View.GONE
-            }
+        val showPill = listeningNow || currentPhase.isActive || currentPhase is AgentPhase.Error || currentPhase is AgentPhase.Completed
+        statusPill?.visibility = if (showPill) View.VISIBLE else View.GONE
+
+        statusText?.text = when {
+            listeningNow -> listeningText.ifBlank { "Listening…" }
+            currentPhase is AgentPhase.Thinking -> "S$currentStep/$currentMaxSteps · Thinking"
+            currentPhase is AgentPhase.Acting -> "S$currentStep/$currentMaxSteps · ${(currentPhase as AgentPhase.Acting).label}"
+            currentPhase is AgentPhase.Paused -> "Paused"
+            currentPhase is AgentPhase.AwaitingConfirm -> "Confirm"
+            currentPhase is AgentPhase.Completed -> "Done · Tap icon to speak"
+            currentPhase is AgentPhase.Error -> "Tap icon to retry"
+            else -> "Tap to speak"
+        }
+
+        val showControls = currentPhase.isActive && !listeningNow
+        pauseButton?.visibility = if (showControls) View.VISIBLE else View.GONE
+        stopButton?.visibility = if (showControls) View.VISIBLE else View.GONE
+        pauseButton?.text = if (currentPhase is AgentPhase.Paused) {
+            context.getString(R.string.overlay_resume)
+        } else {
+            context.getString(R.string.overlay_pause)
+        }
+
+        if (currentPhase is AgentPhase.AwaitingConfirm) {
+            confirmReasonView?.text = (currentPhase as AgentPhase.AwaitingConfirm).reason
+            confirmCard?.visibility = View.VISIBLE
+        } else {
+            confirmCard?.visibility = View.GONE
         }
     }
 
@@ -170,7 +213,7 @@ class OverlayManager(
     }
 
     @SuppressLint("ClickableViewAccessibility")
-    private fun attachPillLayer() {
+    private fun attachOrbLayer() {
         val overlayType = overlayWindowType()
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -180,75 +223,87 @@ class OverlayManager(
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            x = 0
-            y = dp(48)
+            gravity = Gravity.TOP or Gravity.START
+            x = dp(18)
+            y = dp(140)
         }
 
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
+            gravity = Gravity.START
         }
 
-        val card = buildConfirmCard().apply {
-            visibility = View.GONE
+        val topRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
-        confirmCard = card
+
+        val bg = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(WHITE)
+            setStroke(dp(2), BORDER)
+        }
+        orbBg = bg
+
+        val orb = FrameLayout(context).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(58), dp(58))
+            elevation = dp(8).toFloat()
+            background = bg
+            contentDescription = context.getString(R.string.console_mic_desc)
+        }
+
+        val logo = ImageView(context).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setImageResource(R.drawable.skypilot_logo)
+            contentDescription = context.getString(R.string.app_name)
+        }
+        orb.addView(logo)
+        orbFrame = orb
 
         val pill = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(2), dp(4), dp(2))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginStart = dp(8)
+            }
+            setPadding(dp(12), dp(2), dp(6), dp(2))
             minimumHeight = dp(48)
+            elevation = dp(6).toFloat()
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(24).toFloat()
-                setColor(Color.argb(238, 11, 18, 28))
-                setStroke(dp(1), Color.argb(180, 34, 48, 71))
+                setColor(Color.argb(246, 255, 255, 255))
+                setStroke(dp(1), BORDER)
             }
+            visibility = View.GONE
         }
-
-        val dot = View(context).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(9), dp(9)).apply {
-                marginEnd = dp(8)
-            }
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(CYAN)
-            }
-        }
-        statusDot = dot
+        statusPill = pill
 
         val label = TextView(context).apply {
-            text = "SkyPilot"
-            setTextColor(ICE)
+            setTextColor(INK)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            maxWidth = dp(148)
-            minHeight = dp(48)
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, dp(8), 0)
-            setOnClickListener {
-                val intent = Intent(context, MainActivity::class.java).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                }
-                context.startActivity(intent)
-            }
+            maxWidth = dp(170)
+            setPadding(0, 0, dp(6), 0)
         }
         statusText = label
 
         val pause = TextView(context).apply {
             text = context.getString(R.string.overlay_pause)
-            setTextColor(AMBER)
+            setTextColor(AMBER_DARK)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            minWidth = dp(56)
+            minWidth = dp(52)
             minHeight = dp(48)
-            setPadding(dp(10), 0, dp(10), 0)
-            contentDescription = context.getString(R.string.overlay_pause)
+            setPadding(dp(8), 0, dp(8), 0)
+            visibility = View.GONE
             setOnClickListener { onTogglePause() }
         }
         pauseButton = pause
@@ -259,83 +314,114 @@ class OverlayManager(
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            minWidth = dp(52)
+            minWidth = dp(48)
             minHeight = dp(48)
-            setPadding(dp(10), 0, dp(12), 0)
-            contentDescription = context.getString(R.string.overlay_stop)
+            setPadding(dp(8), 0, dp(8), 0)
+            visibility = View.GONE
             setOnClickListener { onStop() }
         }
+        stopButton = stop
 
-        pill.addView(dot)
+        val close = TextView(context).apply {
+            text = "×"
+            setTextColor(INK_MUTED)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            gravity = Gravity.CENTER
+            minWidth = dp(40)
+            minHeight = dp(48)
+            setPadding(dp(4), 0, dp(6), 0)
+            contentDescription = "Hide floating icon"
+            setOnClickListener { onCloseOrb() }
+        }
+
         pill.addView(label)
         pill.addView(pause)
         pill.addView(stop)
+        pill.addView(close)
 
         var startX = 0
         var startY = 0
         var touchX = 0f
         var touchY = 0f
         var moved = false
+        var downTime = 0L
 
-        pill.setOnTouchListener { _, event ->
+        orb.setOnTouchListener { _, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     startX = params.x
                     startY = params.y
                     touchX = event.rawX
                     touchY = event.rawY
+                    downTime = System.currentTimeMillis()
                     moved = false
-                    false
+                    true
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = (event.rawX - touchX).toInt()
                     val dy = (event.rawY - touchY).toInt()
-                    if (abs(dx) > dp(6) || abs(dy) > dp(6)) {
+                    if (abs(dx) > dp(8) || abs(dy) > dp(8)) {
                         moved = true
-                        params.x = startX + dx
-                        params.y = (startY + dy).coerceAtLeast(dp(16))
+                        params.x = (startX + dx).coerceAtLeast(dp(6))
+                        params.y = (startY + dy).coerceAtLeast(dp(24))
                         if (attached) {
                             windowManager.updateViewLayout(root, params)
                         }
                     }
-                    moved
+                    true
                 }
-                else -> moved
+                MotionEvent.ACTION_UP -> {
+                    val elapsed = System.currentTimeMillis() - downTime
+                    if (!moved && elapsed < 500L) {
+                        onOrbTap()
+                    } else if (!moved && elapsed >= 600L) {
+                        onCloseOrb()
+                    }
+                    true
+                }
+                else -> false
             }
         }
 
-        root.addView(pill)
+        val card = buildConfirmCard().apply {
+            visibility = View.GONE
+        }
+        confirmCard = card
+
+        topRow.addView(orb)
+        topRow.addView(pill)
+        root.addView(topRow)
         root.addView(card)
 
         windowManager.addView(root, params)
-        pillContainer = root
-        pillParams = params
+        rootContainer = root
     }
 
     private fun buildConfirmCard(): LinearLayout {
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(dp(276), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(270), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(8)
             }
+            elevation = dp(8).toFloat()
             setPadding(dp(14), dp(12), dp(14), dp(8))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(16).toFloat()
-                setColor(Color.argb(246, 15, 22, 34))
+                setColor(WHITE)
                 setStroke(dp(1), AMBER)
             }
         }
 
         val title = TextView(context).apply {
             text = context.getString(R.string.overlay_confirm_title)
-            setTextColor(AMBER)
+            setTextColor(AMBER_DARK)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
         }
 
         val reason = TextView(context).apply {
-            setTextColor(ICE)
+            setTextColor(INK)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setPadding(0, dp(4), 0, dp(8))
             maxLines = 4
@@ -362,7 +448,7 @@ class OverlayManager(
 
         val approve = TextView(context).apply {
             text = context.getString(R.string.overlay_approve)
-            setTextColor(Color.rgb(4, 16, 22))
+            setTextColor(WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
@@ -372,7 +458,7 @@ class OverlayManager(
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(12).toFloat()
-                setColor(CYAN)
+                setColor(BLUE)
             }
             setOnClickListener { onConfirmApprove() }
         }
@@ -392,21 +478,24 @@ class OverlayManager(
             } catch (_: Exception) {
             }
         }
-        pillContainer?.let {
+        rootContainer?.let {
             try {
                 windowManager.removeView(it)
             } catch (_: Exception) {
             }
         }
         annotationView = null
-        pillContainer = null
-        pillParams = null
-        confirmCard = null
-        confirmReasonView = null
-        statusDot = null
+        rootContainer = null
+        orbFrame = null
+        orbBg = null
+        statusPill = null
         statusText = null
         pauseButton = null
+        stopButton = null
+        confirmCard = null
+        confirmReasonView = null
         attached = false
+        _isOrbVisible.value = false
     }
 
     private fun overlayWindowType(): Int {
@@ -421,11 +510,14 @@ class OverlayManager(
     private fun dp(value: Int): Int = (value * density).toInt()
 
     companion object {
-        private val CYAN = Color.rgb(0, 229, 255)
-        private val EMERALD = Color.rgb(16, 240, 160)
-        private val AMBER = Color.rgb(255, 176, 32)
-        private val CRIMSON = Color.rgb(255, 77, 106)
-        private val ICE = Color.rgb(241, 245, 249)
-        private val SLATE = Color.rgb(148, 163, 184)
+        private val WHITE = Color.rgb(255, 255, 255)
+        private val BORDER = Color.rgb(220, 227, 236)
+        private val INK = Color.rgb(20, 24, 31)
+        private val INK_MUTED = Color.rgb(107, 114, 128)
+        private val BLUE = Color.rgb(2, 132, 199)
+        private val AMBER = Color.rgb(229, 160, 0)
+        private val AMBER_DARK = Color.rgb(180, 83, 9)
+        private val EMERALD = Color.rgb(15, 157, 88)
+        private val CRIMSON = Color.rgb(220, 38, 38)
     }
 }

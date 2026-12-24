@@ -13,7 +13,6 @@ import com.example.SkyPilotApp
 import com.example.accessibility.SkyPilotAccessibilityService
 import com.example.capture.ScreenCaptureService
 import com.example.model.AgentConfig
-import com.example.model.AgentMode
 import com.example.model.AgentPhase
 import com.example.model.AppTab
 import com.example.model.EndpointPreset
@@ -22,7 +21,6 @@ import com.example.model.PermissionSnapshot
 import com.example.model.ProviderFormat
 import com.example.model.StepLogEntry
 import com.example.network.TestConnectionResult
-import com.example.voice.SpeechInputController
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -38,10 +36,6 @@ data class ConnectionTestUiState(
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as SkyPilotApp
-    private val speechController = SpeechInputController(
-        context = application,
-        onFinalResult = { spoken -> onVoiceResult(spoken) }
-    )
 
     private val _selectedTab = MutableStateFlow(AppTab.CONSOLE)
     val selectedTab: StateFlow<AppTab> = _selectedTab.asStateFlow()
@@ -64,13 +58,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val activeGoal: StateFlow<String> = app.agentController.activeGoal
     val currentStep: StateFlow<Int> = app.agentController.currentStep
     val logs: StateFlow<List<StepLogEntry>> = app.agentController.logs
+    val isOrbVisible: StateFlow<Boolean> = app.overlayManager.isOrbVisible
 
-    val isListening: StateFlow<Boolean> = speechController.isListening
-    val partialSpeech: StateFlow<String> = speechController.partialText
-    val speechError: StateFlow<String?> = speechController.error
+    val isListening: StateFlow<Boolean> = app.speechController.isListening
+    val partialSpeech: StateFlow<String> = app.speechController.partialText
+    val speechError: StateFlow<String?> = app.speechController.error
 
     init {
         refreshPermissions()
+        viewModelScope.launch {
+            app.lastSpokenCommand.collect { spoken ->
+                if (spoken.isNotBlank() && !phase.value.isActive) {
+                    _commandInput.value = ""
+                }
+            }
+        }
     }
 
     fun selectTab(tab: AppTab) {
@@ -135,12 +137,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun updateAgentMode(mode: AgentMode) {
-        _draftConfig.update { it.copy(agentMode = mode) }
-        val updated = app.configState.value.copy(agentMode = mode)
-        app.updateStoredConfig(updated)
-    }
-
     fun updatePerceptionMode(mode: PerceptionMode) {
         _draftConfig.update { it.copy(perceptionMode = mode) }
         val updated = app.configState.value.copy(perceptionMode = mode)
@@ -185,30 +181,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun submitCommandOrBargeIn() {
+    fun submitCommandOrLaunchOrb(onLaunchedToBackground: () -> Unit) {
         val text = _commandInput.value.trim()
-        if (text.isEmpty()) return
-        if (phase.value.isActive) {
-            app.agentController.submitBargeIn(text)
+        if (text.isNotEmpty()) {
+            if (phase.value.isActive) {
+                app.agentController.submitBargeIn(text)
+            } else {
+                app.agentController.start(text)
+            }
             _commandInput.value = ""
-        } else {
-            app.agentController.start(text)
+            return
         }
+        app.launchFloatingPilot(autoListen = permissions.value.micGranted)
+        onLaunchedToBackground()
     }
+
+    fun launchFloatingOrbOnly(onLaunchedToBackground: () -> Unit) {
+        app.launchFloatingPilot(autoListen = permissions.value.micGranted)
+        onLaunchedToBackground()
+    }
+
+    fun hideFloatingOrb() = app.hideFloatingPilot()
 
     fun togglePause() = app.agentController.togglePause()
 
-    fun stopAgent() = app.agentController.stop()
+    fun stopAgent() = app.agentController.stop(hideOrb = false)
 
     fun resolveConfirm(approved: Boolean) = app.agentController.resolveConfirm(approved)
 
     fun clearLogs() = app.agentController.clearLogs()
 
-    fun toggleMic() = speechController.toggleListening()
+    fun toggleMic() = app.speechController.toggleListening()
 
-    fun clearSpeechError() = speechController.clearError()
+    fun clearSpeechError() = app.speechController.clearError()
 
     fun previewOverlay() {
+        app.overlayManager.show()
         app.overlayManager.previewOverlay(app.getString(com.example.R.string.overlay_test_label))
     }
 
@@ -246,20 +254,5 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             notificationsGranted = notificationsGranted,
             mediaProjectionReady = ScreenCaptureService.isCapturing.value
         )
-    }
-
-    private fun onVoiceResult(spoken: String) {
-        _commandInput.value = spoken
-        if (phase.value.isActive) {
-            app.agentController.submitBargeIn(spoken)
-            _commandInput.value = ""
-        } else if (savedConfig.value.isReadyToRun() && permissions.value.accessibilityEnabled) {
-            app.agentController.start(spoken)
-        }
-    }
-
-    override fun onCleared() {
-        speechController.release()
-        super.onCleared()
     }
 }

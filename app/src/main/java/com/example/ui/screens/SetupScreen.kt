@@ -49,15 +49,14 @@ import com.example.R
 import com.example.model.PermissionSnapshot
 import com.example.ui.components.StudioSectionCard
 import com.example.ui.components.TelemetryPill
-import com.example.ui.theme.AmberMuted
-import com.example.ui.theme.CobaltMuted
-import com.example.ui.theme.CyanMuted
-import com.example.ui.theme.DeepInk
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.EmeraldMuted
+import com.example.ui.theme.AmberSoft
+import com.example.ui.theme.BrandBlue
+import com.example.ui.theme.BrandBlueSoft
+import com.example.ui.theme.EmeraldSoft
+import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.MintEmerald
+import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SignalAmber
-import com.example.ui.theme.SkyCobalt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -85,14 +84,14 @@ fun SetupScreen(
                 Text(
                     text = stringResource(R.string.setup_title),
                     style = MaterialTheme.typography.headlineSmall,
-                    color = MaterialTheme.colorScheme.onBackground
+                    color = InkPrimary
                 )
             },
             actions = {
                 TelemetryPill(
                     text = "$coreGranted/3 ready",
                     accent = if (coreGranted == 3) MintEmerald else SignalAmber,
-                    backgroundColor = if (coreGranted == 3) EmeraldMuted else AmberMuted,
+                    backgroundColor = if (coreGranted == 3) EmeraldSoft else AmberSoft,
                     modifier = Modifier.padding(end = 12.dp)
                 )
             },
@@ -232,9 +231,9 @@ private fun ChecklistCard(
     onSecondaryAction: (() -> Unit)? = null
 ) {
     val (pillText, pillAccent, pillBg) = when {
-        isGranted -> Triple(stringResource(R.string.setup_status_enabled), MintEmerald, EmeraldMuted)
-        isOptional -> Triple(stringResource(R.string.setup_status_optional), SkyCobalt, CobaltMuted)
-        else -> Triple(stringResource(R.string.setup_status_needed), SignalAmber, AmberMuted)
+        isGranted -> Triple(stringResource(R.string.setup_status_enabled), MintEmerald, EmeraldSoft)
+        isOptional -> Triple(stringResource(R.string.setup_status_optional), BrandBlue, BrandBlueSoft)
+        else -> Triple(stringResource(R.string.setup_status_needed), SignalAmber, AmberSoft)
     }
 
     StudioSectionCard(
@@ -248,12 +247,12 @@ private fun ChecklistCard(
         ) {
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = if (isGranted) EmeraldMuted else MaterialTheme.colorScheme.surfaceVariant
+                color = if (isGranted) EmeraldSoft else BrandBlueSoft
             ) {
                 Icon(
                     imageVector = if (isGranted) Icons.Default.CheckCircle else icon,
                     contentDescription = null,
-                    tint = if (isGranted) MintEmerald else ElectricCyan,
+                    tint = if (isGranted) MintEmerald else BrandBlue,
                     modifier = Modifier
                         .padding(10.dp)
                         .size(22.dp)
@@ -271,7 +270,7 @@ private fun ChecklistCard(
                     Text(
                         text = title,
                         style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onBackground,
+                        color = InkPrimary,
                         modifier = Modifier.weight(1f)
                     )
                     TelemetryPill(text = pillText, accent = pillAccent, backgroundColor = pillBg)
@@ -298,11 +297,11 @@ private fun ChecklistCard(
                     Icon(
                         imageVector = Icons.Default.Visibility,
                         contentDescription = null,
-                        tint = ElectricCyan,
+                        tint = BrandBlue,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(text = secondaryActionLabel, color = ElectricCyan)
+                    Text(text = secondaryActionLabel, color = BrandBlue)
                 }
             }
             if (isGranted) {
@@ -314,15 +313,15 @@ private fun ChecklistCard(
                         .heightIn(min = 48.dp)
                         .testTag(tag)
                 ) {
-                    Text(text = actionLabel, color = MaterialTheme.colorScheme.onBackground)
+                    Text(text = actionLabel, color = InkPrimary)
                 }
             } else {
                 Button(
                     onClick = onAction,
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = ElectricCyan,
-                        contentColor = DeepInk
+                        containerColor = BrandBlue,
+                        contentColor = PureWhite
                     ),
                     modifier = Modifier
                         .heightIn(min = 48.dp)
@@ -345,7 +344,7 @@ private fun RestrictedSettingsGuideCard(onOpenAppInfo: () -> Unit) {
     )
     StudioSectionCard(
         borderColor = SignalAmber.copy(alpha = 0.45f),
-        containerColor = AmberMuted.copy(alpha = 0.22f)
+        containerColor = AmberSoft.copy(alpha = 0.55f)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -371,12 +370,12 @@ private fun RestrictedSettingsGuideCard(onOpenAppInfo: () -> Unit) {
                 TelemetryPill(
                     text = "${index + 1}",
                     accent = SignalAmber,
-                    backgroundColor = AmberMuted
+                    backgroundColor = PureWhite
                 )
                 Text(
                     text = stepText,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onBackground,
+                    color = InkPrimary,
                     modifier = Modifier.padding(top = 3.dp)
                 )
             }
@@ -389,7 +388,7 @@ private fun RestrictedSettingsGuideCard(onOpenAppInfo: () -> Unit) {
                 .heightIn(min = 48.dp)
                 .testTag("setup_app_info_button")
         ) {
-            Text(text = stringResource(R.string.setup_action_app_info), color = SignalAmber)
+            Text(text = stringResource(R.string.setup_action_app_info), color = InkPrimary)
         }
     }
 }

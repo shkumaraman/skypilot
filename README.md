@@ -6,21 +6,21 @@
 
 <p align="center">
   <strong>Standalone, zero-backend BYOK autonomous Android phone-use agent</strong><br />
-  Real-time voice &amp; text control · Dual OpenAI / Gemini REST client · On-device Keystore encryption · Material 3 Dark Studio UI
+  Floating icon voice control · Dual OpenAI / Gemini REST client · On-device Keystore encryption · Material 3 Light UI
 </p>
 
 <p align="center">
-  <img alt="Platform" src="https://img.shields.io/badge/Android-7.0%2B%20(API%2024--37)-00E5FF?style=flat-square&logo=android&logoColor=white" />
-  <img alt="Package" src="https://img.shields.io/badge/Package-com.ska.skypilot-151E2E?style=flat-square" />
-  <img alt="UI" src="https://img.shields.io/badge/UI-Jetpack%20Compose%20M3-38BDF8?style=flat-square" />
-  <img alt="Backend" src="https://img.shields.io/badge/Backend-Zero%20Server%20(BYOK)-10F0A0?style=flat-square" />
+  <img alt="Platform" src="https://img.shields.io/badge/Android-7.0%2B%20(API%2024--37)-0284C7?style=flat-square&logo=android&logoColor=white" />
+  <img alt="Package" src="https://img.shields.io/badge/Package-com.ska.skypilot-14181F?style=flat-square" />
+  <img alt="UI" src="https://img.shields.io/badge/UI-Jetpack%20Compose%20M3-0369A1?style=flat-square" />
+  <img alt="Backend" src="https://img.shields.io/badge/Backend-Zero%20Server%20(BYOK)-059669?style=flat-square" />
 </p>
 
 ---
 
 ## Overview
 
-**SkyPilot** is a native Kotlin Android application inspired by Skydive. It turns your own AI endpoint into a real-time phone-use agent that can either **act autonomously** (`Act` mode) or **visually coach you** (`Guide` mode) across any app on your device.
+**SkyPilot** is a native Kotlin Android application inspired by Skydive. Start it to float the **SkyPilot icon orb** over any app—tap the icon, speak your command, and watch it execute autonomously across your device.
 
 Everything runs strictly on-device with **zero backend servers**. Your API key is encrypted with hardware-backed **Android Keystore (AES-256-GCM)** and sent directly from your phone to the endpoint you choose.
 
@@ -28,6 +28,10 @@ Everything runs strictly on-device with **zero backend servers**. Your API key i
 
 ## Key Features
 
+- **Floating App Icon + Instant Voice Control**
+  - Launching SkyPilot places a draggable frosted **SkyPilot logo orb** over any screen.
+  - Tap the icon to start `SpeechRecognizer` listening immediately—speak naturally and the command runs right away.
+  - Long-press the orb (or tap **Hide**) to dismiss it anytime; interrupt or redirect mid-task without restarting.
 - **Zero-Backend BYOK Settings**
   - Switch between **OpenAI-Compatible** (`/chat/completions`) and **Gemini Native** (`:generateContent`) REST formats.
   - One-tap **Quick Presets** for **OpenAI**, **OpenRouter**, **Gemini**, and **Local (Ollama/Proxy)**.
@@ -36,18 +40,14 @@ Everything runs strictly on-device with **zero backend servers**. Your API key i
 - **Dual Screen Perception**
   - **Fast UI Tree (`AccessibilityService`)**: Extracts visible interactive elements (`text`, `contentDescription`, `resource-id`, `className`, `clickable`, `editable`, and center `x, y` bounds) into a compact, token-efficient JSON array.
   - **Live Frame Stream (`MediaProjection`, optional)**: Captures throttled, downscaled JPEG frames via an Android 14+ compliant `mediaProjection` foreground service for vision-capable models.
-- **Real-Time Voice & Barge-In Control**
-  - Built-in `SpeechRecognizer` microphone button + text command box + **Quick Command** suggestion chips.
-  - Interrupt, redirect, or change instructions mid-task without restarting the session.
-  - Tap the floating overlay pill label from any app to jump straight back to SkyPilot for instant barge-in.
 - **Floating Overlay & Safety Controls (`SYSTEM_ALERT_WINDOW`)**
-  - Non-blocking transparent canvas layer draws animated cyan tap rings, long-press pulses, gradient swipe trails, and Guide-mode arrows, circles, and labels.
-  - Persistent draggable **Pause / Stop** pill stays accessible above every app while letting user touches pass through everywhere else.
-  - **Inline confirmation card** (`ask_confirm`) pauses execution for explicit **Approve / Cancel** approval before sensitive actions.
+  - Non-blocking transparent canvas layer draws crisp tap rings, long-press pulses, gradient swipe trails, and callout markers.
+  - Frosted live transcript pill and **Pause / Stop** controls stay accessible above every app while letting user touches pass through everywhere else.
+  - **Inline confirmation card** (`ask_confirm`) pauses execution for explicit **Approve / Cancel** approval before irreversible sensitive actions.
   - Rolling history of recent actions with automatic duplicate-loop warning fed back to the model.
-- **Material 3 Dark Studio UI**
-  - Custom obsidian + electric cyan Material 3 theme using `TopAppBar`, `ElevatedCard`, `SingleChoiceSegmentedButtonRow`, `LinearProgressIndicator`, `SuggestionChip`, and adaptive `NavigationBar` / `NavigationRail`.
-  - Bundled static typography: **Space Grotesk**, **Plus Jakarta Sans**, and **JetBrains Mono**.
+- **Material 3 Light UI**
+  - Clean light Material 3 theme using `TopAppBar`, `ElevatedCard`, `LinearProgressIndicator`, `SuggestionChip`, and adaptive `NavigationBar` / `NavigationRail`.
+  - Built-in Jetpack Compose `SansSerif` and `Monospace` typography with zero external font file dependencies.
   - Zero deprecated API warnings on Kotlin compilation.
 
 ---

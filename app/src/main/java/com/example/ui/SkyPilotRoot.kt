@@ -22,10 +22,10 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Checklist
-import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Checklist
-import androidx.compose.material.icons.outlined.PlayCircle
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -55,8 +55,8 @@ import com.example.model.AppTab
 import com.example.ui.screens.ConsoleScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SetupScreen
-import com.example.ui.theme.CyanMuted
-import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.BrandBlue
+import com.example.ui.theme.BrandBlueSoft
 
 private data class NavDestination(
     val tab: AppTab,
@@ -68,6 +68,7 @@ private data class NavDestination(
 @Composable
 fun SkyPilotRoot(viewModel: MainViewModel) {
     val context = LocalContext.current
+    val activity = context as? Activity
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
@@ -80,6 +81,7 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
     val currentStep by viewModel.currentStep.collectAsStateWithLifecycle()
     val commandInput by viewModel.commandInput.collectAsStateWithLifecycle()
     val logs by viewModel.logs.collectAsStateWithLifecycle()
+    val isOrbVisible by viewModel.isOrbVisible.collectAsStateWithLifecycle()
     val isListening by viewModel.isListening.collectAsStateWithLifecycle()
     val partialSpeech by viewModel.partialSpeech.collectAsStateWithLifecycle()
     val speechError by viewModel.speechError.collectAsStateWithLifecycle()
@@ -107,6 +109,15 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
         }
     }
 
+    val micForOrbLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        viewModel.refreshPermissions()
+        if (granted && Settings.canDrawOverlays(context)) {
+            viewModel.launchFloatingOrbOnly { activity?.moveTaskToBack(true) }
+        }
+    }
+
     val micOnlyLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) {
@@ -129,7 +140,7 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
     }
 
     val destinations = listOf(
-        NavDestination(AppTab.CONSOLE, R.string.tab_console, Icons.Filled.PlayCircle, Icons.Outlined.PlayCircle),
+        NavDestination(AppTab.CONSOLE, R.string.tab_console, Icons.Filled.Home, Icons.Outlined.Home),
         NavDestination(AppTab.SETUP, R.string.tab_setup, Icons.Filled.Checklist, Icons.Outlined.Checklist),
         NavDestination(AppTab.SETTINGS, R.string.tab_settings, Icons.Filled.Settings, Icons.Outlined.Settings)
     )
@@ -145,6 +156,7 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
                 if (!useRail) {
                     NavigationBar(
                         containerColor = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 2.dp,
                         windowInsets = WindowInsets.navigationBars
                     ) {
                         destinations.forEach { dest ->
@@ -160,9 +172,9 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
                                 },
                                 label = { Text(text = stringResource(dest.labelRes)) },
                                 colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = ElectricCyan,
-                                    selectedTextColor = ElectricCyan,
-                                    indicatorColor = CyanMuted,
+                                    selectedIconColor = BrandBlue,
+                                    selectedTextColor = BrandBlue,
+                                    indicatorColor = BrandBlueSoft,
                                     unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                     unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                                 ),
@@ -196,9 +208,9 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
                                 },
                                 label = { Text(text = stringResource(dest.labelRes)) },
                                 colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = ElectricCyan,
-                                    selectedTextColor = ElectricCyan,
-                                    indicatorColor = CyanMuted,
+                                    selectedIconColor = BrandBlue,
+                                    selectedTextColor = BrandBlue,
+                                    indicatorColor = BrandBlueSoft,
                                     unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                     unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                                 ),
@@ -218,13 +230,26 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
                             currentStep = currentStep,
                             commandInput = commandInput,
                             logs = logs,
+                            isOrbVisible = isOrbVisible,
                             isListening = isListening,
                             partialSpeech = partialSpeech,
                             speechError = speechError,
                             onCommandChange = viewModel::updateCommandInput,
                             onQuickPrompt = viewModel::applyQuickPrompt,
-                            onModeChange = viewModel::updateAgentMode,
-                            onSubmit = viewModel::submitCommandOrBargeIn,
+                            onStartOrSubmit = {
+                                if (commandInput.isNotBlank()) {
+                                    viewModel.submitCommandOrLaunchOrb {}
+                                } else if (!permissions.overlayEnabled) {
+                                    viewModel.selectTab(AppTab.SETUP)
+                                } else if (!permissions.micGranted) {
+                                    micForOrbLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                } else {
+                                    viewModel.launchFloatingOrbOnly {
+                                        activity?.moveTaskToBack(true)
+                                    }
+                                }
+                            },
+                            onHideOrb = viewModel::hideFloatingOrb,
                             onMicClick = {
                                 if (permissions.micGranted) {
                                     viewModel.toggleMic()
@@ -271,7 +296,6 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
                             onBaseUrlChange = viewModel::updateBaseUrl,
                             onApiKeyChange = viewModel::updateApiKey,
                             onModelNameChange = viewModel::updateModelName,
-                            onAgentModeChange = viewModel::updateAgentMode,
                             onPerceptionModeChange = viewModel::updatePerceptionMode,
                             onMaxStepsChange = viewModel::updateMaxSteps,
                             onTestAndSave = viewModel::testAndSaveConfig

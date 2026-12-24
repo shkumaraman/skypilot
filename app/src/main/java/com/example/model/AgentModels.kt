@@ -5,11 +5,6 @@ enum class ProviderFormat(val label: String) {
     GEMINI_NATIVE("Gemini Native")
 }
 
-enum class AgentMode(val label: String) {
-    ACT("Act"),
-    GUIDE("Guide")
-}
-
 enum class PerceptionMode(val label: String) {
     UI_TREE("Fast UI Tree"),
     LIVE_FRAME("Live Frame Stream")
@@ -67,7 +62,6 @@ data class AgentConfig(
     val baseUrl: String = "https://api.openai.com/v1",
     val apiKey: String = "",
     val modelName: String = "gpt-4o",
-    val agentMode: AgentMode = AgentMode.ACT,
     val perceptionMode: PerceptionMode = PerceptionMode.UI_TREE,
     val maxSteps: Int = DEFAULT_MAX_STEPS,
     val isVerified: Boolean = false,

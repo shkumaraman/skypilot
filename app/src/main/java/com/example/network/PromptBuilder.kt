@@ -1,7 +1,6 @@
 package com.example.network
 
 import com.example.model.ActionHistoryEntry
-import com.example.model.AgentMode
 import com.example.model.ScreenNode
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
@@ -14,18 +13,13 @@ object PromptBuilder {
     )
 
     fun buildSystemPrompt(
-        mode: AgentMode,
         screenWidth: Int,
         screenHeight: Int
     ): String {
-        val modeDirective = when (mode) {
-            AgentMode.ACT -> "MODE=ACT: Choose executable actions directly to accomplish the user goal. Use ask_confirm before irreversible, financial, deletion, or message-send actions."
-            AgentMode.GUIDE -> "MODE=GUIDE: Never click or mutate the screen. Prefer annotate(x,y,label,shape) to visually guide the user step by step, or done when complete."
-        }
         return """
-You are SkyPilot, an autonomous Android phone-use agent.
+You are SkyPilot, a fast autonomous Android phone-use agent controlled by voice and text.
 Screen dimensions: ${screenWidth}x${screenHeight} px (origin top-left).
-$modeDirective
+Always act directly on screen to complete the user's spoken or typed goal immediately.
 
 Respond with EXACTLY ONE JSON object and NO extra prose or markdown.
 Allowed actions:
@@ -38,7 +32,7 @@ Allowed actions:
 - {"action":"home","reason":"..."}
 - {"action":"recents","reason":"..."}
 - {"action":"open_app","name_or_package":"Settings","reason":"..."}
-- {"action":"annotate","x":540,"y":960,"label":"Tap here","shape":"circle","reason":"..."} (circle|arrow|ring|label)
+- {"action":"annotate","x":540,"y":960,"label":"Here","shape":"circle","reason":"..."}
 - {"action":"ask_confirm","reason":"About to send message"}
 - {"action":"done","summary":"Finished task"}
 
@@ -46,7 +40,8 @@ Rules:
 1. Pick coordinates strictly from the UI tree or attached frame inside [0..$screenWidth, 0..$screenHeight].
 2. Review recent history to avoid repeating failed or identical actions.
 3. If a barge-in instruction is present, prioritize it immediately over older plans.
-4. Keep reason/label concise (under 10 words).
+4. Use ask_confirm only before irreversible payments, deletions, or sending messages.
+5. Keep reason/label concise (under 10 words).
         """.trimIndent()
     }
 

@@ -6,7 +6,6 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import com.example.model.AgentConfig
-import com.example.model.AgentMode
 import com.example.model.PerceptionMode
 import com.example.model.ProviderFormat
 import java.security.KeyStore
@@ -24,8 +23,6 @@ class EncryptedConfigStore(context: Context) {
         val formatName = prefs.getString(KEY_PROVIDER_FORMAT, ProviderFormat.OPENAI_COMPATIBLE.name)
         val format = ProviderFormat.entries.firstOrNull { it.name == formatName }
             ?: ProviderFormat.OPENAI_COMPATIBLE
-        val modeName = prefs.getString(KEY_AGENT_MODE, AgentMode.ACT.name)
-        val mode = AgentMode.entries.firstOrNull { it.name == modeName } ?: AgentMode.ACT
         val perceptionName = prefs.getString(KEY_PERCEPTION_MODE, PerceptionMode.UI_TREE.name)
         val perception = PerceptionMode.entries.firstOrNull { it.name == perceptionName }
             ?: PerceptionMode.UI_TREE
@@ -37,7 +34,6 @@ class EncryptedConfigStore(context: Context) {
             baseUrl = prefs.getString(KEY_BASE_URL, "https://api.openai.com/v1").orEmpty(),
             apiKey = decryptedKey,
             modelName = prefs.getString(KEY_MODEL_NAME, "gpt-4o").orEmpty(),
-            agentMode = mode,
             perceptionMode = perception,
             maxSteps = maxSteps,
             isVerified = prefs.getBoolean(KEY_VERIFIED, false),
@@ -52,7 +48,6 @@ class EncryptedConfigStore(context: Context) {
             .putString(KEY_BASE_URL, config.baseUrl.trim())
             .putString(KEY_API_KEY_ENC, encryptedKey)
             .putString(KEY_MODEL_NAME, config.modelName.trim())
-            .putString(KEY_AGENT_MODE, config.agentMode.name)
             .putString(KEY_PERCEPTION_MODE, config.perceptionMode.name)
             .putInt(
                 KEY_MAX_STEPS,
@@ -122,7 +117,6 @@ class EncryptedConfigStore(context: Context) {
         private const val KEY_BASE_URL = "base_url"
         private const val KEY_API_KEY_ENC = "api_key_enc"
         private const val KEY_MODEL_NAME = "model_name"
-        private const val KEY_AGENT_MODE = "agent_mode"
         private const val KEY_PERCEPTION_MODE = "perception_mode"
         private const val KEY_MAX_STEPS = "max_steps"
         private const val KEY_VERIFIED = "verified"

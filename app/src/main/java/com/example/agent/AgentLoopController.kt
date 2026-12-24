@@ -5,9 +5,7 @@ import com.example.capture.ScreenCaptureService
 import com.example.model.ActionHistoryEntry
 import com.example.model.AgentAction
 import com.example.model.AgentConfig
-import com.example.model.AgentMode
 import com.example.model.AgentPhase
-import com.example.model.AnnotationShape
 import com.example.model.OverlayVisual
 import com.example.model.PerceptionMode
 import com.example.model.StepLogEntry
@@ -76,7 +74,7 @@ class AgentLoopController(
             return
         }
 
-        stopInternal(resetPhase = false)
+        stopInternal(resetPhase = false, hideOrb = false)
         currentGoal = trimmed
         _activeGoal.value = trimmed
         pendingBargeIn = null
@@ -101,7 +99,7 @@ class AgentLoopController(
         pendingBargeIn = trimmed
         currentGoal = trimmed
         _activeGoal.value = trimmed
-        appendLog(_currentStep.value, "BARGE-IN", trimmed, StepStatus.OK, isBargeIn = true)
+        appendLog(_currentStep.value, "VOICE", trimmed, StepStatus.OK, isBargeIn = true)
         waitJob?.cancel()
         if (_phase.value is AgentPhase.Paused) {
             resume()
@@ -142,15 +140,15 @@ class AgentLoopController(
         deferred.complete(approved)
     }
 
-    fun stop() {
-        stopInternal(resetPhase = true)
+    fun stop(hideOrb: Boolean = false) {
+        stopInternal(resetPhase = true, hideOrb = hideOrb)
     }
 
     fun clearLogs() {
         _logs.value = emptyList()
     }
 
-    private fun stopInternal(resetPhase: Boolean) {
+    private fun stopInternal(resetPhase: Boolean, hideOrb: Boolean) {
         loopJob?.cancel()
         loopJob = null
         waitJob?.cancel()
@@ -160,7 +158,9 @@ class AgentLoopController(
         pauseGate?.complete(Unit)
         pauseGate = null
         overlayManager.clearAnnotations()
-        overlayManager.hide()
+        if (hideOrb) {
+            overlayManager.hide()
+        }
         if (resetPhase) {
             setPhase(AgentPhase.Idle, _currentStep.value, configProvider().maxSteps)
             appendLog(_currentStep.value, "STOP", "Session stopped", StepStatus.SKIPPED)
@@ -196,7 +196,7 @@ class AgentLoopController(
                 val bargeInNote = pendingBargeIn
                 pendingBargeIn = null
 
-                val systemPrompt = PromptBuilder.buildSystemPrompt(liveConfig.agentMode, screenW, screenH)
+                val systemPrompt = PromptBuilder.buildSystemPrompt(screenW, screenH)
                 val userPrompt = PromptBuilder.buildUserPrompt(
                     goal = currentGoal,
                     latestBargeIn = bargeInNote,
@@ -224,7 +224,7 @@ class AgentLoopController(
 
                 waitIfPaused()
                 if (pendingBargeIn != null) {
-                    appendLog(step, "REDIRECT", "Replanned for new instruction", StepStatus.SKIPPED, latency)
+                    appendLog(step, "REDIRECT", "Replanned for new voice command", StepStatus.SKIPPED, latency)
                     continue
                 }
 
@@ -244,7 +244,6 @@ class AgentLoopController(
                         appendLog(step, "DONE", action.summary, StepStatus.OK, latency)
                         overlayManager.clearAnnotations()
                         setPhase(AgentPhase.Completed(action.summary), step, maxSteps)
-                        overlayManager.hide()
                         return
                     }
                     is AgentAction.AskConfirm -> {
@@ -267,12 +266,12 @@ class AgentLoopController(
                     }
                     else -> {
                         setPhase(AgentPhase.Acting(step, action.actionName), step, maxSteps)
-                        val outcome = executeAction(service, action, liveConfig.agentMode)
+                        val outcome = executeAction(service, action)
                         val status = if (outcome.startsWith("Failed")) StepStatus.ERROR else StepStatus.OK
                         val detail = action.reason.ifBlank { action.compactSignature() }
                         appendLog(step, action.actionName.uppercase(), "$detail · $outcome", status, latency)
                         recordHistory(step, action.compactSignature(), outcome)
-                        interruptibleDelay(if (liveConfig.agentMode == AgentMode.GUIDE) 1100L else 680L)
+                        interruptibleDelay(680L)
                     }
                 }
             }
@@ -280,7 +279,6 @@ class AgentLoopController(
             val msg = "Reached safety limit of $maxSteps steps."
             appendLog(maxSteps, "LIMIT", msg, StepStatus.SKIPPED)
             setPhase(AgentPhase.Completed(msg), maxSteps, maxSteps)
-            overlayManager.hide()
         } catch (_: CancellationException) {
         } catch (e: Exception) {
             finishWithError(e.message ?: "Unexpected agent error.", _currentStep.value, maxSteps)
@@ -289,51 +287,8 @@ class AgentLoopController(
 
     private suspend fun executeAction(
         service: SkyPilotAccessibilityService,
-        action: AgentAction,
-        mode: AgentMode
+        action: AgentAction
     ): String {
-        if (mode == AgentMode.GUIDE && action !is AgentAction.Annotate) {
-            return when (action) {
-                is AgentAction.Tap -> {
-                    overlayManager.showVisual(
-                        OverlayVisual.GuideMarker(
-                            id = idSeq.getAndIncrement(),
-                            x = action.x.toFloat(),
-                            y = action.y.toFloat(),
-                            label = action.reason.ifBlank { "Tap here" },
-                            shape = AnnotationShape.CIRCLE
-                        )
-                    )
-                    "Guided (no tap)"
-                }
-                is AgentAction.LongPress -> {
-                    overlayManager.showVisual(
-                        OverlayVisual.GuideMarker(
-                            id = idSeq.getAndIncrement(),
-                            x = action.x.toFloat(),
-                            y = action.y.toFloat(),
-                            label = action.reason.ifBlank { "Hold here" },
-                            shape = AnnotationShape.RING
-                        )
-                    )
-                    "Guided (no hold)"
-                }
-                is AgentAction.Swipe -> {
-                    overlayManager.showVisual(
-                        OverlayVisual.SwipeTrail(
-                            id = idSeq.getAndIncrement(),
-                            x1 = action.x1.toFloat(),
-                            y1 = action.y1.toFloat(),
-                            x2 = action.x2.toFloat(),
-                            y2 = action.y2.toFloat()
-                        )
-                    )
-                    "Guided swipe"
-                }
-                else -> "Guide mode skipped ${action.actionName}"
-            }
-        }
-
         return when (action) {
             is AgentAction.Tap -> {
                 overlayManager.showVisual(
@@ -391,7 +346,7 @@ class AgentLoopController(
                         shape = action.shape
                     )
                 )
-                "annotated"
+                "highlighted"
             }
             is AgentAction.AskConfirm, is AgentAction.Done -> "ok"
         }
@@ -448,7 +403,6 @@ class AgentLoopController(
     private fun finishWithError(message: String, step: Int, maxSteps: Int) {
         appendLog(step, "ERROR", message, StepStatus.ERROR)
         setPhase(AgentPhase.Error(message), step, maxSteps)
-        overlayManager.hide()
     }
 
     companion object {

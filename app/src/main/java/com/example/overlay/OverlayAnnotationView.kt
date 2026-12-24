@@ -23,12 +23,12 @@ class OverlayAnnotationView(context: Context) : View(context) {
     private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 3f * density
-        color = CYAN
+        color = BRAND_BLUE
     }
 
     private val fillGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        color = CYAN
+        color = BRAND_BLUE
     }
 
     private val swipePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -45,17 +45,17 @@ class OverlayAnnotationView(context: Context) : View(context) {
 
     private val labelBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        color = Color.argb(232, 10, 18, 28)
+        color = Color.argb(242, 255, 255, 255)
     }
 
     private val labelBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 1.5f * density
-        color = CYAN
+        strokeWidth = 1.8f * density
+        color = BRAND_BLUE
     }
 
     private val labelTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(241, 245, 249)
+        color = Color.rgb(20, 24, 31)
         textSize = 13f * density
         isFakeBoldText = true
     }
@@ -104,11 +104,11 @@ class OverlayAnnotationView(context: Context) : View(context) {
         val r1 = baseRadius + (maxRadius - baseRadius) * progress
         val r2 = baseRadius * 0.55f + (maxRadius * 0.65f) * progress
 
-        fillGlowPaint.color = if (visual.isLongPress) AMBER else CYAN
+        fillGlowPaint.color = if (visual.isLongPress) AMBER else BRAND_BLUE
         fillGlowPaint.alpha = (alpha * 0.22f).toInt()
         canvas.drawCircle(visual.x, visual.y, r1 * 0.62f, fillGlowPaint)
 
-        ringPaint.color = if (visual.isLongPress) AMBER else CYAN
+        ringPaint.color = if (visual.isLongPress) AMBER else BRAND_BLUE
         ringPaint.strokeWidth = 3f * density
         ringPaint.alpha = alpha
         canvas.drawCircle(visual.x, visual.y, r1, ringPaint)
@@ -129,17 +129,17 @@ class OverlayAnnotationView(context: Context) : View(context) {
             visual.y1,
             curX,
             curY,
-            Color.argb((alpha * 0.15f).toInt(), 56, 189, 248),
-            Color.argb(alpha, 0, 229, 255),
+            Color.argb((alpha * 0.2f).toInt(), 56, 189, 248),
+            Color.argb(alpha, 2, 132, 199),
             Shader.TileMode.CLAMP
         )
         canvas.drawLine(visual.x1, visual.y1, curX, curY, swipePaint)
 
-        fillGlowPaint.color = CYAN
+        fillGlowPaint.color = BRAND_BLUE
         fillGlowPaint.alpha = alpha
         canvas.drawCircle(curX, curY, 7f * density, fillGlowPaint)
 
-        drawArrowHead(canvas, visual.x1, visual.y1, curX, curY, 13f * density, CYAN, alpha)
+        drawArrowHead(canvas, visual.x1, visual.y1, curX, curY, 13f * density, BRAND_BLUE, alpha)
     }
 
     private fun drawGuideMarker(canvas: Canvas, visual: OverlayVisual.GuideMarker, progress: Float) {
@@ -168,14 +168,14 @@ class OverlayAnnotationView(context: Context) : View(context) {
                 val startX = (visual.x - 58f * density).coerceAtLeast(16f * density)
                 val startY = (visual.y - 68f * density).coerceAtLeast(16f * density)
                 swipePaint.shader = null
-                swipePaint.color = CYAN
+                swipePaint.color = BRAND_BLUE
                 swipePaint.strokeWidth = 4f * density
                 swipePaint.alpha = alpha
                 canvas.drawLine(startX, startY, visual.x, visual.y, swipePaint)
-                drawArrowHead(canvas, startX, startY, visual.x, visual.y, 15f * density, CYAN, alpha)
+                drawArrowHead(canvas, startX, startY, visual.x, visual.y, 15f * density, BRAND_BLUE, alpha)
             }
             AnnotationShape.LABEL -> {
-                fillGlowPaint.color = CYAN
+                fillGlowPaint.color = BRAND_BLUE
                 fillGlowPaint.alpha = alpha
                 canvas.drawCircle(visual.x, visual.y, 6f * density, fillGlowPaint)
             }
@@ -235,8 +235,8 @@ class OverlayAnnotationView(context: Context) : View(context) {
     }
 
     companion object {
-        private val CYAN = Color.rgb(0, 229, 255)
-        private val COBALT = Color.rgb(56, 189, 248)
-        private val AMBER = Color.rgb(255, 176, 32)
+        private val BRAND_BLUE = Color.rgb(2, 132, 199)
+        private val COBALT = Color.rgb(3, 105, 161)
+        private val AMBER = Color.rgb(217, 119, 6)
     }
 }
