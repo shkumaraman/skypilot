@@ -90,8 +90,12 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.refreshPermissions()
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> viewModel.refreshPermissions()
+                Lifecycle.Event.ON_STOP -> viewModel.onUiStopped(
+                    isChangingConfigurations = activity?.isChangingConfigurations == true
+                )
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)

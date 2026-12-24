@@ -118,6 +118,12 @@ class SkyPilotApp : Application() {
         }
     }
 
+    fun onBackgroundStopped() {
+        if (!overlayManager.isOrbVisible.value && !agentController.phase.value.isActive) {
+            speechController.disableContinuousListening()
+        }
+    }
+
     fun toggleMicByUser() {
         val currentlyActive = speechController.isListening.value || speechController.continuousMode.value
         _userMutedMic.value = currentlyActive

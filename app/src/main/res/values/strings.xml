@@ -42,7 +42,7 @@
     <string name="settings_perception_tree">Fast UI Tree</string>
     <string name="settings_perception_frame">Live Frame</string>
     <string name="settings_max_steps">Max Steps Limit</string>
-    <string name="settings_hands_free_title">Continuous Mic (Default On)</string>
+    <string name="settings_hands_free_title">Continuous Mic</string>
     <string name="settings_hands_free_desc">Always stays silently ready without on/off chimes — turn off anytime to mute.</string>
     <string name="settings_test_and_save">Test &amp; Save</string>
     <string name="settings_testing">Testing endpoint…</string>

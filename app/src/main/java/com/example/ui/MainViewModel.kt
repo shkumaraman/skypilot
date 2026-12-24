@@ -234,6 +234,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onMicPermissionGranted() = app.onMicPermissionGranted()
 
+    fun onUiStopped(isChangingConfigurations: Boolean) {
+        if (!isChangingConfigurations) {
+            app.onBackgroundStopped()
+        }
+    }
+
     fun clearSpeechError() = app.speechController.clearError()
 
     fun previewOverlay() {
