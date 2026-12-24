@@ -61,15 +61,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val isOrbVisible: StateFlow<Boolean> = app.overlayManager.isOrbVisible
 
     val isListening: StateFlow<Boolean> = app.speechController.isListening
+    val isMicReady: StateFlow<Boolean> = app.speechController.isReady
+    val micLevel: StateFlow<Float> = app.speechController.micLevel
     val partialSpeech: StateFlow<String> = app.speechController.partialText
     val speechError: StateFlow<String?> = app.speechController.error
 
     init {
         refreshPermissions()
         viewModelScope.launch {
-            app.lastSpokenCommand.collect { spoken ->
-                if (spoken.isNotBlank() && !phase.value.isActive) {
+            app.spokenCommandEvents.collect { (spoken, started) ->
+                if (started) {
                     _commandInput.value = ""
+                } else if (spoken.isNotBlank()) {
+                    // Keep recognized text so the user never loses what they said.
+                    _commandInput.value = spoken
                 }
             }
         }
@@ -155,6 +160,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         app.updateStoredConfig(updated)
     }
 
+    fun updateHandsFreeMic(enabled: Boolean) {
+        _draftConfig.update { it.copy(handsFreeMic = enabled) }
+        val updated = app.configState.value.copy(handsFreeMic = enabled)
+        app.updateStoredConfig(updated)
+        if (!enabled) {
+            app.speechController.disableContinuousListening()
+        }
+    }
+
+    fun updateSpeechLocale(localeTag: String) {
+        _draftConfig.update { it.copy(speechLocaleTag = localeTag) }
+        val updated = app.configState.value.copy(speechLocaleTag = localeTag)
+        app.updateStoredConfig(updated)
+    }
+
     fun testAndSaveConfig() {
         val candidate = _draftConfig.value
         _testState.value = ConnectionTestUiState(isTesting = true)
@@ -197,12 +217,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _commandInput.value = ""
             return
         }
-        app.launchFloatingPilot(autoListen = permissions.value.micGranted)
+        app.launchFloatingPilot(autoListen = false)
         onLaunchedToBackground()
     }
 
     fun launchFloatingOrbOnly(onLaunchedToBackground: () -> Unit) {
-        app.launchFloatingPilot(autoListen = permissions.value.micGranted)
+        app.launchFloatingPilot(autoListen = false)
         onLaunchedToBackground()
     }
 
@@ -216,7 +236,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearLogs() = app.agentController.clearLogs()
 
-    fun toggleMic() = app.speechController.toggleContinuousListening()
+    fun toggleMic() = app.speechController.toggleListening()
 
     fun clearSpeechError() = app.speechController.clearError()
 

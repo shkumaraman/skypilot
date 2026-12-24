@@ -56,6 +56,8 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -77,6 +79,7 @@ import com.example.model.AgentConfig
 import com.example.model.EndpointPreset
 import com.example.model.PerceptionMode
 import com.example.model.ProviderFormat
+import com.example.model.VoiceLocaleOption
 import com.example.ui.ConnectionTestUiState
 import com.example.ui.components.SegmentedChoiceRow
 import com.example.ui.components.StudioSectionCard
@@ -105,6 +108,8 @@ fun SettingsScreen(
     onModelNameChange: (String) -> Unit,
     onPerceptionModeChange: (PerceptionMode) -> Unit,
     onMaxStepsChange: (Int) -> Unit,
+    onHandsFreeMicChange: (Boolean) -> Unit,
+    onSpeechLocaleChange: (String) -> Unit,
     onTestAndSave: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -433,6 +438,65 @@ fun SettingsScreen(
                             ),
                             modifier = Modifier.testTag("max_steps_slider")
                         )
+
+                        Text(
+                            text = stringResource(R.string.settings_voice_language),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        val selectedLocale = VoiceLocaleOption.fromTag(config.speechLocaleTag)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            VoiceLocaleOption.entries.forEach { option ->
+                                FilterChip(
+                                    selected = selectedLocale == option,
+                                    onClick = { onSpeechLocaleChange(option.tag) },
+                                    label = { Text(text = option.label) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = BrandBlueSoft,
+                                        selectedLabelColor = BrandBlue
+                                    ),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("voice_locale_${option.name.lowercase()}")
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.settings_hands_free_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = InkPrimary
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_hands_free_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = config.handsFreeMic,
+                                onCheckedChange = onHandsFreeMicChange,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = PureWhite,
+                                    checkedTrackColor = BrandBlue
+                                ),
+                                modifier = Modifier.testTag("hands_free_mic_switch")
+                            )
+                        }
                     }
                 }
 

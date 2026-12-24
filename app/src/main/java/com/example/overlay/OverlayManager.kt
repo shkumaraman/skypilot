@@ -11,8 +11,10 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.text.TextUtils
+import android.util.DisplayMetrics
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
@@ -58,8 +60,17 @@ class OverlayManager(
     private var currentMaxSteps: Int = 20
     private var continuousMic: Boolean = false
     private var listeningNow: Boolean = false
+    private var micReadyNow: Boolean = false
     private var listeningText: String = ""
+    private var speechErrorText: String? = null
+    private var micLevel: Float = 0f
     private var attached = false
+    private var longPressTriggered = false
+    private val longPressRunnable = Runnable {
+        longPressTriggered = true
+        orbFrame?.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        onCloseOrb()
+    }
 
     private val _isOrbVisible = MutableStateFlow(false)
     val isOrbVisible: StateFlow<Boolean> = _isOrbVisible.asStateFlow()
@@ -146,40 +157,68 @@ class OverlayManager(
         }
     }
 
-    fun updateListening(continuousMode: Boolean, isListening: Boolean, partialText: String) {
+    fun updateListening(
+        continuousMode: Boolean,
+        isListening: Boolean,
+        isReady: Boolean = false,
+        partialText: String = "",
+        errorText: String? = null
+    ) {
         mainHandler.post {
             continuousMic = continuousMode
             listeningNow = isListening
+            micReadyNow = isReady
             listeningText = partialText
+            speechErrorText = errorText
+            if (!isListening) {
+                micLevel = 0f
+                orbFrame?.animate()?.scaleX(1f)?.scaleY(1f)?.setDuration(120L)?.start()
+            }
             if (attached) renderState()
         }
     }
 
+    fun updateMicLevel(level: Float) {
+        mainHandler.post {
+            micLevel = level.coerceIn(0f, 1f)
+            if (!attached || !listeningNow) return@post
+            val scale = 1f + (micLevel * 0.14f)
+            orbFrame?.scaleX = scale
+            orbFrame?.scaleY = scale
+        }
+    }
+
     private fun renderState() {
+        val hasSpeechError = !speechErrorText.isNullOrBlank()
         val ringColor = when {
-            listeningNow -> AMBER
+            listeningNow && micReadyNow -> AMBER
+            listeningNow -> BLUE
             currentPhase is AgentPhase.Thinking || currentPhase is AgentPhase.Acting -> BLUE
             currentPhase is AgentPhase.Paused || currentPhase is AgentPhase.AwaitingConfirm -> AMBER_DARK
             continuousMic -> AMBER
             currentPhase is AgentPhase.Completed -> EMERALD
-            currentPhase is AgentPhase.Error -> CRIMSON
+            currentPhase is AgentPhase.Error || hasSpeechError -> CRIMSON
             else -> BORDER
         }
         orbBg?.setStroke(dp(if (listeningNow || continuousMic || currentPhase.isActive) 3 else 2), ringColor)
 
-        val showPill = listeningNow || continuousMic || currentPhase.isActive || currentPhase is AgentPhase.Error || currentPhase is AgentPhase.Completed
+        val showPill = listeningNow || continuousMic || currentPhase.isActive ||
+            currentPhase is AgentPhase.Error || currentPhase is AgentPhase.Completed || hasSpeechError
         statusPill?.visibility = if (showPill) View.VISIBLE else View.GONE
 
         statusText?.text = when {
             listeningText.isNotBlank() -> listeningText
+            listeningNow && micReadyNow -> context.getString(R.string.console_mic_listening)
+            listeningNow -> context.getString(R.string.console_mic_starting)
+            hasSpeechError -> speechErrorText.orEmpty()
             currentPhase is AgentPhase.Thinking -> "S$currentStep/$currentMaxSteps · Thinking"
             currentPhase is AgentPhase.Acting -> "S$currentStep/$currentMaxSteps · ${(currentPhase as AgentPhase.Acting).label}"
             currentPhase is AgentPhase.Paused -> "Paused"
             currentPhase is AgentPhase.AwaitingConfirm -> "Confirm"
-            continuousMic -> "Mic ON · Speak anytime"
-            currentPhase is AgentPhase.Completed -> "Done · Tap icon for mic"
+            continuousMic -> "Hands-free ON"
+            currentPhase is AgentPhase.Completed -> "Done · Tap icon"
             currentPhase is AgentPhase.Error -> "Tap icon to retry"
-            else -> "Mic muted"
+            else -> "Tap icon to speak"
         }
 
         val showControls = currentPhase.isActive && listeningText.isBlank()
@@ -331,9 +370,9 @@ class OverlayManager(
             setTextColor(INK_MUTED)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
             gravity = Gravity.CENTER
-            minWidth = dp(40)
+            minWidth = dp(48)
             minHeight = dp(48)
-            setPadding(dp(4), 0, dp(6), 0)
+            setPadding(dp(4), 0, dp(4), 0)
             contentDescription = "Hide floating icon"
             setOnClickListener { onCloseOrb() }
         }
@@ -348,7 +387,6 @@ class OverlayManager(
         var touchX = 0f
         var touchY = 0f
         var moved = false
-        var downTime = 0L
 
         orb.setOnTouchListener { _, event ->
             when (event.actionMasked) {
@@ -357,8 +395,10 @@ class OverlayManager(
                     startY = params.y
                     touchX = event.rawX
                     touchY = event.rawY
-                    downTime = System.currentTimeMillis()
                     moved = false
+                    longPressTriggered = false
+                    mainHandler.removeCallbacks(longPressRunnable)
+                    mainHandler.postDelayed(longPressRunnable, LONG_PRESS_TIMEOUT_MS)
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -366,21 +406,30 @@ class OverlayManager(
                     val dy = (event.rawY - touchY).toInt()
                     if (abs(dx) > dp(8) || abs(dy) > dp(8)) {
                         moved = true
-                        params.x = (startX + dx).coerceAtLeast(dp(6))
-                        params.y = (startY + dy).coerceAtLeast(dp(24))
+                        mainHandler.removeCallbacks(longPressRunnable)
+                        val (screenW, screenH) = currentScreenSize()
+                        val maxX = (screenW - dp(66)).coerceAtLeast(dp(6))
+                        val maxY = (screenH - dp(84)).coerceAtLeast(dp(24))
+                        params.x = (startX + dx).coerceIn(dp(6), maxX)
+                        params.y = (startY + dy).coerceIn(dp(24), maxY)
                         if (attached) {
-                            windowManager.updateViewLayout(root, params)
+                            try {
+                                windowManager.updateViewLayout(root, params)
+                            } catch (_: Exception) {
+                            }
                         }
                     }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    val elapsed = System.currentTimeMillis() - downTime
-                    if (!moved && elapsed < 500L) {
+                    mainHandler.removeCallbacks(longPressRunnable)
+                    if (!moved && !longPressTriggered) {
                         onOrbTap()
-                    } else if (!moved && elapsed >= 600L) {
-                        onCloseOrb()
                     }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    mainHandler.removeCallbacks(longPressRunnable)
                     true
                 }
                 else -> false
@@ -476,6 +525,7 @@ class OverlayManager(
     }
 
     private fun hideInternal() {
+        mainHandler.removeCallbacks(longPressRunnable)
         annotationView?.let {
             try {
                 windowManager.removeView(it)
@@ -511,9 +561,23 @@ class OverlayManager(
         }
     }
 
+    private fun currentScreenSize(): Pair<Int, Int> {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = windowManager.currentWindowMetrics.bounds
+            bounds.width().coerceAtLeast(1) to bounds.height().coerceAtLeast(1)
+        } else {
+            @Suppress("DEPRECATION")
+            val metrics = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay.getRealMetrics(metrics)
+            metrics.widthPixels.coerceAtLeast(1) to metrics.heightPixels.coerceAtLeast(1)
+        }
+    }
+
     private fun dp(value: Int): Int = (value * density).toInt()
 
     companion object {
+        private const val LONG_PRESS_TIMEOUT_MS = 650L
         private val WHITE = Color.rgb(255, 255, 255)
         private val BORDER = Color.rgb(220, 227, 236)
         private val INK = Color.rgb(20, 24, 31)

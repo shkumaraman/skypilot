@@ -36,7 +36,6 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Security
@@ -111,6 +110,8 @@ fun ConsoleScreen(
     logs: List<StepLogEntry>,
     isOrbVisible: Boolean,
     isListening: Boolean,
+    isMicReady: Boolean,
+    micLevel: Float,
     partialSpeech: String,
     speechError: String?,
     onCommandChange: (String) -> Unit,
@@ -212,6 +213,8 @@ fun ConsoleScreen(
                     activeGoal = activeGoal,
                     commandInput = commandInput,
                     isListening = isListening,
+                    isMicReady = isMicReady,
+                    micLevel = micLevel,
                     partialSpeech = partialSpeech,
                     speechError = speechError,
                     onCommandChange = onCommandChange,
@@ -368,6 +371,8 @@ private fun CommandInputCard(
     activeGoal: String,
     commandInput: String,
     isListening: Boolean,
+    isMicReady: Boolean,
+    micLevel: Float,
     partialSpeech: String,
     speechError: String?,
     onCommandChange: (String) -> Unit,
@@ -391,8 +396,54 @@ private fun CommandInputCard(
             )
         }
 
+        if (isListening) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                color = AmberSoft.copy(alpha = 0.7f),
+                border = BorderStroke(1.dp, BrandAmber.copy(alpha = 0.5f))
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        StatusPulseDot(
+                            color = if (isMicReady) BrandAmber else BrandBlue,
+                            isPulsing = true
+                        )
+                        Text(
+                            text = when {
+                                partialSpeech.isNotBlank() -> partialSpeech
+                                isMicReady -> stringResource(R.string.console_mic_listening)
+                                else -> stringResource(R.string.console_mic_starting)
+                            },
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            color = InkPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { if (isMicReady) micLevel.coerceIn(0.06f, 1f) else 0f },
+                        color = if (isMicReady) BrandAmber else BrandBlue,
+                        trackColor = PureWhite.copy(alpha = 0.7f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                    )
+                }
+            }
+        }
+
         OutlinedTextField(
-            value = if (isListening && partialSpeech.isNotBlank()) partialSpeech else commandInput,
+            value = commandInput,
             onValueChange = onCommandChange,
             placeholder = {
                 Text(
@@ -493,15 +544,17 @@ private fun CommandInputCard(
                     .testTag("mic_button")
             ) {
                 Icon(
-                    imageVector = if (isListening) Icons.Default.MicOff else Icons.Default.Mic,
-                    contentDescription = stringResource(R.string.console_mic_desc),
+                    imageVector = if (isListening) Icons.Default.Stop else Icons.Default.Mic,
+                    contentDescription = stringResource(
+                        if (isListening) R.string.console_mic_stop_desc else R.string.console_mic_desc
+                    ),
                     modifier = Modifier.size(22.dp)
                 )
             }
 
             Button(
                 onClick = onSubmit,
-                enabled = isActive && commandInput.isNotBlank() || (!isActive && (config.isReadyToRun() || commandInput.isBlank())),
+                enabled = (isActive && commandInput.isNotBlank()) || (!isActive && (config.isReadyToRun() || commandInput.isBlank())),
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = if (isActive) BrandBlue else InkPrimary,

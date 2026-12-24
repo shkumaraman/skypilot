@@ -61,6 +61,9 @@ class OverlayAnnotationView(context: Context) : View(context) {
     }
 
     fun showVisual(visual: OverlayVisual) {
+        if (visuals.size >= MAX_VISUALS) {
+            visuals.removeAt(0)
+        }
         visuals.add(visual)
         invalidate()
     }
@@ -302,6 +305,7 @@ class OverlayAnnotationView(context: Context) : View(context) {
     }
 
     companion object {
+        private const val MAX_VISUALS = 16
         private val BRAND_BLUE = Color.rgb(2, 132, 199)
         private val COBALT = Color.rgb(3, 105, 161)
         private val AMBER = Color.rgb(217, 119, 6)

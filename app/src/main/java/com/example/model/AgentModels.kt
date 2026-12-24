@@ -64,6 +64,20 @@ data class EndpointPreset(
     }
 }
 
+enum class VoiceLocaleOption(val tag: String, val label: String) {
+    AUTO("", "Auto"),
+    EN_IN("en-IN", "Eng (IN)"),
+    HI_IN("hi-IN", "Hindi"),
+    EN_US("en-US", "Eng (US)");
+
+    companion object {
+        fun fromTag(tag: String?): VoiceLocaleOption {
+            val clean = tag?.trim().orEmpty()
+            return entries.firstOrNull { it.tag.equals(clean, ignoreCase = true) } ?: AUTO
+        }
+    }
+}
+
 data class AgentConfig(
     val providerFormat: ProviderFormat = ProviderFormat.OPENAI_COMPATIBLE,
     val baseUrl: String = "https://api.openai.com/v1",
@@ -71,11 +85,17 @@ data class AgentConfig(
     val modelName: String = "gpt-4o",
     val perceptionMode: PerceptionMode = PerceptionMode.UI_TREE,
     val maxSteps: Int = DEFAULT_MAX_STEPS,
+    val handsFreeMic: Boolean = false,
+    val speechLocaleTag: String = "",
     val isVerified: Boolean = false,
     val lastVerifiedSignature: String = ""
 ) {
     fun credentialSignature(): String {
-        return "${providerFormat.name}|${baseUrl.trim().trimEnd('/')}|${modelName.trim()}|${apiKey.hashCode()}"
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(apiKey.trim().toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+            .take(16)
+        return "${providerFormat.name}|${baseUrl.trim().trimEnd('/')}|${modelName.trim()}|$digest"
     }
 
     fun isReadyToRun(): Boolean {

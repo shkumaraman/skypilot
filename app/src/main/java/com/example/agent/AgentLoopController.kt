@@ -169,6 +169,7 @@ class AgentLoopController(
 
     private suspend fun runLoop(initialConfig: AgentConfig) {
         val maxSteps = initialConfig.maxSteps
+        var loggedMissingFrame = false
         try {
             for (step in 1..maxSteps) {
                 waitIfPaused()
@@ -185,10 +186,16 @@ class AgentLoopController(
                 val (screenW, screenH) = service.getScreenSize()
                 val nodes = service.extractUiTree()
                 val fgPkg = SkyPilotAccessibilityService.foregroundPackage.value
-                val frame = if (liveConfig.perceptionMode == PerceptionMode.LIVE_FRAME &&
-                    ScreenCaptureService.isCapturing.value
-                ) {
-                    ScreenCaptureService.latestFrameBase64.value
+                val frame = if (liveConfig.perceptionMode == PerceptionMode.LIVE_FRAME) {
+                    if (ScreenCaptureService.isCapturing.value) {
+                        ScreenCaptureService.latestFrameBase64.value
+                    } else {
+                        if (!loggedMissingFrame) {
+                            loggedMissingFrame = true
+                            appendLog(step, "INFO", "Live Frame not enabled; using UI Tree", StepStatus.SKIPPED)
+                        }
+                        null
+                    }
                 } else {
                     null
                 }

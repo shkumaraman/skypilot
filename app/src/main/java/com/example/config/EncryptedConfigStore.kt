@@ -29,6 +29,8 @@ class EncryptedConfigStore(context: Context) {
         val maxSteps = prefs.getInt(KEY_MAX_STEPS, AgentConfig.DEFAULT_MAX_STEPS)
             .coerceIn(AgentConfig.MIN_MAX_STEPS, AgentConfig.MAX_MAX_STEPS)
         val decryptedKey = decrypt(prefs.getString(KEY_API_KEY_ENC, null)).orEmpty()
+        val handsFreeMic = prefs.getBoolean(KEY_HANDS_FREE_MIC, false)
+        val speechLocaleTag = prefs.getString(KEY_SPEECH_LOCALE_TAG, "").orEmpty()
         return AgentConfig(
             providerFormat = format,
             baseUrl = prefs.getString(KEY_BASE_URL, "https://api.openai.com/v1").orEmpty(),
@@ -36,6 +38,8 @@ class EncryptedConfigStore(context: Context) {
             modelName = prefs.getString(KEY_MODEL_NAME, "gpt-4o").orEmpty(),
             perceptionMode = perception,
             maxSteps = maxSteps,
+            handsFreeMic = handsFreeMic,
+            speechLocaleTag = speechLocaleTag,
             isVerified = prefs.getBoolean(KEY_VERIFIED, false),
             lastVerifiedSignature = prefs.getString(KEY_VERIFIED_SIG, "").orEmpty()
         )
@@ -53,6 +57,8 @@ class EncryptedConfigStore(context: Context) {
                 KEY_MAX_STEPS,
                 config.maxSteps.coerceIn(AgentConfig.MIN_MAX_STEPS, AgentConfig.MAX_MAX_STEPS)
             )
+            .putBoolean(KEY_HANDS_FREE_MIC, config.handsFreeMic)
+            .putString(KEY_SPEECH_LOCALE_TAG, config.speechLocaleTag.trim())
             .putBoolean(KEY_VERIFIED, config.isVerified)
             .putString(KEY_VERIFIED_SIG, config.lastVerifiedSignature)
             .apply()
@@ -77,17 +83,33 @@ class EncryptedConfigStore(context: Context) {
 
     private fun encrypt(plainText: String): String {
         return try {
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
-            val iv = cipher.iv
-            val cipherBytes = cipher.doFinal(plainText.toByteArray(Charsets.UTF_8))
-            val combined = ByteArray(1 + iv.size + cipherBytes.size)
-            combined[0] = iv.size.toByte()
-            System.arraycopy(iv, 0, combined, 1, iv.size)
-            System.arraycopy(cipherBytes, 0, combined, 1 + iv.size, cipherBytes.size)
-            Base64.encodeToString(combined, Base64.NO_WRAP)
+            encryptWithKey(plainText, getOrCreateKey())
         } catch (_: Exception) {
-            ""
+            try {
+                resetKey()
+                encryptWithKey(plainText, getOrCreateKey())
+            } catch (_: Exception) {
+                ""
+            }
+        }
+    }
+
+    private fun encryptWithKey(plainText: String, key: SecretKey): String {
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        val iv = cipher.iv
+        val cipherBytes = cipher.doFinal(plainText.toByteArray(Charsets.UTF_8))
+        val combined = ByteArray(1 + iv.size + cipherBytes.size)
+        combined[0] = iv.size.toByte()
+        System.arraycopy(iv, 0, combined, 1, iv.size)
+        System.arraycopy(cipherBytes, 0, combined, 1 + iv.size, cipherBytes.size)
+        return Base64.encodeToString(combined, Base64.NO_WRAP)
+    }
+
+    private fun resetKey() {
+        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        if (keyStore.containsAlias(KEY_ALIAS)) {
+            keyStore.deleteEntry(KEY_ALIAS)
         }
     }
 
@@ -119,6 +141,8 @@ class EncryptedConfigStore(context: Context) {
         private const val KEY_MODEL_NAME = "model_name"
         private const val KEY_PERCEPTION_MODE = "perception_mode"
         private const val KEY_MAX_STEPS = "max_steps"
+        private const val KEY_HANDS_FREE_MIC = "hands_free_mic"
+        private const val KEY_SPEECH_LOCALE_TAG = "speech_locale_tag"
         private const val KEY_VERIFIED = "verified"
         private const val KEY_VERIFIED_SIG = "verified_sig"
     }

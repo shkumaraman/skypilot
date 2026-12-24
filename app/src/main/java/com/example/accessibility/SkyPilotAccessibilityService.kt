@@ -197,10 +197,7 @@ class SkyPilotAccessibilityService : AccessibilityService() {
     fun typeText(text: String): Boolean {
         val root = rootInActiveWindow ?: return false
         return try {
-            val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-                ?.takeIf { it.isEditable }
-                ?: findFirstEditable(root)
-                ?: return false
+            val focused = findEditableNode(root) ?: return false
             focused.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
             val args = Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
@@ -237,10 +234,7 @@ class SkyPilotAccessibilityService : AccessibilityService() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
         val root = rootInActiveWindow ?: return false
         return try {
-            val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-                ?.takeIf { it.isEditable }
-                ?: findFirstEditable(root)
-                ?: return false
+            val focused = findEditableNode(root) ?: return false
             val ok = focused.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
             if (focused !== root) focused.safeRecycle()
             ok
@@ -287,10 +281,7 @@ class SkyPilotAccessibilityService : AccessibilityService() {
     fun pasteText(): Boolean {
         val root = rootInActiveWindow ?: return false
         return try {
-            val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-                ?.takeIf { it.isEditable }
-                ?: findFirstEditable(root)
-                ?: return false
+            val focused = findEditableNode(root) ?: return false
             focused.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
             val pasted = focused.performAction(AccessibilityNodeInfo.ACTION_PASTE)
             val ok = if (pasted) {
@@ -322,10 +313,7 @@ class SkyPilotAccessibilityService : AccessibilityService() {
     fun clearText(): Boolean {
         val root = rootInActiveWindow ?: return false
         return try {
-            val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-                ?.takeIf { it.isEditable }
-                ?: findFirstEditable(root)
-                ?: return false
+            val focused = findEditableNode(root) ?: return false
             focused.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
             val args = Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
@@ -341,10 +329,7 @@ class SkyPilotAccessibilityService : AccessibilityService() {
     fun selectAll(): Boolean {
         val root = rootInActiveWindow ?: return false
         return try {
-            val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-                ?.takeIf { it.isEditable }
-                ?: findFirstEditable(root)
-                ?: return false
+            val focused = findEditableNode(root) ?: return false
             focused.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
             val len = focused.text?.length ?: 0
             val args = Bundle().apply {
@@ -397,7 +382,10 @@ class SkyPilotAccessibilityService : AccessibilityService() {
         val cleaned = url.trim()
         if (cleaned.isEmpty()) return false
         return try {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(cleaned)).apply {
+            val uri = Uri.parse(cleaned)
+            val scheme = uri.scheme?.lowercase()
+            if (scheme != "http" && scheme != "https") return false
+            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             startActivity(intent)
@@ -441,9 +429,13 @@ class SkyPilotAccessibilityService : AccessibilityService() {
         val pm = packageManager
         val directIntent = pm.getLaunchIntentForPackage(query)
         if (directIntent != null) {
-            directIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            startActivity(directIntent)
-            return true
+            return try {
+                directIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(directIntent)
+                true
+            } catch (_: Exception) {
+                false
+            }
         }
         val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val launchables = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -462,9 +454,22 @@ class SkyPilotAccessibilityService : AccessibilityService() {
                 info.activityInfo.packageName.contains(query, ignoreCase = true)
         } ?: return false
         val intent = pm.getLaunchIntentForPackage(match.activityInfo.packageName) ?: return false
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        startActivity(intent)
-        return true
+        return try {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun findEditableNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        if (focused != null) {
+            if (focused.isEditable) return focused
+            if (focused !== root) focused.safeRecycle()
+        }
+        return findFirstEditable(root)
     }
 
     private fun findFirstEditable(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
@@ -484,19 +489,23 @@ class SkyPilotAccessibilityService : AccessibilityService() {
 
     private suspend fun dispatchGestureAsync(gesture: GestureDescription): Boolean {
         return suspendCancellableCoroutine { continuation ->
-            val started = dispatchGesture(
-                gesture,
-                object : GestureResultCallback() {
-                    override fun onCompleted(gestureDescription: GestureDescription?) {
-                        if (continuation.isActive) continuation.resume(true)
-                    }
+            val started = try {
+                dispatchGesture(
+                    gesture,
+                    object : GestureResultCallback() {
+                        override fun onCompleted(gestureDescription: GestureDescription?) {
+                            if (continuation.isActive) continuation.resume(true)
+                        }
 
-                    override fun onCancelled(gestureDescription: GestureDescription?) {
-                        if (continuation.isActive) continuation.resume(false)
-                    }
-                },
-                null
-            )
+                        override fun onCancelled(gestureDescription: GestureDescription?) {
+                            if (continuation.isActive) continuation.resume(false)
+                        }
+                    },
+                    null
+                )
+            } catch (_: Exception) {
+                false
+            }
             if (!started && continuation.isActive) {
                 continuation.resume(false)
             }

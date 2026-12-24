@@ -45,7 +45,7 @@ class ByokAiClient(
             systemPrompt = "Reply with {\"status\":\"ok\"}.",
             userPrompt = "Ping",
             imageBase64Jpeg = null,
-            maxTokens = 128
+            maxTokens = if (config.providerFormat == ProviderFormat.GEMINI_NATIVE) 512 else 128
         )) {
             is AiResponse.Success -> TestConnectionResult.Success(
                 latencyMs = result.latencyMs,
@@ -280,7 +280,7 @@ class ByokAiClient(
                 return AiResponse.Failure(formatHttpError(response.code, raw), elapsed)
             }
             val text = extractGeminiText(raw)
-                ?: return AiResponse.Failure("Gemini endpoint returned no candidate text.", elapsed)
+                ?: return AiResponse.Failure(extractGeminiEmptyReason(raw), elapsed)
             return AiResponse.Success(text, elapsed)
         }
     }
@@ -306,9 +306,34 @@ class ByokAiClient(
         val first = candidates.firstOrNull() as? Map<*, *> ?: return null
         val content = first["content"] as? Map<*, *> ?: return null
         val parts = content["parts"] as? List<*> ?: return null
-        return parts.mapNotNull { part ->
+        val nonThoughtParts = parts.filter { part ->
+            (part as? Map<*, *>)?.get("thought") != true
+        }
+        val effectiveParts = nonThoughtParts.ifEmpty { parts }
+        return effectiveParts.mapNotNull { part ->
             (part as? Map<*, *>)?.get("text")?.toString()
         }.joinToString("").trim().takeIf { it.isNotEmpty() }
+    }
+
+    private fun extractGeminiEmptyReason(rawJson: String): String {
+        return try {
+            val map = mapAdapter.fromJson(rawJson)
+            val feedback = map?.get("promptFeedback") as? Map<*, *>
+            val blockReason = feedback?.get("blockReason")?.toString()?.trim().orEmpty()
+            if (blockReason.isNotEmpty()) {
+                "Gemini blocked request: $blockReason"
+            } else {
+                val first = (map?.get("candidates") as? List<*>)?.firstOrNull() as? Map<*, *>
+                val finishReason = first?.get("finishReason")?.toString()?.trim().orEmpty()
+                if (finishReason.isNotEmpty()) {
+                    "Gemini returned no text (finishReason: $finishReason)."
+                } else {
+                    "Gemini endpoint returned no candidate text."
+                }
+            }
+        } catch (_: Exception) {
+            "Gemini endpoint returned no candidate text."
+        }
     }
 
     private fun formatHttpError(code: Int, rawBody: String): String {

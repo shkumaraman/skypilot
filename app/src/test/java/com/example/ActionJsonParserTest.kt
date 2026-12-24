@@ -153,4 +153,32 @@ class ActionJsonParserTest {
             client.buildGeminiUrl("https://generativelanguage.googleapis.com/v1beta/", "gemini-2.5-flash")
         )
     }
+
+    @Test
+    fun rejectsUnsafeOpenUrlSchemes() {
+        assertTrue(ActionJsonParser.parse("""{"action":"open_url","url":"javascript:alert(1)"}""", 1080, 2400) is ParseResult.Failure)
+        assertTrue(ActionJsonParser.parse("""{"action":"open_url","url":"file:///etc/passwd"}""", 1080, 2400) is ParseResult.Failure)
+        assertTrue(ActionJsonParser.parse("""{"action":"open_url","url":"content://settings/secure"}""", 1080, 2400) is ParseResult.Failure)
+        assertTrue(ActionJsonParser.parse("""{"action":"open_url","url":"https://example.com"}""", 1080, 2400) is ParseResult.Success)
+    }
+
+    @Test
+    fun resolvesVoiceLocaleOptionsAndCredentialSignature() {
+        assertEquals(
+            com.example.model.VoiceLocaleOption.EN_IN,
+            com.example.model.VoiceLocaleOption.fromTag("en-IN")
+        )
+        assertEquals(
+            com.example.model.VoiceLocaleOption.HI_IN,
+            com.example.model.VoiceLocaleOption.fromTag("hi-in")
+        )
+        assertEquals(
+            com.example.model.VoiceLocaleOption.AUTO,
+            com.example.model.VoiceLocaleOption.fromTag("unknown")
+        )
+        val a = com.example.model.AgentConfig(apiKey = "key-one", isVerified = true)
+        val b = com.example.model.AgentConfig(apiKey = "key-two", isVerified = true)
+        assertTrue(a.credentialSignature() != b.credentialSignature())
+        assertEquals(a.credentialSignature(), a.copy(handsFreeMic = true, speechLocaleTag = "hi-IN").credentialSignature())
+    }
 }

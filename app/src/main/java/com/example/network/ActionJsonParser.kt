@@ -157,9 +157,11 @@ object ActionJsonParser {
                 if (rawUrl.isEmpty()) {
                     ParseResult.Failure("open_url requires 'url'.")
                 } else {
+                    val hasScheme = rawUrl.contains("://") || rawUrl.matches(Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:.*"))
                     val normalized = when {
                         rawUrl.startsWith("http://", ignoreCase = true) -> rawUrl
                         rawUrl.startsWith("https://", ignoreCase = true) -> rawUrl
+                        hasScheme -> return ParseResult.Failure("open_url only allows http/https URLs.")
                         else -> "https://$rawUrl"
                     }
                     ParseResult.Success(AgentAction.OpenUrl(normalized, reason))

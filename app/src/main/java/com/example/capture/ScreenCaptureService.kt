@@ -184,12 +184,34 @@ class ScreenCaptureService : Service() {
         buffer.rewind()
         val rowPadding = (rowStride - pixelStride * image.width).coerceAtLeast(0)
         val paddedWidth = image.width + rowPadding / pixelStride
+        if (pixelStride != 4) return null
         val paddedBitmap = Bitmap.createBitmap(
             paddedWidth,
             image.height,
             Bitmap.Config.ARGB_8888
         )
-        paddedBitmap.copyPixelsFromBuffer(buffer)
+        val requiredBytes = paddedWidth * image.height * pixelStride
+        if (buffer.remaining() >= requiredBytes) {
+            paddedBitmap.copyPixelsFromBuffer(buffer)
+        } else {
+            val rowBytes = image.width * pixelStride
+            val rowData = ByteArray(rowBytes)
+            val packed = ByteArray(image.width * image.height * 4)
+            for (y in 0 until image.height) {
+                val pos = y * rowStride
+                if (pos + rowBytes > buffer.limit()) break
+                buffer.position(pos)
+                buffer.get(rowData, 0, rowBytes)
+                System.arraycopy(rowData, 0, packed, y * rowBytes, rowBytes)
+            }
+            paddedBitmap.recycle()
+            val exactBitmap = Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888)
+            exactBitmap.copyPixelsFromBuffer(java.nio.ByteBuffer.wrap(packed))
+            val out = ByteArrayOutputStream()
+            exactBitmap.compress(Bitmap.CompressFormat.JPEG, 60, out)
+            exactBitmap.recycle()
+            return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+        }
         val cropped = if (paddedBitmap.width != image.width) {
             Bitmap.createBitmap(paddedBitmap, 0, 0, image.width, image.height).also {
                 paddedBitmap.recycle()
@@ -233,6 +255,9 @@ class ScreenCaptureService : Service() {
         _isCapturing.value = false
         _latestFrameBase64.value = null
         lastCaptureMs = 0L
+        if (!fromCallback) {
+            _lastError.value = null
+        }
 
         val display = virtualDisplay
         virtualDisplay = null

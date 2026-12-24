@@ -83,6 +83,8 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
     val logs by viewModel.logs.collectAsStateWithLifecycle()
     val isOrbVisible by viewModel.isOrbVisible.collectAsStateWithLifecycle()
     val isListening by viewModel.isListening.collectAsStateWithLifecycle()
+    val isMicReady by viewModel.isMicReady.collectAsStateWithLifecycle()
+    val micLevel by viewModel.micLevel.collectAsStateWithLifecycle()
     val partialSpeech by viewModel.partialSpeech.collectAsStateWithLifecycle()
     val speechError by viewModel.speechError.collectAsStateWithLifecycle()
 
@@ -232,6 +234,8 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
                             logs = logs,
                             isOrbVisible = isOrbVisible,
                             isListening = isListening,
+                            isMicReady = isMicReady,
+                            micLevel = micLevel,
                             partialSpeech = partialSpeech,
                             speechError = speechError,
                             onCommandChange = viewModel::updateCommandInput,
@@ -298,6 +302,8 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
                             onModelNameChange = viewModel::updateModelName,
                             onPerceptionModeChange = viewModel::updatePerceptionMode,
                             onMaxStepsChange = viewModel::updateMaxSteps,
+                            onHandsFreeMicChange = viewModel::updateHandsFreeMic,
+                            onSpeechLocaleChange = viewModel::updateSpeechLocale,
                             onTestAndSave = viewModel::testAndSaveConfig
                         )
                     }
