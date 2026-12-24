@@ -45,7 +45,7 @@ class ByokAiClient(
             systemPrompt = "Reply with {\"status\":\"ok\"}.",
             userPrompt = "Ping",
             imageBase64Jpeg = null,
-            maxTokens = 24
+            maxTokens = 128
         )) {
             is AiResponse.Success -> TestConnectionResult.Success(
                 latencyMs = result.latencyMs,
@@ -68,7 +68,7 @@ class ByokAiClient(
             systemPrompt = systemPrompt,
             userPrompt = userPrompt,
             imageBase64Jpeg = imageBase64Jpeg,
-            maxTokens = 256
+            maxTokens = 1024
         )
     }
 
@@ -318,7 +318,7 @@ class ByokAiClient(
             when (errObj) {
                 is Map<*, *> -> errObj["message"]?.toString()
                 is String -> errObj
-                else -> null
+                else -> map?.get("detail")?.toString() ?: map?.get("message")?.toString()
             }
         } catch (_: Exception) {
             null

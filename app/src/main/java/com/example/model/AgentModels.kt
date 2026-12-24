@@ -47,6 +47,13 @@ data class EndpointPreset(
                 modelName = "gemini-2.5-flash"
             ),
             EndpointPreset(
+                id = "nvidia",
+                label = "NVIDIA",
+                format = ProviderFormat.OPENAI_COMPATIBLE,
+                baseUrl = "https://integrate.api.nvidia.com/v1",
+                modelName = "moonshotai/kimi-k3.1-pro"
+            ),
+            EndpointPreset(
                 id = "local",
                 label = "Local",
                 format = ProviderFormat.OPENAI_COMPATIBLE,
