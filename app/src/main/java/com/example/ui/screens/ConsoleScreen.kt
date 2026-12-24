@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -64,16 +65,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
 import com.example.R
 import com.example.model.AgentConfig
 import com.example.model.AgentMode
@@ -299,12 +298,6 @@ private fun ConsoleHeroHeader(
         is AgentPhase.Error -> Quad("ERROR", CoralCrimson, CrimsonMuted, false)
     }
 
-    val previewPainter = if (LocalInspectionMode.current) {
-        painterResource(R.drawable.img_console_radar)
-    } else {
-        null
-    }
-
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
@@ -319,27 +312,52 @@ private fun ConsoleHeroHeader(
                 .fillMaxWidth()
                 .height(142.dp)
         ) {
-            AsyncImage(
-                model = R.drawable.img_console_radar,
-                contentDescription = null,
-                placeholder = previewPainter,
-                error = previewPainter,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.horizontalGradient(
-                            colors = listOf(
-                                ObsidianBg.copy(alpha = 0.94f),
-                                ObsidianBg.copy(alpha = 0.65f),
-                                ObsidianBg.copy(alpha = 0.35f)
-                            )
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val center = Offset(size.width * 0.86f, size.height * 0.42f)
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(
+                            ObsidianBg,
+                            ObsidianBg.copy(alpha = 0.92f),
+                            CyanMuted.copy(alpha = 0.52f)
                         )
                     )
-            )
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            ElectricCyan.copy(alpha = 0.22f),
+                            SkyCobalt.copy(alpha = 0.08f),
+                            Color.Transparent
+                        ),
+                        center = center,
+                        radius = size.height * 1.4f
+                    ),
+                    radius = size.height * 1.4f,
+                    center = center
+                )
+                val radii = listOf(0.32f, 0.62f, 0.92f, 1.25f)
+                radii.forEachIndexed { idx, factor ->
+                    drawCircle(
+                        color = ElectricCyan.copy(alpha = 0.26f - idx * 0.05f),
+                        radius = size.height * factor,
+                        center = center,
+                        style = Stroke(width = if (idx == 0) 2f else 1.3f)
+                    )
+                }
+                drawLine(
+                    color = SkyCobalt.copy(alpha = 0.14f),
+                    start = Offset(0f, size.height * 0.68f),
+                    end = Offset(size.width, size.height * 0.68f),
+                    strokeWidth = 1f
+                )
+                drawLine(
+                    color = ElectricCyan.copy(alpha = 0.18f),
+                    start = center,
+                    end = Offset(center.x - size.height * 0.95f, center.y - size.height * 0.5f),
+                    strokeWidth = 1.5f
+                )
+            }
             Column(
                 modifier = Modifier
                     .fillMaxSize()
