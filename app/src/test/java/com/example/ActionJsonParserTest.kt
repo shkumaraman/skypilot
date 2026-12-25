@@ -185,38 +185,8 @@ class ActionJsonParserTest {
     }
 
     @Test
-    fun whisperSmallLanguageVadAndMediaYieldHelpers() {
-        // Language mapping for Whisper Small (AUTO -> "", Indian languages -> ISO base code)
-        assertEquals(
-            "",
-            com.example.voice.WhisperModelManager.whisperLanguageCode(
-                com.example.model.VoiceLanguageMode.AUTO
-            )
-        )
-        assertEquals(
-            "hi",
-            com.example.voice.WhisperModelManager.whisperLanguageCode(
-                com.example.model.VoiceLanguageMode.HINDI
-            )
-        )
-        assertEquals(
-            "en",
-            com.example.voice.WhisperModelManager.whisperLanguageCode(
-                com.example.model.VoiceLanguageMode.ENGLISH
-            )
-        )
-        assertEquals(
-            "bn",
-            com.example.voice.WhisperModelManager.whisperLanguageCode(
-                com.example.model.VoiceLanguageMode.BENGALI
-            )
-        )
-        assertEquals(
-            "ta",
-            com.example.voice.WhisperModelManager.whisperLanguageCode(
-                com.example.model.VoiceLanguageMode.TAMIL
-            )
-        )
+    fun indicConformerLanguageVadAndMediaYieldHelpers() {
+        // Every non-AUTO VoiceLanguageMode maps to a supported IndicConformer / English NeMo-CTC model
         val nonAutoModes = com.example.model.VoiceLanguageMode.entries.filter {
             it != com.example.model.VoiceLanguageMode.AUTO
         }
@@ -224,20 +194,48 @@ class ActionJsonParserTest {
         val tags = nonAutoModes.map { it.languageTag }
         assertEquals(tags.size, tags.toSet().size)
         nonAutoModes.forEach { mode ->
-            val code = com.example.voice.WhisperModelManager.whisperLanguageCode(mode)
-            assertTrue("${mode.name} should map to a non-empty Whisper code", code.isNotEmpty())
-            assertTrue("${mode.name} code should be lowercase without region", code == code.lowercase() && !code.contains('-'))
+            val code = com.example.voice.IndicModelManager.resolveModelCode(mode)
+            assertTrue("${mode.name} code $code should be supported", code in com.example.voice.IndicModelManager.SUPPORTED_CODES)
+            val modelUrl = com.example.voice.IndicModelManager.modelUrlFor(code)
+            assertTrue(modelUrl.endsWith("/$code/model.int8.onnx"))
         }
 
-        // Whisper transcript sanitization drops silence hallucinations & bracket tags, keeps short confirmations
-        assertEquals("", com.example.voice.WhisperOnDeviceEngine.sanitizeWhisperText("[BLANK_AUDIO]"))
-        assertEquals("", com.example.voice.WhisperOnDeviceEngine.sanitizeWhisperText("(music)"))
-        assertEquals("", com.example.voice.WhisperOnDeviceEngine.sanitizeWhisperText("Thank you."))
-        assertEquals("", com.example.voice.WhisperOnDeviceEngine.sanitizeWhisperText("Thanks for watching!"))
-        assertEquals("", com.example.voice.WhisperOnDeviceEngine.sanitizeWhisperText("..."))
-        assertEquals("ok", com.example.voice.WhisperOnDeviceEngine.sanitizeWhisperText("ok"))
-        assertEquals("Open YouTube", com.example.voice.WhisperOnDeviceEngine.sanitizeWhisperText("[Music] Open YouTube "))
-        assertEquals("टॉर्च चालू करो", com.example.voice.WhisperOnDeviceEngine.sanitizeWhisperText("टॉर्च चालू करो"))
+        // AUTO resolves to device locale when supported, otherwise defaults to Hindi ("hi")
+        assertEquals(
+            "bn",
+            com.example.voice.IndicModelManager.resolveModelCode(
+                com.example.model.VoiceLanguageMode.AUTO,
+                java.util.Locale("bn", "IN")
+            )
+        )
+        assertEquals(
+            "en",
+            com.example.voice.IndicModelManager.resolveModelCode(
+                com.example.model.VoiceLanguageMode.AUTO,
+                java.util.Locale("en", "US")
+            )
+        )
+        assertEquals(
+            "hi",
+            com.example.voice.IndicModelManager.resolveModelCode(
+                com.example.model.VoiceLanguageMode.AUTO,
+                java.util.Locale("es", "ES")
+            )
+        )
+
+        // English uses en/tokens.txt while all 22 Indian languages share root tokens.txt
+        assertTrue(com.example.voice.IndicModelManager.tokensUrlFor("en").endsWith("/en/tokens.txt"))
+        assertTrue(com.example.voice.IndicModelManager.tokensUrlFor("hi").endsWith("/resolve/main/tokens.txt"))
+        assertTrue(com.example.voice.IndicModelManager.tokensUrlFor("ta").endsWith("/resolve/main/tokens.txt"))
+        assertEquals(167, com.example.voice.IndicModelManager.approxSizeMb("en"))
+        assertEquals(188, com.example.voice.IndicModelManager.approxSizeMb("hi"))
+
+        // IndicConformer CTC transcript cleanup
+        assertEquals("", com.example.voice.IndicConformerEngine.sanitizeTranscript("..."))
+        assertEquals("", com.example.voice.IndicConformerEngine.sanitizeTranscript("a"))
+        assertEquals("5", com.example.voice.IndicConformerEngine.sanitizeTranscript("5"))
+        assertEquals("ok", com.example.voice.IndicConformerEngine.sanitizeTranscript("▁ok  "))
+        assertEquals("टॉर्च चालू करो", com.example.voice.IndicConformerEngine.sanitizeTranscript("टॉर्च▁चालू▁करो"))
 
         // Adaptive RMS VAD threshold and noise floor clamping
         val quietThreshold = com.example.voice.SpeechInputController.computeVadThreshold(0.005f)

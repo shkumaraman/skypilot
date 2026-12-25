@@ -28,16 +28,16 @@ import kotlinx.coroutines.launch
 import kotlin.math.sqrt
 
 /**
- * Pure offline Whisper Small (INT8) continuous speech controller using AudioRecord + adaptive RMS VAD.
+ * Pure offline AI4Bharat IndicConformer (INT8 NeMo-CTC) speech controller using AudioRecord + adaptive RMS VAD.
  *
  * - Zero Google SpeechRecognizer dependency and zero system beep sounds.
- * - Keeps a 350ms pre-roll ring buffer so the first syllable is never clipped.
- * - Stays continuously active during videos, music, and other media without stealing audio focus;
- *   only yields the mic during active phone/VoIP calls and resumes ~3.5s after they end.
+ * - Stays continuously active during videos, music, and other media when Continuous Mic is ON;
+ *   only yields during active phone/VoIP calls and resumes ~3.5s after they end.
+ * - When Continuous Mic is OFF, runs single-utterance capture on demand.
  */
 class SpeechInputController(
     private val context: Context,
-    private val modelManager: WhisperModelManager,
+    private val modelManager: IndicModelManager,
     private val handsFreeProvider: () -> Boolean = { true },
     private val isEchoBlockedProvider: () -> Boolean = { false },
     private val voiceLanguageProvider: () -> VoiceLanguageMode = { VoiceLanguageMode.AUTO },
@@ -45,7 +45,7 @@ class SpeechInputController(
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val audioManager: AudioManager? = context.getSystemService(AudioManager::class.java)
-    private val engine = WhisperOnDeviceEngine()
+    private val engine = IndicConformerEngine()
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -57,7 +57,7 @@ class SpeechInputController(
     @Volatile
     private var isRecordingActive = false
     @Volatile
-    private var manualOverrideDuringMedia = false
+    private var manualOverrideDuringCall = false
     @Volatile
     private var resumeContinuousAfterManual = false
     @Volatile
@@ -86,7 +86,7 @@ class SpeechInputController(
 
     private data class DecodeRequest(
         val samples: FloatArray,
-        val languageCode: String,
+        val langMode: VoiceLanguageMode,
         val wasManualOverride: Boolean,
         val restoreContinuous: Boolean
     )
@@ -109,17 +109,20 @@ class SpeechInputController(
 
     fun enableContinuousListening(startImmediately: Boolean = true) {
         mainHandler.post {
+            val lang = voiceLanguageProvider()
             if (!hasMicPermission()) {
                 failWithoutLoop("Microphone permission required.")
                 return@post
             }
-            if (!modelManager.isModelReady()) {
-                failWithoutLoop(MISSING_MODEL_MESSAGE)
+            if (!modelManager.isModelReady(lang)) {
+                failWithoutLoop(modelManager.getMissingModelMessage(lang))
                 return@post
             }
             if (!handsFreeProvider()) {
                 if (startImmediately) {
                     startListeningInternal(continuous = false)
+                } else {
+                    stopListeningInternal(unloadModel = false)
                 }
                 return@post
             }
@@ -142,6 +145,24 @@ class SpeechInputController(
         }
     }
 
+    fun onLanguageChanged() {
+        mainHandler.post {
+            val lang = voiceLanguageProvider()
+            if (!isRecordingActive && !_continuousMode.value && !_isListening.value) {
+                if (modelManager.isModelReady(lang)) {
+                    _error.value = null
+                }
+                return@post
+            }
+            val wasContinuous = _continuousMode.value && handsFreeProvider()
+            if (!modelManager.isModelReady(lang)) {
+                failWithoutLoop(modelManager.getMissingModelMessage(lang))
+                return@post
+            }
+            startListeningInternal(continuous = wasContinuous)
+        }
+    }
+
     fun startListening() {
         enableContinuousListening(startImmediately = true)
     }
@@ -155,8 +176,8 @@ class SpeechInputController(
     }
 
     /**
-     * Kept for SkyPilotApp API compatibility: while TTS speaks, the AudioRecord loop
-     * automatically ignores microphone frames without closing the continuous session.
+     * While TTS speaks, the AudioRecord loop automatically discards frames
+     * without closing the continuous session.
      */
     fun pauseForTtsIfActive() {
         _partialText.value = ""
@@ -176,23 +197,25 @@ class SpeechInputController(
     }
 
     private fun startListeningInternal(continuous: Boolean) {
+        val lang = voiceLanguageProvider()
         if (!hasMicPermission()) {
             failWithoutLoop("Microphone permission required.")
             return
         }
-        val paths = modelManager.getReadyPaths()
+        val paths = modelManager.getReadyPaths(lang)
         if (paths == null) {
-            failWithoutLoop(MISSING_MODEL_MESSAGE)
+            failWithoutLoop(modelManager.getMissingModelMessage(lang))
             return
         }
 
+        val effectiveContinuous = continuous && handsFreeProvider()
         stopCaptureOnly()
-        manualOverrideDuringMedia = false
+        manualOverrideDuringCall = false
         resumeContinuousAfterManual = false
-        _continuousMode.value = continuous
+        _continuousMode.value = effectiveContinuous
         _error.value = null
 
-        if (continuous) {
+        if (effectiveContinuous) {
             startMediaMonitor()
             if (isExternalMediaActive()) {
                 lastMediaActiveAtMs = System.currentTimeMillis()
@@ -206,24 +229,25 @@ class SpeechInputController(
         _isPausedForMedia.value = false
         _isListening.value = true
         _isReady.value = false
-        _partialText.value = "Loading Whisper Small..."
+        _partialText.value = "Loading ${IndicModelManager.languageDisplayName(paths.langCode)}..."
         ensureDecodeWorker()
-        startAudioCapture(paths = paths, singleUtterance = !continuous)
+        startAudioCapture(paths = paths, singleUtterance = !effectiveContinuous)
     }
 
     private fun startManualOverrideUtterance() {
+        val lang = voiceLanguageProvider()
         if (!hasMicPermission()) {
             failWithoutLoop("Microphone permission required.")
             return
         }
-        val paths = modelManager.getReadyPaths()
+        val paths = modelManager.getReadyPaths(lang)
         if (paths == null) {
-            failWithoutLoop(MISSING_MODEL_MESSAGE)
+            failWithoutLoop(modelManager.getMissingModelMessage(lang))
             return
         }
         stopCaptureOnly()
         resumeContinuousAfterManual = _continuousMode.value && handsFreeProvider()
-        manualOverrideDuringMedia = true
+        manualOverrideDuringCall = true
         _isPausedForMedia.value = false
         _error.value = null
         _isListening.value = true
@@ -246,7 +270,7 @@ class SpeechInputController(
 
     private fun stopListeningInternal(unloadModel: Boolean) {
         _continuousMode.value = false
-        manualOverrideDuringMedia = false
+        manualOverrideDuringCall = false
         resumeContinuousAfterManual = false
         lastMediaActiveAtMs = 0L
         stopMediaMonitor()
@@ -282,14 +306,15 @@ class SpeechInputController(
         val channel = decodeChannel
         decodeJob = ioScope.launch {
             for (req in channel) {
-                val paths = modelManager.getReadyPaths()
+                val paths = modelManager.getReadyPaths(req.langMode)
                 if (paths == null) {
-                    mainScope.launch { failWithoutLoop(MISSING_MODEL_MESSAGE) }
+                    val msg = modelManager.getMissingModelMessage(req.langMode)
+                    mainScope.launch { failWithoutLoop(msg) }
                     return@launch
                 }
-                val loaded = engine.ensureLoaded(paths, req.languageCode)
+                val loaded = engine.ensureLoaded(paths)
                 if (!loaded) {
-                    mainScope.launch { failWithoutLoop("Failed to load Whisper Small on this device.") }
+                    mainScope.launch { failWithoutLoop("Failed to load ${IndicModelManager.languageDisplayName(paths.langCode)} model.") }
                     return@launch
                 }
                 mainScope.launch {
@@ -304,7 +329,7 @@ class SpeechInputController(
                         onFinalResult(text)
                     }
                     if (req.wasManualOverride) {
-                        manualOverrideDuringMedia = false
+                        manualOverrideDuringCall = false
                         val restore = req.restoreContinuous && handsFreeProvider()
                         resumeContinuousAfterManual = false
                         if (restore) {
@@ -319,7 +344,8 @@ class SpeechInputController(
                             _isListening.value = false
                             _isReady.value = false
                         }
-                    } else if (!_continuousMode.value) {
+                    } else if (!_continuousMode.value || !handsFreeProvider()) {
+                        _continuousMode.value = false
                         _isListening.value = false
                         _isReady.value = false
                     }
@@ -329,13 +355,12 @@ class SpeechInputController(
     }
 
     @SuppressLint("MissingPermission")
-    private fun startAudioCapture(paths: WhisperModelPaths, singleUtterance: Boolean) {
+    private fun startAudioCapture(paths: IndicModelPaths, singleUtterance: Boolean) {
         isRecordingActive = true
         captureJob = ioScope.launch {
-            val langCode = WhisperModelManager.whisperLanguageCode(voiceLanguageProvider())
-            val loaded = engine.ensureLoaded(paths, langCode)
+            val loaded = engine.ensureLoaded(paths)
             if (!loaded) {
-                mainScope.launch { failWithoutLoop("Failed to load Whisper Small. Check free RAM/storage.") }
+                mainScope.launch { failWithoutLoop("Failed to load ${IndicModelManager.languageDisplayName(paths.langCode)} model.") }
                 return@launch
             }
             if (!isActive || !isRecordingActive) return@launch
@@ -345,7 +370,7 @@ class SpeechInputController(
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT
             ).coerceAtLeast(FRAME_SIZE * 2)
-            val bufferBytes = maxOf(minBuf, SAMPLE_RATE * 2) // ~1s hardware buffer
+            val bufferBytes = maxOf(minBuf, SAMPLE_RATE * 2)
 
             val record = try {
                 AudioRecord(
@@ -390,7 +415,7 @@ class SpeechInputController(
 
                 val pcmFrame = ShortArray(FRAME_SIZE)
                 val preRollFrames = ArrayDeque<FloatArray>(PRE_ROLL_FRAMES)
-                val speechSamples = ArrayList<Float>(SAMPLE_RATE * 6)
+                val speechSamples = ArrayList<Float>(SAMPLE_RATE * 5)
                 var noiseFloor = INITIAL_NOISE_FLOOR
                 var inSpeech = false
                 var speechTriggerCount = 0
@@ -398,11 +423,10 @@ class SpeechInputController(
                 var speechFrames = 0
 
                 while (isActive && isRecordingActive) {
-                    // Check external media/call state continuously
-                    if (!manualOverrideDuringMedia && _continuousMode.value && isExternalMediaActive()) {
+                    if (!manualOverrideDuringCall && _continuousMode.value && isExternalMediaActive()) {
                         lastMediaActiveAtMs = System.currentTimeMillis()
                         mainScope.launch {
-                            if (_continuousMode.value && !manualOverrideDuringMedia) {
+                            if (_continuousMode.value && !manualOverrideDuringCall) {
                                 enterPausedForMediaState()
                             }
                         }
@@ -415,7 +439,7 @@ class SpeechInputController(
                         continue
                     }
 
-                    // Discard frames while app's own TTS speaks to avoid self-echo
+                    // Discard frames while app's own TTS speaks to prevent self-echo
                     if (isEchoBlockedProvider()) {
                         inSpeech = false
                         speechTriggerCount = 0
@@ -438,7 +462,6 @@ class SpeechInputController(
                     val threshold = computeVadThreshold(noiseFloor)
 
                     if (!inSpeech) {
-                        // Slowly track ambient noise floor during quiet moments
                         noiseFloor = updateNoiseFloor(noiseFloor, rms)
                         preRollFrames.addLast(floatFrame)
                         while (preRollFrames.size > PRE_ROLL_FRAMES) {
@@ -494,13 +517,13 @@ class SpeechInputController(
                             _micLevel.value = 0f
 
                             if (captured != null) {
-                                val currentLang = WhisperModelManager.whisperLanguageCode(voiceLanguageProvider())
-                                val wasManual = manualOverrideDuringMedia
+                                val reqLang = voiceLanguageProvider()
+                                val wasManual = manualOverrideDuringCall
                                 val restoreCont = resumeContinuousAfterManual
                                 decodeChannel.trySend(
                                     DecodeRequest(
                                         samples = captured,
-                                        languageCode = currentLang,
+                                        langMode = reqLang,
                                         wasManualOverride = wasManual,
                                         restoreContinuous = restoreCont
                                     )
@@ -547,9 +570,9 @@ class SpeechInputController(
     private fun startMediaMonitor() {
         if (mediaMonitorJob?.isActive == true) return
         mediaMonitorJob = mainScope.launch {
-            while (isActive && _continuousMode.value) {
+            while (isActive && _continuousMode.value && handsFreeProvider()) {
                 delay(MEDIA_CHECK_POLL_MS)
-                if (!_continuousMode.value || manualOverrideDuringMedia) continue
+                if (!_continuousMode.value || !handsFreeProvider() || manualOverrideDuringCall) continue
                 if (isExternalMediaActive()) {
                     lastMediaActiveAtMs = System.currentTimeMillis()
                     if (isRecordingActive || !_isPausedForMedia.value) {
@@ -560,7 +583,7 @@ class SpeechInputController(
                         nowMs = System.currentTimeMillis(),
                         lastMediaActiveAtMs = lastMediaActiveAtMs
                     )
-                    if (waitMs == 0L && modelManager.isModelReady() && hasMicPermission()) {
+                    if (waitMs == 0L && modelManager.isModelReady(voiceLanguageProvider()) && hasMicPermission()) {
                         startListeningInternal(continuous = true)
                     }
                 }
@@ -608,14 +631,14 @@ class SpeechInputController(
     }
 
     companion object {
-        const val SAMPLE_RATE = WhisperOnDeviceEngine.SAMPLE_RATE
+        const val SAMPLE_RATE = IndicConformerEngine.SAMPLE_RATE
         private const val FRAME_MS = 32
         private const val FRAME_SIZE = (SAMPLE_RATE * FRAME_MS) / 1000 // 512 samples
-        private const val PRE_ROLL_FRAMES = 11 // ~352ms before speech onset
-        private const val SPEECH_START_FRAMES = 2 // ~64ms consecutive speech to trigger
-        private const val SILENCE_END_FRAMES = 34 // ~1.09s silence ends utterance
-        private const val MAX_SEGMENT_FRAMES = 437 // ~14s max utterance chunk
-        private const val MIN_SPEECH_MS = 320
+        private const val PRE_ROLL_FRAMES = 10 // ~320ms before speech onset
+        private const val SPEECH_START_FRAMES = 2 // ~64ms consecutive speech
+        private const val SILENCE_END_FRAMES = 22 // ~704ms silence ends command fast for CTC
+        private const val MAX_SEGMENT_FRAMES = 375 // ~12s max chunk
+        private const val MIN_SPEECH_MS = 280
 
         private const val INITIAL_NOISE_FLOOR = 0.012f
         private const val MIN_NOISE_FLOOR = 0.005f
@@ -623,8 +646,6 @@ class SpeechInputController(
 
         private const val MEDIA_CHECK_POLL_MS = 1200L
         private const val MEDIA_RESUME_DEBOUNCE_MS = 3_500L
-
-        const val MISSING_MODEL_MESSAGE = "Download Whisper Small (~376 MB) in Settings to use offline voice."
 
         internal fun computeVadThreshold(noiseFloor: Float): Float {
             return (noiseFloor * 2.8f).coerceIn(0.022f, 0.14f)
@@ -640,7 +661,7 @@ class SpeechInputController(
             isMusicActive: Boolean,
             isInCallMode: Boolean
         ): Boolean {
-            // AudioRecord + Whisper Small does not steal audio focus or beep,
+            // AudioRecord + IndicConformer does not steal audio focus or beep,
             // so keep listening during videos/music and only yield for phone/VoIP calls.
             return isInCallMode
         }

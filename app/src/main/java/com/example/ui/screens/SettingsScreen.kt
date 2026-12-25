@@ -87,7 +87,7 @@ import com.example.model.PerceptionMode
 import com.example.model.ProviderFormat
 import com.example.model.VoiceLanguageMode
 import com.example.ui.ConnectionTestUiState
-import com.example.voice.WhisperModelState
+import com.example.voice.IndicModelState
 import com.example.ui.components.MemoryProfileSection
 import com.example.ui.components.SegmentedChoiceRow
 import com.example.ui.components.StudioSectionCard
@@ -120,10 +120,10 @@ fun SettingsScreen(
     onSpokenRepliesChange: (Boolean) -> Unit,
     onFastThinkingChange: (Boolean) -> Unit,
     onVoiceLanguageChange: (VoiceLanguageMode) -> Unit,
-    whisperModelState: WhisperModelState,
-    onDownloadWhisper: () -> Unit,
-    onCancelWhisperDownload: () -> Unit,
-    onDeleteWhisper: () -> Unit,
+    voiceModelState: IndicModelState,
+    onDownloadVoiceModel: () -> Unit,
+    onCancelVoiceModelDownload: () -> Unit,
+    onDeleteVoiceModel: () -> Unit,
     onCustomInstructionsChange: (String) -> Unit,
     onRemoveMemoryFactAt: (Int) -> Unit,
     onClearMemoryFacts: () -> Unit,
@@ -603,11 +603,11 @@ fun SettingsScreen(
                             }
                         }
 
-                        WhisperModelSection(
-                            state = whisperModelState,
-                            onDownload = onDownloadWhisper,
-                            onCancel = onCancelWhisperDownload,
-                            onDelete = onDeleteWhisper
+                        VoiceModelSection(
+                            state = voiceModelState,
+                            onDownload = onDownloadVoiceModel,
+                            onCancel = onCancelVoiceModelDownload,
+                            onDelete = onDeleteVoiceModel
                         )
                     }
                 }
@@ -737,8 +737,8 @@ private fun copyEmailToClipboard(context: Context, email: String) {
 }
 
 @Composable
-private fun WhisperModelSection(
-    state: WhisperModelState,
+private fun VoiceModelSection(
+    state: IndicModelState,
     onDownload: () -> Unit,
     onCancel: () -> Unit,
     onDelete: () -> Unit
@@ -747,23 +747,23 @@ private fun WhisperModelSection(
     val badgeAccent: androidx.compose.ui.graphics.Color
     val badgeBg: androidx.compose.ui.graphics.Color
     when (state) {
-        is WhisperModelState.Ready -> {
-            badgeText = stringResource(R.string.whisper_model_ready, state.sizeMb)
+        is IndicModelState.Ready -> {
+            badgeText = stringResource(R.string.voice_model_ready, state.sizeMb)
             badgeAccent = MintEmerald
             badgeBg = EmeraldSoft
         }
-        is WhisperModelState.Downloading -> {
+        is IndicModelState.Downloading -> {
             badgeText = "${(state.progress * 100).roundToInt()}%"
             badgeAccent = BrandBlue
             badgeBg = BrandBlueSoft
         }
-        is WhisperModelState.Error -> {
+        is IndicModelState.Error -> {
             badgeText = "Error"
             badgeAccent = CoralCrimson
             badgeBg = CrimsonSoft
         }
-        is WhisperModelState.NotDownloaded -> {
-            badgeText = stringResource(R.string.whisper_model_not_downloaded)
+        is IndicModelState.NotDownloaded -> {
+            badgeText = stringResource(R.string.voice_model_not_downloaded)
             badgeAccent = SignalAmber
             badgeBg = AmberSoft
         }
@@ -798,7 +798,7 @@ private fun WhisperModelSection(
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = stringResource(R.string.whisper_model_title),
+                        text = stringResource(R.string.voice_model_title),
                         style = MaterialTheme.typography.titleSmall,
                         color = InkPrimary
                     )
@@ -812,13 +812,13 @@ private fun WhisperModelSection(
             }
 
             Text(
-                text = stringResource(R.string.whisper_model_desc),
+                text = stringResource(R.string.voice_model_desc, state.displayName, state.approxSizeMb),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             when (state) {
-                is WhisperModelState.Downloading -> {
+                is IndicModelState.Downloading -> {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         LinearProgressIndicator(
                             progress = { state.progress.coerceIn(0f, 1f) },
@@ -830,8 +830,7 @@ private fun WhisperModelSection(
                         )
                         Text(
                             text = stringResource(
-                                R.string.whisper_model_downloading,
-                                state.fileLabel,
+                                R.string.voice_model_downloading,
                                 state.downloadedMb,
                                 state.totalMb
                             ),
@@ -846,7 +845,7 @@ private fun WhisperModelSection(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
-                            .testTag("whisper_cancel_download_button")
+                            .testTag("voice_model_cancel_button")
                     ) {
                         Icon(
                             imageVector = Icons.Default.Close,
@@ -856,13 +855,13 @@ private fun WhisperModelSection(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = stringResource(R.string.whisper_model_cancel_button),
+                            text = stringResource(R.string.voice_model_cancel_button),
                             color = InkPrimary
                         )
                     }
                 }
 
-                is WhisperModelState.Ready -> {
+                is IndicModelState.Ready -> {
                     OutlinedButton(
                         onClick = onDelete,
                         shape = RoundedCornerShape(12.dp),
@@ -870,7 +869,7 @@ private fun WhisperModelSection(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
-                            .testTag("whisper_delete_model_button")
+                            .testTag("voice_model_delete_button")
                     ) {
                         Icon(
                             imageVector = Icons.Default.DeleteOutline,
@@ -880,13 +879,13 @@ private fun WhisperModelSection(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = stringResource(R.string.whisper_model_delete_button),
+                            text = stringResource(R.string.voice_model_delete_button),
                             color = CoralCrimson
                         )
                     }
                 }
 
-                is WhisperModelState.Error -> {
+                is IndicModelState.Error -> {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(10.dp),
@@ -921,7 +920,7 @@ private fun WhisperModelSection(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
-                            .testTag("whisper_retry_download_button")
+                            .testTag("voice_model_retry_button")
                     ) {
                         Icon(
                             imageVector = Icons.Default.Download,
@@ -929,11 +928,11 @@ private fun WhisperModelSection(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(text = stringResource(R.string.whisper_model_retry_button))
+                        Text(text = stringResource(R.string.voice_model_retry_button))
                     }
                 }
 
-                is WhisperModelState.NotDownloaded -> {
+                is IndicModelState.NotDownloaded -> {
                     Button(
                         onClick = onDownload,
                         shape = RoundedCornerShape(12.dp),
@@ -944,7 +943,7 @@ private fun WhisperModelSection(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
-                            .testTag("whisper_download_model_button")
+                            .testTag("voice_model_download_button")
                     ) {
                         Icon(
                             imageVector = Icons.Default.Download,
@@ -952,7 +951,13 @@ private fun WhisperModelSection(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(text = stringResource(R.string.whisper_model_download_button))
+                        Text(
+                            text = stringResource(
+                                R.string.voice_model_download_button,
+                                state.displayName,
+                                state.approxSizeMb
+                            )
+                        )
                     }
                 }
             }

@@ -26,7 +26,7 @@ import com.example.model.UserMemoryProfile
 import com.example.model.VoiceLanguageMode
 import com.example.network.TestConnectionResult
 import com.example.notifications.SkyPilotNotificationListenerService
-import com.example.voice.WhisperModelState
+import com.example.voice.IndicModelState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -74,7 +74,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val micLevel: StateFlow<Float> = app.speechController.micLevel
     val partialSpeech: StateFlow<String> = app.speechController.partialText
     val speechError: StateFlow<String?> = app.speechController.error
-    val whisperModelState: StateFlow<WhisperModelState> = app.whisperModelManager.state
+    val voiceModelState: StateFlow<IndicModelState> = app.indicModelManager.state
 
     private var memorySaveJob: Job? = null
 
@@ -206,11 +206,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         app.updateStoredConfig(updated)
     }
 
-    fun downloadWhisperModel() = app.downloadWhisperModel()
+    fun downloadVoiceModel() = app.downloadVoiceModel()
 
-    fun cancelWhisperDownload() = app.cancelWhisperDownload()
+    fun cancelVoiceModelDownload() = app.cancelVoiceModelDownload()
 
-    fun deleteWhisperModel() = app.deleteWhisperModel()
+    fun deleteVoiceModel() = app.deleteVoiceModel()
 
     fun updateCustomInstructions(instructions: String) =
         updateMemoryField { it.copy(customInstructions = instructions) }

@@ -18,9 +18,9 @@ import com.example.model.AgentPhase
 import com.example.model.UserMemoryProfile
 import com.example.network.ByokAiClient
 import com.example.overlay.OverlayManager
+import com.example.voice.IndicModelManager
 import com.example.voice.SpeechInputController
 import com.example.voice.VoiceSpeaker
-import com.example.voice.WhisperModelManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -52,7 +52,7 @@ class SkyPilotApp : Application() {
     lateinit var voiceSpeaker: VoiceSpeaker
         private set
 
-    lateinit var whisperModelManager: WhisperModelManager
+    lateinit var indicModelManager: IndicModelManager
         private set
 
     lateinit var speechController: SpeechInputController
@@ -83,10 +83,13 @@ class SkyPilotApp : Application() {
             context = this,
             enabledProvider = { _configState.value.spokenRepliesEnabled }
         )
-        whisperModelManager = WhisperModelManager(this)
+        indicModelManager = IndicModelManager(
+            context = this,
+            initialLanguage = _configState.value.voiceLanguage
+        )
         speechController = SpeechInputController(
             context = this,
-            modelManager = whisperModelManager,
+            modelManager = indicModelManager,
             handsFreeProvider = { _configState.value.handsFreeMic },
             isEchoBlockedProvider = { voiceSpeaker.isSpeaking.value },
             voiceLanguageProvider = { _configState.value.voiceLanguage },
@@ -220,6 +223,10 @@ class SkyPilotApp : Application() {
         if (!config.spokenRepliesEnabled && previous.spokenRepliesEnabled) {
             voiceSpeaker.stop()
         }
+        if (config.voiceLanguage != previous.voiceLanguage) {
+            indicModelManager.setActiveLanguage(config.voiceLanguage)
+            speechController.onLanguageChanged()
+        }
     }
 
     fun updateMemoryInStateOnly(profile: UserMemoryProfile) {
@@ -324,8 +331,9 @@ class SkyPilotApp : Application() {
         }
     }
 
-    fun downloadWhisperModel() {
-        whisperModelManager.startDownload {
+    fun downloadVoiceModel() {
+        val lang = _configState.value.voiceLanguage
+        indicModelManager.startDownload(lang) {
             appScope.launch {
                 speechController.clearError()
                 val hasMic = androidx.core.content.ContextCompat.checkSelfPermission(
@@ -335,18 +343,18 @@ class SkyPilotApp : Application() {
                 if (hasMic && _configState.value.handsFreeMic && !_userMutedMic.value &&
                     agentController.phase.value !is AgentPhase.Paused
                 ) {
-                    speechController.enableContinuousListening(startImmediately = false)
+                    speechController.enableContinuousListening(startImmediately = true)
                 }
             }
         }
     }
 
-    fun cancelWhisperDownload() {
-        whisperModelManager.cancelDownload()
+    fun cancelVoiceModelDownload() {
+        indicModelManager.cancelDownload()
     }
 
-    fun deleteWhisperModel() {
-        whisperModelManager.deleteModel {
+    fun deleteVoiceModel() {
+        indicModelManager.deleteModel(_configState.value.voiceLanguage) {
             speechController.onModelDeleted()
         }
     }
@@ -355,7 +363,7 @@ class SkyPilotApp : Application() {
         if (enabled) {
             _userMutedMic.value = false
             if (hasMicPermission && agentController.phase.value !is AgentPhase.Paused) {
-                speechController.enableContinuousListening(startImmediately = false)
+                speechController.enableContinuousListening(startImmediately = true)
             }
         } else {
             micWasActiveBeforePause = false

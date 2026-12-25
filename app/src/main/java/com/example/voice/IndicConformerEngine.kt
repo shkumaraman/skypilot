@@ -2,11 +2,18 @@ package com.example.voice
 
 import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
+import com.k2fsa.sherpa.onnx.OfflineNemoEncDecCtcModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
-import com.k2fsa.sherpa.onnx.OfflineWhisperModelConfig
 
-class WhisperOnDeviceEngine {
+/**
+ * Fast offline speech recognition engine backed by AI4Bharat IndicConformer (INT8 NeMo-CTC)
+ * for all 22 official Indian languages and NVIDIA NeMo FastConformer CTC for English.
+ *
+ * Uses greedy CTC decoding — dramatically faster and free of autoregressive hallucinations
+ * compared to Whisper on Android CPUs.
+ */
+class IndicConformerEngine {
 
     private val lock = Any()
     private var recognizer: OfflineRecognizer? = null
@@ -14,30 +21,27 @@ class WhisperOnDeviceEngine {
 
     fun isLoaded(): Boolean = synchronized(lock) { recognizer != null }
 
-    fun ensureLoaded(paths: WhisperModelPaths, languageCode: String): Boolean {
-        val key = "${paths.encoderPath}|${paths.decoderPath}|${paths.tokensPath}|$languageCode"
+    fun ensureLoaded(paths: IndicModelPaths): Boolean {
+        val key = "${paths.langCode}|${paths.modelPath}|${paths.tokensPath}"
         synchronized(lock) {
             if (recognizer != null && loadedKey == key) return true
             releaseLocked()
             return try {
-                val whisperConfig = OfflineWhisperModelConfig(
-                    encoder = paths.encoderPath,
-                    decoder = paths.decoderPath,
-                    language = languageCode,
-                    task = "transcribe",
-                    tailPaddings = -1
+                val nemoConfig = OfflineNemoEncDecCtcModelConfig(
+                    model = paths.modelPath
                 )
                 val modelConfig = OfflineModelConfig(
-                    whisper = whisperConfig,
+                    nemo = nemoConfig,
                     tokens = paths.tokensPath,
                     numThreads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4),
                     debug = false,
                     provider = "cpu",
-                    modelType = "whisper"
+                    modelType = "nemo_ctc"
                 )
                 val config = OfflineRecognizerConfig(
                     featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
-                    modelConfig = modelConfig
+                    modelConfig = modelConfig,
+                    decodingMethod = "greedy_search"
                 )
                 recognizer = OfflineRecognizer(assetManager = null, config = config)
                 loadedKey = key
@@ -61,7 +65,7 @@ class WhisperOnDeviceEngine {
             return try {
                 stream.acceptWaveform(samples, sampleRate)
                 rec.decode(stream)
-                sanitizeWhisperText(rec.getResult(stream).text)
+                sanitizeTranscript(rec.getResult(stream).text)
             } catch (_: Throwable) {
                 ""
             } finally {
@@ -91,24 +95,15 @@ class WhisperOnDeviceEngine {
     companion object {
         const val SAMPLE_RATE = 16_000
 
-        private val BRACKET_TAG_REGEX = Regex("\\[[^\\]]*\\]|\\([^\\)]*\\)")
-        private val HALLUCINATION_PHRASES = setOf(
-            "thank you", "thanks for watching", "thank you for watching",
-            "please subscribe", "subscribe", "music", "applause",
-            "silence", "laughter", "cough", "subtitles by the amara.org community",
-            "सदस्यता लें", "देखने के लिए धन्यवाद"
-        )
         private val PUNCT_ONLY_REGEX = Regex("^[\\s.,!?;:'\"।\\-–—…]+$")
 
-        internal fun sanitizeWhisperText(raw: String): String {
-            var cleaned = raw.replace(BRACKET_TAG_REGEX, " ")
+        internal fun sanitizeTranscript(raw: String): String {
+            val cleaned = raw
+                .replace('\u2581', ' ')
                 .replace(Regex("\\s+"), " ")
                 .trim()
             if (cleaned.isEmpty()) return ""
             if (PUNCT_ONLY_REGEX.matches(cleaned)) return ""
-            val lower = cleaned.lowercase().trimEnd('.', '!', '?', ',', '।')
-            if (lower in HALLUCINATION_PHRASES) return ""
-            // Drop single-character noise outputs
             if (cleaned.length == 1 && !cleaned[0].isDigit()) return ""
             return cleaned
         }
