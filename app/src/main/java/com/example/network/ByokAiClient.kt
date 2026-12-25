@@ -6,6 +6,7 @@ import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.Call
@@ -172,6 +173,11 @@ class ByokAiClient(
         return mapAdapter.toJson(payload)
     }
 
+    private sealed class AttemptOutcome {
+        data class Done(val response: AiResponse) : AttemptOutcome()
+        data class RetryableHttp(val code: Int, val rawBody: String) : AttemptOutcome()
+    }
+
     private suspend fun requestCompletion(
         config: AgentConfig,
         systemPrompt: String,
@@ -181,12 +187,12 @@ class ByokAiClient(
         retryOnTimeout: Boolean
     ): AiResponse = withContext(Dispatchers.IO) {
         val started = System.currentTimeMillis()
-        val maxAttempts = if (retryOnTimeout) 2 else 1
+        val maxAttempts = if (retryOnTimeout) 3 else 1
         var attempt = 0
         while (true) {
             attempt += 1
             try {
-                return@withContext when (config.providerFormat) {
+                val outcome = when (config.providerFormat) {
                     ProviderFormat.OPENAI_COMPATIBLE -> executeOpenAi(
                         config,
                         systemPrompt,
@@ -205,16 +211,35 @@ class ByokAiClient(
                         started = started
                     )
                 }
+                when (outcome) {
+                    is AttemptOutcome.Done -> return@withContext outcome.response
+                    is AttemptOutcome.RetryableHttp -> {
+                        if (attempt < maxAttempts) {
+                            delay(700L * attempt)
+                            continue
+                        }
+                        return@withContext AiResponse.Failure(
+                            message = formatHttpError(outcome.code, outcome.rawBody),
+                            latencyMs = System.currentTimeMillis() - started
+                        )
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: SocketTimeoutException) {
-                if (attempt < maxAttempts) continue
+                if (attempt < maxAttempts) {
+                    delay(400L)
+                    continue
+                }
                 return@withContext AiResponse.Failure(
                     message = "Network timeout: ${e.message ?: "endpoint took too long"}",
                     latencyMs = System.currentTimeMillis() - started
                 )
             } catch (e: IOException) {
-                if (attempt < maxAttempts) continue
+                if (attempt < maxAttempts) {
+                    delay(400L)
+                    continue
+                }
                 return@withContext AiResponse.Failure(
                     message = "Network error: ${e.message ?: "unable to reach endpoint"}",
                     latencyMs = System.currentTimeMillis() - started
@@ -276,7 +301,7 @@ class ByokAiClient(
         maxTokens: Int,
         includeJsonMode: Boolean,
         started: Long
-    ): AiResponse {
+    ): AttemptOutcome {
         val url = buildOpenAiUrl(config.baseUrl)
         val bodyJson = buildOpenAiBody(
             modelName = config.modelName,
@@ -307,11 +332,14 @@ class ByokAiClient(
                     started = started
                 )
             }
-            return AiResponse.Failure(formatHttpError(code, raw), elapsed)
+            if (code in TRANSIENT_HTTP_CODES) {
+                return AttemptOutcome.RetryableHttp(code, raw)
+            }
+            return AttemptOutcome.Done(AiResponse.Failure(formatHttpError(code, raw), elapsed))
         }
         val text = extractOpenAiText(raw)
-            ?: return AiResponse.Failure("Endpoint returned empty choices content.", elapsed)
-        return AiResponse.Success(text, elapsed)
+            ?: return AttemptOutcome.Done(AiResponse.Failure("Endpoint returned empty choices content.", elapsed))
+        return AttemptOutcome.Done(AiResponse.Success(text, elapsed))
     }
 
     private suspend fun executeGemini(
@@ -321,7 +349,7 @@ class ByokAiClient(
         imageBase64Jpeg: String?,
         maxTokens: Int,
         started: Long
-    ): AiResponse {
+    ): AttemptOutcome {
         val url = buildGeminiUrl(config.baseUrl, config.modelName)
         val bodyJson = buildGeminiBody(systemPrompt, userPrompt, imageBase64Jpeg, maxTokens)
         val requestBuilder = Request.Builder()
@@ -334,11 +362,14 @@ class ByokAiClient(
         val (code, raw) = executeCancellable(requestBuilder.build())
         val elapsed = System.currentTimeMillis() - started
         if (code !in 200..299) {
-            return AiResponse.Failure(formatHttpError(code, raw), elapsed)
+            if (code in TRANSIENT_HTTP_CODES) {
+                return AttemptOutcome.RetryableHttp(code, raw)
+            }
+            return AttemptOutcome.Done(AiResponse.Failure(formatHttpError(code, raw), elapsed))
         }
         val text = extractGeminiText(raw)
-            ?: return AiResponse.Failure(extractGeminiEmptyReason(raw), elapsed)
-        return AiResponse.Success(text, elapsed)
+            ?: return AttemptOutcome.Done(AiResponse.Failure(extractGeminiEmptyReason(raw), elapsed))
+        return AttemptOutcome.Done(AiResponse.Success(text, elapsed))
     }
 
     private fun extractOpenAiText(rawJson: String): String? {
@@ -420,5 +451,9 @@ class ByokAiClient(
             return "API key is required for remote endpoints."
         }
         return null
+    }
+
+    companion object {
+        private val TRANSIENT_HTTP_CODES = setOf(429, 502, 503, 504)
     }
 }

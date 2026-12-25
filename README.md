@@ -1,6 +1,20 @@
-# SkyPilot (`com.ska.skypilot`)
+<p align="center">
+  <img src="app/src/main/res/drawable/skypilot_logo.png" alt="SkyPilot Logo" width="112" />
+</p>
 
-Zero-backend BYOK autonomous Android phone-use agent built with Kotlin, Jetpack Compose (M3), Accessibility Services, and on-device Sherpa-ONNX Whisper STT.
+<h1 align="center">SkyPilot</h1>
+
+<p align="center">
+  <strong>Zero-backend BYOK autonomous Android phone-use agent</strong><br />
+  On-device Sherpa-ONNX Whisper STT · OpenAI &amp; Gemini REST · Android Keystore AES-256-GCM · Compose M3
+</p>
+
+<p align="center">
+  <img alt="Platform" src="https://img.shields.io/badge/Android-7.0%2B%20(API%2024--37)-0284C7?style=flat-square&logo=android&logoColor=white" />
+  <img alt="Package" src="https://img.shields.io/badge/Package-com.ska.skypilot-14181F?style=flat-square" />
+  <img alt="UI" src="https://img.shields.io/badge/UI-Jetpack%20Compose%20M3-0369A1?style=flat-square" />
+  <img alt="Backend" src="https://img.shields.io/badge/Backend-Zero%20Server%20(BYOK)-059669?style=flat-square" />
+</p>
 
 ---
 

@@ -8,6 +8,7 @@ import com.example.network.ActionJsonParser
 import com.example.network.ByokAiClient
 import com.example.network.ParseResult
 import com.example.network.PromptBuilder
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -457,5 +458,46 @@ class ActionJsonParserTest {
         assertEquals(false, SkyPilotApp.matchesConfirmDecision("nahi"))
         assertEquals(false, SkyPilotApp.matchesConfirmDecision("no cancel karo"))
         assertNull(SkyPilotApp.matchesConfirmDecision("youtube kholo"))
+    }
+
+    @Test
+    fun retriesTransient503ResponseAndSucceeds() = kotlinx.coroutines.test.runTest {
+        var attempts = 0
+        val interceptor = okhttp3.Interceptor { chain ->
+            attempts += 1
+            val req = chain.request()
+            if (attempts == 1) {
+                okhttp3.Response.Builder()
+                    .request(req)
+                    .protocol(okhttp3.Protocol.HTTP_1_1)
+                    .code(503)
+                    .message("Service Unavailable")
+                    .body(
+                        """{"error":{"message":"Model temporarily overloaded"}}""".toResponseBody()
+                    )
+                    .build()
+            } else {
+                okhttp3.Response.Builder()
+                    .request(req)
+                    .protocol(okhttp3.Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(
+                        """{"choices":[{"message":{"content":"{\"action\":\"done\",\"summary\":\"Recovered\"}"}}]}""".toResponseBody()
+                    )
+                    .build()
+            }
+        }
+        val mockHttp = okhttp3.OkHttpClient.Builder().addInterceptor(interceptor).build()
+        val client = ByokAiClient(mockHttp)
+        val cfg = com.example.model.AgentConfig(
+            providerFormat = com.example.model.ProviderFormat.OPENAI_COMPATIBLE,
+            baseUrl = "https://integrate.api.nvidia.com/v1",
+            apiKey = "test-key",
+            modelName = "minimaxai/minimax-m3.1-flash"
+        )
+        val res = client.requestAction(cfg, "sys", "usr", null)
+        assertTrue(res is com.example.network.AiResponse.Success)
+        assertEquals(2, attempts)
     }
 }
