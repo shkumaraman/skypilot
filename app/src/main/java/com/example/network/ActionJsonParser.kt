@@ -138,7 +138,7 @@ object ActionJsonParser {
                             }
                             else -> null
                         }
-                    }.take(80)
+                    }.take(200)
                 }
 
                 val parsedRawStrokes: List<List<ScreenPoint>> = when (val rawStrokes = map["strokes"]) {
@@ -146,7 +146,7 @@ object ActionJsonParser {
                         val sublist = sub as? List<*> ?: return@mapNotNull null
                         val pts = parsePointList(sublist)
                         if (pts.size >= 2) pts else null
-                    }.take(32)
+                    }.take(120)
                     else -> {
                         val rawPoints = map["points"] as? List<*>
                             ?: return ParseResult.Failure("draw_path requires 'points' or 'strokes' array.")
@@ -164,7 +164,7 @@ object ActionJsonParser {
                 if (finalStrokes.isEmpty()) {
                     return ParseResult.Failure("draw_path requires at least 1 stroke with 2+ valid points.")
                 }
-                val durationMs = (readInt(map["duration_ms"]) ?: 700).toLong().coerceIn(200L, 2500L)
+                val durationMs = (readInt(map["duration_ms"]) ?: 700).toLong().coerceIn(200L, 5000L)
                 ParseResult.Success(
                     AgentAction.DrawPath(
                         points = finalStrokes.first(),
@@ -175,24 +175,9 @@ object ActionJsonParser {
                 )
             }
             "draw_shape", "sketch_shape" -> {
-                val shape = (map["shape"] ?: map["name"] ?: map["kind"])?.toString()?.trim().orEmpty()
-                if (shape.isEmpty()) {
-                    ParseResult.Failure("draw_shape requires 'shape'.")
-                } else {
-                    val cx = (readInt(map["cx"]) ?: readInt(map["x"]))?.coerceIn(0, maxW)
-                    val cy = (readInt(map["cy"]) ?: readInt(map["y"]))?.coerceIn(0, maxH)
-                    val size = (readInt(map["size"]) ?: readInt(map["radius"])?.times(2))
-                        ?.coerceIn(48, minOf(maxW, maxH))
-                    ParseResult.Success(
-                        AgentAction.DrawShape(
-                            shape = shape.take(40),
-                            cx = cx,
-                            cy = cy,
-                            size = size,
-                            reason = reason
-                        )
-                    )
-                }
+                ParseResult.Failure(
+                    "draw_shape presets are disabled. Draw it yourself using draw_path with coord_space:'normalized' (0..1000) and multi-stroke 'strokes':[[...],[...]]."
+                )
             }
             "draw_text", "write_canvas", "write_text", "draw_letters" -> {
                 val text = (map["text"] ?: map["content"] ?: map["words"] ?: map["word"])?.toString()?.trim().orEmpty()
@@ -201,10 +186,10 @@ object ActionJsonParser {
                 } else {
                     val cx = (readInt(map["cx"]) ?: readInt(map["x"]))?.coerceIn(0, maxW)
                     val cy = (readInt(map["cy"]) ?: readInt(map["y"]))?.coerceIn(0, maxH)
-                    val fontSize = (readInt(map["font_size"]) ?: readInt(map["size"]))?.coerceIn(40, (maxH * 0.45f).toInt().coerceAtLeast(60))
+                    val fontSize = (readInt(map["font_size"]) ?: readInt(map["size"]))?.coerceIn(24, (maxH * 0.45f).toInt().coerceAtLeast(60))
                     ParseResult.Success(
                         AgentAction.DrawText(
-                            text = text.take(80),
+                            text = text.take(1500),
                             cx = cx,
                             cy = cy,
                             fontSize = fontSize,

@@ -390,14 +390,6 @@ class SkyPilotApp : Application() {
         }
         lastVoiceText = normalized
         lastVoiceAtMs = now
-        val directTorchMode = if (!currentPhase.isActive) matchDirectTorchMode(normalized) else null
-        if (directTorchMode != null) {
-            if (emitSpokenEvent) _spokenCommandEvents.tryEmit(cleaned to true)
-            agentController.runDirectUtility(cleaned, "TORCH") {
-                DeviceControlHelper.toggleTorch(this, directTorchMode)
-            }
-            return
-        }
         val canRunNow = _configState.value.isReadyToRun() && SkyPilotAccessibilityService.instance != null
         if (emitSpokenEvent) _spokenCommandEvents.tryEmit(cleaned to canRunNow)
         if (agentController.phase.value.isActive) {
@@ -458,33 +450,6 @@ class SkyPilotApp : Application() {
             if (words.any { it in CONFIRM_CANCEL_TOKENS }) return false
             if (words.any { it in CONFIRM_APPROVE_TOKENS }) return true
             return null
-        }
-
-        private val TORCH_KEYWORDS = setOf(
-            "flash", "flashlight", "torch", "light", "फ़्लैश", "फ़्लैशलाइट", "फ्लैश", "फ्लैशलाइट", "टॉर्च"
-        )
-        private val TORCH_ON_TOKENS = setOf(
-            "on", "jala", "jalao", "jalaa", "chalu", "enable", "start", "open", "चालू", "जला", "जलाओ"
-        )
-        private val TORCH_OFF_TOKENS = setOf(
-            "off", "band", "bujha", "disable", "stop", "close", "बंद", "बुझा"
-        )
-
-        fun matchDirectTorchMode(rawNormalized: String): String? {
-            val cleaned = rawNormalized.trim().lowercase().trimEnd('.', '!', '?', ',', '।')
-            if (cleaned.isEmpty()) return null
-            val words = cleaned.split(Regex("[\\s,]+")).filter { it.isNotBlank() }
-            if (words.isEmpty() || words.size > 5) return null
-            // Avoid intercepting compound commands like "flash off karke youtube kholo"
-            if (words.any { it in setOf("and", "or", "karke", "fir", "phir", "then", "camera", "app") }) return null
-            val hasTorchKeyword = words.any { w -> TORCH_KEYWORDS.any { k -> w == k || w.startsWith(k) } }
-            if (!hasTorchKeyword) return null
-            return when {
-                words.any { it in TORCH_OFF_TOKENS } -> "off"
-                words.any { it in TORCH_ON_TOKENS } -> "on"
-                words.size <= 2 -> "toggle"
-                else -> null
-            }
         }
     }
 }

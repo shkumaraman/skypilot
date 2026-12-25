@@ -104,28 +104,6 @@ class AgentLoopController(
         }
     }
 
-    fun runDirectUtility(goal: String, badge: String, runner: () -> String) {
-        val trimmed = goal.trim()
-        if (trimmed.isEmpty()) return
-        stopInternal(resetPhase = false, hideOrb = false)
-        currentGoal = trimmed
-        _activeGoal.value = trimmed
-        pendingBargeIn = null
-        resetRepeatTracker = true
-        history.clear()
-        _currentStep.value = 1
-        appendLog(0, "GOAL", trimmed, StepStatus.OK)
-        val outcome = runner()
-        val failed = outcome.startsWith("Failed")
-        appendLog(1, badge, outcome, if (failed) StepStatus.ERROR else StepStatus.OK)
-        if (failed) {
-            setPhase(AgentPhase.Error(outcome), 1, 1)
-        } else {
-            val spokenOutcome = outcome.replaceFirstChar { it.uppercaseChar() }
-            setPhase(AgentPhase.Completed(spokenOutcome), 1, 1)
-        }
-    }
-
     fun submitBargeIn(instruction: String) {
         val trimmed = instruction.trim()
         if (trimmed.isEmpty()) return
@@ -245,14 +223,7 @@ class AgentLoopController(
 
                 if (screenChanged == false && lastExecutedAction != null && recoveryHint == null) {
                     if (lastExecutedAction is AgentAction.Tap || lastExecutedAction is AgentAction.TapText || lastExecutedAction is AgentAction.Scroll) {
-                        val navHint = PromptBuilder.summarizeNavigationAffordances(nodes)
-                        recoveryHint = buildString {
-                            append("Screen did not change after ${lastExecutedAction.actionName}. ")
-                            append("Explore like a human: try Search, scroll_find(down/up), switch tabs/menu, or tap Back before giving up.")
-                            if (!navHint.isNullOrBlank()) {
-                                append(" Available here -> $navHint")
-                            }
-                        }
+                        recoveryHint = "Screen did not change after ${lastExecutedAction.actionName}. Check the UI tree/image for other controls, search, tabs, scroll directions, or Back."
                     }
                 }
 
@@ -364,7 +335,7 @@ class AgentLoopController(
                             action.reason,
                             if (approved) StepStatus.OK else StepStatus.SKIPPED
                         )
-                        recordHistory(step, action.compactSignature(), outcome)
+                        recordHistory(step, action.compactSignature(), outcome, action.reason)
                         setPhase(AgentPhase.Thinking(step), step, maxSteps)
                         interruptibleDelay(350L)
                     }
@@ -406,16 +377,9 @@ class AgentLoopController(
                         val status = if (outcome.startsWith("Failed")) StepStatus.ERROR else StepStatus.OK
                         val detail = action.reason.ifBlank { action.compactSignature() }
                         appendLog(step, action.actionName.uppercase(), "$detail · $outcome", status, latency)
-                        recordHistory(step, action.compactSignature(), outcome)
+                        recordHistory(step, action.compactSignature(), outcome, action.reason)
                         if (action is AgentAction.ScrollFind && outcome.startsWith("Failed")) {
-                            val navHint = PromptBuilder.summarizeNavigationAffordances(service.extractUiTree())
-                            recoveryHint = buildString {
-                                append("scroll_find did not find '${action.query}'. ")
-                                append("Try a Search bar/icon, switch a visible tab/menu, or press Back and look in another section.")
-                                if (!navHint.isNullOrBlank()) {
-                                    append(" Visible navigation -> $navHint")
-                                }
-                            }
+                            recoveryHint = "scroll_find did not find '${action.query}'. Try another direction, Search, switching tabs/menus, or going Back."
                         }
                         interruptibleDelay(settleDelayMs(action))
                     }
@@ -461,10 +425,7 @@ class AgentLoopController(
             is AgentAction.SetClipboard,
             is AgentAction.ShareText,
             is AgentAction.RememberFact,
-            is AgentAction.ForgetFact,
-            is AgentAction.DrawPath,
-            is AgentAction.DrawShape,
-            is AgentAction.DrawText -> true
+            is AgentAction.ForgetFact -> true
             else -> false
         }
     }
@@ -707,29 +668,6 @@ class AgentLoopController(
                     "Failed draw path"
                 }
             }
-            is AgentAction.DrawShape -> {
-                val strokes = CanvasDrawingHelper.buildShapeStrokes(
-                    rawShape = action.shape,
-                    bounds = canvasBounds,
-                    cx = action.cx,
-                    cy = action.cy,
-                    size = action.size
-                )
-                if (strokes.isEmpty()) return "Failed draw shape: invalid bounds"
-                overlayManager.showVisual(
-                    OverlayVisual.DrawTrail(
-                        id = idSeq.getAndIncrement(),
-                        points = strokes.first(),
-                        strokes = strokes,
-                        durationMs = (strokes.size * 360L).coerceIn(1600L, 4500L)
-                    )
-                )
-                if (service.drawStrokes(strokes)) {
-                    "drew ${action.shape} (${strokes.size} stroke(s))"
-                } else {
-                    "Failed draw ${action.shape}"
-                }
-            }
             is AgentAction.DrawText -> {
                 val strokes = CanvasDrawingHelper.buildTextStrokes(
                     rawText = action.text,
@@ -744,11 +682,12 @@ class AgentLoopController(
                         id = idSeq.getAndIncrement(),
                         points = strokes.first(),
                         strokes = strokes,
-                        durationMs = (strokes.size * 240L).coerceIn(1800L, 5000L)
+                        durationMs = (strokes.size * 130L).coerceIn(1800L, 18000L)
                     )
                 )
                 if (service.drawStrokes(strokes)) {
-                    "wrote '${action.text}' (${strokes.size} stroke(s))"
+                    val label = if (action.text.length > 32) "${action.text.take(28)}…" else action.text
+                    "wrote '$label' (${strokes.size} stroke(s))"
                 } else {
                     "Failed draw text"
                 }
@@ -861,8 +800,8 @@ class AgentLoopController(
         }
     }
 
-    private fun recordHistory(step: Int, signature: String, outcome: String) {
-        history.addLast(ActionHistoryEntry(step, signature, outcome))
+    private fun recordHistory(step: Int, signature: String, outcome: String, note: String = "") {
+        history.addLast(ActionHistoryEntry(step, signature, outcome, note))
         while (history.size > MAX_HISTORY) {
             history.removeFirst()
         }

@@ -296,16 +296,6 @@ sealed class AgentAction {
         override val actionName: String = "draw_path"
     }
 
-    data class DrawShape(
-        val shape: String,
-        val cx: Int? = null,
-        val cy: Int? = null,
-        val size: Int? = null,
-        override val reason: String = ""
-    ) : AgentAction() {
-        override val actionName: String = "draw_shape"
-    }
-
     data class DrawText(
         val text: String,
         val cx: Int? = null,
@@ -569,9 +559,13 @@ sealed class AgentAction {
             is Swipe -> "swipe($x1,$y1->$x2,$y2)"
             is Drag -> "drag($x1,$y1->$x2,$y2)"
             is PinchZoom -> "pinch_zoom($x,$y,${if (zoomIn) "in" else "out"})"
-            is DrawPath -> if (strokes.size > 1) "draw_path(${strokes.size}strokes)" else "draw_path(${points.size}pts)"
-            is DrawShape -> "draw_shape($shape@${cx ?: "auto"},${cy ?: "auto"})"
-            is DrawText -> "draw_text(\"${text.take(24)}\")"
+            is DrawPath -> {
+                val allStrokes = strokes.ifEmpty { if (points.isNotEmpty()) listOf(points) else emptyList() }
+                val totalPts = allStrokes.sumOf { it.size }
+                val coordHash = allStrokes.hashCode().toUInt().toString(16).take(6)
+                "draw_path(${allStrokes.size}s,${totalPts}p,#$coordHash)"
+            }
+            is DrawText -> "draw_text(\"${text.take(24)}\"@${cx ?: "c"},${cy ?: "c"})"
             is TypeText -> "type(\"${text.take(24)}\")"
             is Scroll -> "scroll(${direction.wireName})"
             is Back -> "back()"
@@ -644,7 +638,8 @@ data class StepLogEntry(
 data class ActionHistoryEntry(
     val stepNumber: Int,
     val signature: String,
-    val outcome: String
+    val outcome: String,
+    val note: String = ""
 )
 
 sealed class OverlayVisual {

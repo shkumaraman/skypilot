@@ -341,7 +341,7 @@ class ActionJsonParserTest {
         val sysPrompt = PromptBuilder.buildSystemPrompt(1080, 2400)
         assertTrue(sysPrompt.contains("Reply in the user's own language"))
         assertTrue(sysPrompt.contains("close_current"))
-        assertTrue(sysPrompt.contains("ise close karo"))
+        assertTrue(sysPrompt.contains("this app"))
     }
 
     @Test
@@ -502,7 +502,7 @@ class ActionJsonParserTest {
     }
 
     @Test
-    fun updatesGeminiPresetAndMusicVadAndExplorationAndDirectTorch() {
+    fun updatesGeminiPresetAndMusicVadThreshold() {
         val gemini = com.example.model.EndpointPreset.ALL.first { it.id == "gemini" }
         val openRouter = com.example.model.EndpointPreset.ALL.first { it.id == "openrouter" }
         assertEquals("gemini-3.5-flash-lite", gemini.modelName)
@@ -512,75 +512,29 @@ class ActionJsonParserTest {
         val musicThresh = com.example.voice.SpeechSegmenter.computeSpeechThreshold(95.0, isMusicActive = true)
         assertTrue(musicThresh > quietThresh)
         assertTrue(musicThresh >= 360.0)
-
-        val nodes = listOf(
-            com.example.model.ScreenNode(
-                index = 0,
-                text = "",
-                contentDescription = "Search",
-                resourceId = "com.app:id/search_btn",
-                className = "android.widget.ImageButton",
-                clickable = true,
-                editable = false,
-                x = 920,
-                y = 140
-            ),
-            com.example.model.ScreenNode(
-                index = 1,
-                text = "Shorts",
-                contentDescription = "Shorts",
-                resourceId = "com.app:id/tab_shorts",
-                className = "android.widget.TabWidget",
-                clickable = true,
-                editable = false,
-                x = 320,
-                y = 2280,
-                selected = false
-            ),
-            com.example.model.ScreenNode(
-                index = 2,
-                text = "",
-                contentDescription = "",
-                resourceId = "com.app:id/feed_list",
-                className = "androidx.recyclerview.widget.RecyclerView",
-                clickable = false,
-                editable = false,
-                x = 540,
-                y = 1200,
-                scrollable = true
-            )
-        )
-        val nav = PromptBuilder.summarizeNavigationAffordances(nodes)
-        assertNotNull(nav)
-        assertTrue(nav!!.contains("Search='Search'@(920,140)"))
-        assertTrue(nav.contains("Shorts"))
-        assertTrue(nav.contains("ScrollableContainers=1"))
-
-        assertEquals("on", SkyPilotApp.matchDirectTorchMode("flash jala do"))
-        assertEquals("off", SkyPilotApp.matchDirectTorchMode("flashlight band karo"))
-        assertEquals("toggle", SkyPilotApp.matchDirectTorchMode("torch"))
-        assertNull(SkyPilotApp.matchDirectTorchMode("flash off karke youtube kholo"))
     }
 
     @Test
-    fun parsesDrawingShapesTextMultiStrokeAndInfersSafeCanvasAxis() {
+    fun delegatesDrawingToAiDrawPathWithoutPresetsAndPreservesMultiStepUniqueness() {
         val bounds = com.example.model.CanvasBounds(left = 80, top = 260, right = 1000, bottom = 1900, detectedBy = "canvas_view")
 
-        val shapeRes = (ActionJsonParser.parse(
+        // draw_shape presets are disabled so the AI always draws directly via draw_path
+        val presetRes = ActionJsonParser.parse(
             """{"action":"draw_shape","shape":"house","reason":"Draw house"}""",
             1080,
             2400,
             bounds
-        ) as ParseResult.Success).action as AgentAction.DrawShape
-        assertEquals("house", shapeRes.shape)
+        )
+        assertTrue(presetRes is ParseResult.Failure)
+        assertTrue((presetRes as ParseResult.Failure).error.contains("draw_path"))
 
         val textRes = (ActionJsonParser.parse(
-            """{"action":"draw_text","text":"AMAN 2026","reason":"Write name"}""",
+            """{"action":"draw_text","text":"1 2 3 4 5\n6 7 8 9 10","reason":"Write numbers"}""",
             1080,
             2400,
             bounds
         ) as ParseResult.Success).action as AgentAction.DrawText
-        assertEquals("AMAN 2026", textRes.text)
+        assertEquals("1 2 3 4 5\n6 7 8 9 10", textRes.text)
 
         val normMulti = (ActionJsonParser.parse(
             """{"action":"draw_path","strokes":[[{"x":0,"y":0},{"x":1000,"y":1000}],[{"x":500,"y":0},{"x":500,"y":1000}]],"coord_space":"normalized"}""",
@@ -594,15 +548,37 @@ class ActionJsonParserTest {
         assertEquals(1000, normMulti.strokes[0][1].x)
         assertEquals(1900, normMulti.strokes[0][1].y)
 
-        val houseStrokes = com.example.device.CanvasDrawingHelper.buildShapeStrokes("house", bounds)
-        assertTrue(houseStrokes.size >= 4)
-        houseStrokes.flatten().forEach { pt ->
-            assertTrue(pt.x in bounds.left..bounds.right)
-            assertTrue(pt.y in bounds.top..bounds.bottom)
-        }
+        // Two distinct multi-stroke draw_path calls with the same stroke count must NOT collide
+        val body = (ActionJsonParser.parse(
+            """{"action":"draw_path","strokes":[[{"x":100,"y":200},{"x":500,"y":200}],[{"x":100,"y":200},{"x":100,"y":600}]],"coord_space":"normalized"}""",
+            1080,
+            2400,
+            bounds
+        ) as ParseResult.Success).action as AgentAction.DrawPath
+        val legs = (ActionJsonParser.parse(
+            """{"action":"draw_path","strokes":[[{"x":150,"y":600},{"x":150,"y":900}],[{"x":450,"y":600},{"x":450,"y":900}]],"coord_space":"normalized"}""",
+            1080,
+            2400,
+            bounds
+        ) as ParseResult.Success).action as AgentAction.DrawPath
+        assertTrue(body.compactSignature() != legs.compactSignature())
 
-        val textStrokes = com.example.device.CanvasDrawingHelper.buildTextStrokes("HELLO AMAN!", bounds)
-        assertTrue(textStrokes.size >= 10)
+        // High stroke capacity supports complex AI freehand art (e.g., 60 strokes)
+        val manyStrokesJson = (1..60).joinToString(",") { i ->
+            val y = 100 + i * 12
+            """[{"x":150,"y":$y},{"x":850,"y":$y}]"""
+        }
+        val complexArt = (ActionJsonParser.parse(
+            """{"action":"draw_path","strokes":[$manyStrokesJson],"coord_space":"normalized"}""",
+            1080,
+            2400,
+            bounds
+        ) as ParseResult.Success).action as AgentAction.DrawPath
+        assertEquals(60, complexArt.strokes.size)
+
+        // draw_text renders exact characters cleanly inside safe draw box
+        val textStrokes = com.example.device.CanvasDrawingHelper.buildTextStrokes("HELLO AMAN!\n1 2 3 4 5", bounds)
+        assertTrue(textStrokes.size >= 14)
         textStrokes.flatten().forEach { pt ->
             assertTrue(pt.x in bounds.left..bounds.right)
             assertTrue(pt.y in bounds.top..bounds.bottom)
@@ -671,46 +647,27 @@ class ActionJsonParserTest {
         assertTrue(inferred.right <= 1032)
 
         val prompt = PromptBuilder.buildUserPrompt(
-            goal = "Draw a house and write Aman",
+            goal = "Draw a horse",
             latestBargeIn = null,
-            stepNumber = 1,
+            stepNumber = 2,
             maxSteps = 20,
             foregroundPackage = "com.sketch.app",
-            history = emptyList(),
+            history = listOf(ActionHistoryEntry(1, "draw_path(2s,4p,#abc123)", "drew 2 stroke(s)", "Drew horse body")),
             nodes = uiNodes,
             hasImageFrame = false,
             canvasBounds = inferred
         )
-        assertTrue(prompt.contains("Canvas axis & safe bounds"))
-        assertTrue(prompt.contains("DRAWING ACTIVE"))
-        assertTrue(PromptBuilder.buildSystemPrompt(1080, 2400).contains("draw_text"))
+        assertTrue(prompt.contains("Safe draw box"))
+        assertTrue(prompt.contains("[Drew horse body]"))
+        assertTrue(prompt.contains("\"b\":[120,90,240,200]"))
+        assertTrue(!PromptBuilder.buildSystemPrompt(1080, 2400).contains("draw_shape"))
     }
 
     @Test
-    fun decomposesLongCompoundGoalsAndRetrievesRelevantFacts() {
-        val longCommand = "Mera photo kholo aur usko thoda edit karo. Aur crop kar dena. Aur brightness adjust kar dena."
-        val subTasks = PromptBuilder.extractCompoundSubTasks(longCommand)
-        assertEquals(4, subTasks.size)
-        assertEquals("Mera photo kholo", subTasks[0])
-        assertEquals("brightness adjust kar dena", subTasks[3])
-
-        val facts = (1..24).map { "Unrelated note number $it" } +
-            listOf(
-                "Favorite photo editor app is Snapseed",
-                "Always crop portraits in 4:5 ratio with slightly warm brightness"
-            )
-        val retrieved = PromptBuilder.retrieveRelevantFacts(
-            goal = longCommand,
-            facts = facts,
-            foregroundPackage = "com.google.android.apps.photos",
-            maxResults = 5
-        )
-        assertEquals(5, retrieved.size)
-        assertTrue(retrieved.any { it.contains("Snapseed") })
-        assertTrue(retrieved.any { it.contains("brightness") })
-
+    fun passesMemoryBudgetAndHigherMaxTokensToModel() {
+        val facts = (1..12).map { "Saved user note $it" }
         val built = PromptBuilder.buildUserPrompt(
-            goal = longCommand,
+            goal = "Open photo and edit crop and brightness",
             latestBargeIn = null,
             stepNumber = 1,
             maxSteps = 20,
@@ -720,8 +677,19 @@ class ActionJsonParserTest {
             hasImageFrame = true,
             memoryProfile = com.example.model.UserMemoryProfile(rememberedFacts = facts)
         )
-        assertTrue(built.contains("Compound sub-tasks"))
-        assertTrue(built.contains("4. brightness adjust kar dena"))
-        assertTrue(built.contains("Snapseed"))
+        assertTrue(built.contains("Saved memory (12/12):"))
+        assertTrue(built.contains("Saved user note 1"))
+        assertTrue(built.contains("Saved user note 12"))
+
+        val capped = PromptBuilder.selectFactsWithinBudget(
+            facts = (1..50).map { "Fact #$it " + "x".repeat(120) },
+            maxChars = 1000
+        )
+        assertTrue(capped.size < 50)
+        assertTrue(capped.last().startsWith("Fact #50"))
+
+        val client = ByokAiClient()
+        val body = client.buildOpenAiBody("gpt-4o", "sys", "usr", null, ByokAiClient.DEFAULT_ACTION_MAX_TOKENS, true)
+        assertTrue(body.contains("\"max_tokens\":4096"))
     }
 }

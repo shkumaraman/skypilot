@@ -2,12 +2,12 @@ package com.example.device
 
 import com.example.model.CanvasBounds
 import com.example.model.ScreenPoint
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.pow
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
+/**
+ * Pure geometry and vector-glyph renderer for Accessibility gesture dispatch.
+ * Contains zero hardcoded drawing templates or prompt-rewriting heuristics.
+ */
 object CanvasDrawingHelper {
 
     private typealias NormPoint = Pair<Float, Float>
@@ -83,184 +83,6 @@ object CanvasDrawingHelper {
         return normalizeStrokeList(mapped, bounds)
     }
 
-    fun buildShapeStrokes(
-        rawShape: String,
-        bounds: CanvasBounds,
-        cx: Int? = null,
-        cy: Int? = null,
-        size: Int? = null
-    ): List<List<ScreenPoint>> {
-        val shape = normalizeShapeName(rawShape)
-        val maxR = (minOf(bounds.width, bounds.height) * 0.44f).toInt().coerceAtLeast(32)
-        val r = (size?.div(2) ?: (maxR * 0.78f).toInt()).coerceIn(24, maxR)
-        val safeLeft = (bounds.left + r).coerceAtMost(bounds.centerX)
-        val safeRight = (bounds.right - r).coerceAtLeast(bounds.centerX)
-        val safeTop = (bounds.top + r).coerceAtMost(bounds.centerY)
-        val safeBottom = (bounds.bottom - r).coerceAtLeast(bounds.centerY)
-        val x0 = (cx ?: bounds.centerX).coerceIn(safeLeft, safeRight)
-        val y0 = (cy ?: bounds.centerY).coerceIn(safeTop, safeBottom)
-
-        val normStrokes: List<NormStroke> = when (shape) {
-            "circle" -> listOf(normCircle(0f, 0f, 0.92f, 36))
-            "square" -> listOf(
-                listOf(-0.82f to -0.82f, 0.82f to -0.82f, 0.82f to 0.82f, -0.82f to 0.82f, -0.82f to -0.82f)
-            )
-            "rectangle" -> listOf(
-                listOf(-0.94f to -0.60f, 0.94f to -0.60f, 0.94f to 0.60f, -0.94f to 0.60f, -0.94f to -0.60f)
-            )
-            "triangle" -> listOf(
-                listOf(0f to -0.90f, 0.88f to 0.78f, -0.88f to 0.78f, 0f to -0.90f)
-            )
-            "diamond", "kite" -> buildList {
-                add(listOf(0f to -0.90f, 0.72f to -0.10f, 0f to 0.75f, -0.72f to -0.10f, 0f to -0.90f))
-                if (shape == "kite") {
-                    add(listOf(0f to -0.90f, 0f to 0.75f))
-                    add(listOf(-0.72f to -0.10f, 0.72f to -0.10f))
-                    add(listOf(0f to 0.75f, -0.15f to 0.90f, 0.12f to 1.00f))
-                }
-            }
-            "star" -> {
-                val pts = ArrayList<NormPoint>(11)
-                for (i in 0..10) {
-                    val rad = if (i % 2 == 0) 0.95f else 0.40f
-                    val angle = -PI / 2.0 + i * (PI / 5.0)
-                    pts.add((rad * cos(angle)).toFloat() to (rad * sin(angle)).toFloat())
-                }
-                listOf(pts)
-            }
-            "heart" -> {
-                val pts = ArrayList<NormPoint>(41)
-                for (i in 0..40) {
-                    val t = (i.toDouble() / 40.0) * 2.0 * PI
-                    val hx = (16.0 * sin(t).pow(3.0)) / 17.0
-                    val hy = -(13.0 * cos(t) - 5.0 * cos(2.0 * t) - 2.0 * cos(3.0 * t) - cos(4.0 * t)) / 17.0
-                    pts.add(hx.toFloat() to hy.toFloat())
-                }
-                listOf(pts)
-            }
-            "smiley" -> listOf(
-                normCircle(0f, 0f, 0.92f, 36),
-                listOf(-0.34f to -0.28f, -0.34f to -0.14f),
-                listOf(0.34f to -0.28f, 0.34f to -0.14f),
-                normArc(0f, 0.04f, 0.52f, startDeg = 25f, endDeg = 155f, steps = 16)
-            )
-            "house" -> listOf(
-                // Base walls
-                listOf(-0.70f to -0.08f, -0.70f to 0.88f, 0.70f to 0.88f, 0.70f to -0.08f, -0.70f to -0.08f),
-                // Pitched roof
-                listOf(-0.88f to -0.06f, 0f to -0.88f, 0.88f to -0.06f),
-                // Chimney
-                listOf(0.36f to -0.54f, 0.36f to -0.86f, 0.56f to -0.86f, 0.56f to -0.35f),
-                // Front door
-                listOf(-0.20f to 0.88f, -0.20f to 0.32f, 0.20f to 0.32f, 0.20f to 0.88f),
-                // Window
-                listOf(0.34f to 0.16f, 0.56f to 0.16f, 0.56f to 0.42f, 0.34f to 0.42f, 0.34f to 0.16f)
-            )
-            "sun" -> buildList {
-                add(normCircle(0f, 0f, 0.46f, 28))
-                for (i in 0 until 8) {
-                    val angle = i * (PI / 4.0)
-                    val x1 = (0.62f * cos(angle)).toFloat()
-                    val y1 = (0.62f * sin(angle)).toFloat()
-                    val x2 = (0.96f * cos(angle)).toFloat()
-                    val y2 = (0.96f * sin(angle)).toFloat()
-                    add(listOf(x1 to y1, x2 to y2))
-                }
-            }
-            "flower" -> buildList {
-                add(normCircle(0f, -0.18f, 0.18f, 20))
-                for (i in 0 until 6) {
-                    val angle = i * (PI / 3.0)
-                    val px = (0.34f * cos(angle)).toFloat()
-                    val py = (-0.18f + 0.34f * sin(angle)).toFloat()
-                    add(normCircle(px, py, 0.18f, 16))
-                }
-                add(listOf(0f to 0.34f, 0f to 0.96f))
-                add(listOf(0f to 0.72f, -0.28f to 0.58f, -0.14f to 0.78f, 0f to 0.72f))
-                add(listOf(0f to 0.64f, 0.28f to 0.50f, 0.14f to 0.70f, 0f to 0.64f))
-            }
-            "tree" -> listOf(
-                listOf(-0.14f to 0.92f, -0.14f to 0.22f, 0.14f to 0.22f, 0.14f to 0.92f),
-                normCircle(0f, -0.34f, 0.46f, 28),
-                normCircle(-0.34f, -0.02f, 0.32f, 22),
-                normCircle(0.34f, -0.02f, 0.32f, 22)
-            )
-            "stick_figure" -> listOf(
-                normCircle(0f, -0.66f, 0.22f, 24),
-                listOf(0f to -0.44f, 0f to 0.30f),
-                listOf(-0.56f to -0.04f, 0f to -0.24f, 0.56f to -0.04f),
-                listOf(0f to 0.30f, -0.38f to 0.94f),
-                listOf(0f to 0.30f, 0.38f to 0.94f)
-            )
-            "car" -> listOf(
-                listOf(-0.90f to 0.38f, -0.90f to 0.04f, -0.46f to 0.04f, -0.28f to -0.36f, 0.36f to -0.36f, 0.56f to 0.04f, 0.92f to 0.08f, 0.92f to 0.38f, -0.90f to 0.38f),
-                listOf(-0.02f to -0.36f, -0.02f to 0.04f),
-                normCircle(-0.50f, 0.44f, 0.20f, 20),
-                normCircle(0.50f, 0.44f, 0.20f, 20)
-            )
-            "arrow" -> listOf(
-                listOf(-0.88f to 0f, 0.88f to 0f),
-                listOf(0.42f to -0.40f, 0.88f to 0f, 0.42f to 0.40f)
-            )
-            "spiral" -> {
-                val pts = ArrayList<NormPoint>(52)
-                for (i in 0..50) {
-                    val t = (i / 50f) * (3.0f * 2f * PI.toFloat())
-                    val rad = 0.08f + (i / 50f) * 0.86f
-                    pts.add((rad * cos(t)) to (rad * sin(t)))
-                }
-                listOf(pts)
-            }
-            "checkmark" -> listOf(
-                listOf(-0.72f to 0.06f, -0.18f to 0.60f, 0.78f to -0.56f)
-            )
-            "cross" -> listOf(
-                listOf(-0.68f to -0.68f, 0.68f to 0.68f),
-                listOf(0.68f to -0.68f, -0.68f to 0.68f)
-            )
-            "cloud" -> listOf(
-                buildList {
-                    addAll(normArc(-0.42f, 0.14f, 0.32f, 90f, 250f, 10))
-                    addAll(normArc(0f, -0.12f, 0.40f, 195f, 355f, 12))
-                    addAll(normArc(0.46f, 0.12f, 0.30f, 270f, 450f, 10))
-                    add(-0.42f to 0.46f)
-                }
-            )
-            "moon" -> {
-                val outer = normArc(0f, 0f, 0.86f, 45f, 315f, 22)
-                val inner = normArc(0.32f, 0f, 0.68f, 300f, 60f, 18).reversed()
-                listOf(outer + inner + outer.first())
-            }
-            else -> {
-                // "scene" / "anything" / unknown fallback: crisp scenic house + sun
-                listOf(
-                    // House shifted slightly lower-left
-                    listOf(-0.78f to 0.06f, -0.78f to 0.86f, 0.24f to 0.86f, 0.24f to 0.06f, -0.78f to 0.06f),
-                    listOf(-0.90f to 0.08f, -0.27f to -0.48f, 0.36f to 0.08f),
-                    listOf(-0.40f to 0.86f, -0.40f to 0.42f, -0.14f to 0.42f, -0.14f to 0.86f),
-                    // Sun in top-right sky
-                    normCircle(0.60f, -0.58f, 0.20f, 20),
-                    listOf(0.60f to -0.92f, 0.60f to -0.82f),
-                    listOf(0.60f to -0.34f, 0.60f to -0.24f),
-                    listOf(0.26f to -0.58f, 0.36f to -0.58f),
-                    listOf(0.84f to -0.58f, 0.94f to -0.58f),
-                    listOf(0.38f to -0.80f, 0.45f to -0.73f),
-                    listOf(0.75f to -0.43f, 0.82f to -0.36f)
-                )
-            }
-        }
-
-        val pixelStrokes = normStrokes.map { stroke ->
-            stroke.map { (nx, ny) ->
-                ScreenPoint(
-                    x = (x0 + nx * r).roundToInt().coerceIn(bounds.left, bounds.right),
-                    y = (y0 + ny * r).roundToInt().coerceIn(bounds.top, bounds.bottom)
-                )
-            }
-        }
-        return normalizeStrokeList(pixelStrokes, bounds)
-    }
-
     fun buildTextStrokes(
         rawText: String,
         bounds: CanvasBounds,
@@ -268,40 +90,44 @@ object CanvasDrawingHelper {
         cy: Int? = null,
         fontSize: Int? = null
     ): List<List<ScreenPoint>> {
-        val cleaned = transliterateToDrawable(rawText)
-            .replace('\n', ' ')
-            .replace(Regex("\\s+"), " ")
-            .trim()
-            .uppercase()
-        if (cleaned.isEmpty()) return emptyList()
+        val rawParagraphs = transliterateToDrawable(rawText)
+            .replace("\r\n", "\n")
+            .replace('\r', '\n')
+            .split('\n')
+            .map { line -> line.replace(Regex("\\s+"), " ").trim().uppercase() }
+            .filter { it.isNotEmpty() }
+        if (rawParagraphs.isEmpty()) return emptyList()
+        val totalChars = rawParagraphs.sumOf { it.length }
 
-        val maxBoxW = (bounds.width * 0.88f).toInt().coerceAtLeast(80)
-        val maxBoxH = (bounds.height * 0.84f).toInt().coerceAtLeast(60)
+        val maxBoxW = (bounds.width * 0.90f).toInt().coerceAtLeast(80)
+        val maxBoxH = (bounds.height * 0.88f).toInt().coerceAtLeast(60)
+        val minCharH = if (totalChars > 40) 24 else 38
 
         var charH = when {
-            fontSize != null -> fontSize.coerceIn(48, (maxBoxH * 0.45f).toInt().coerceAtLeast(64))
-            cleaned.length <= 5 -> (maxBoxW * 0.24f).toInt().coerceIn(96, 220)
-            cleaned.length <= 14 -> (maxBoxW * 0.16f).toInt().coerceIn(76, 150)
-            else -> (maxBoxW * 0.12f).toInt().coerceIn(60, 115)
+            fontSize != null -> fontSize.coerceIn(minCharH, (maxBoxH * 0.45f).toInt().coerceAtLeast(64))
+            totalChars <= 5 -> (maxBoxW * 0.24f).toInt().coerceIn(96, 220)
+            totalChars <= 14 -> (maxBoxW * 0.16f).toInt().coerceIn(76, 150)
+            totalChars <= 45 -> (maxBoxW * 0.11f).toInt().coerceIn(52, 100)
+            else -> (maxBoxW * 0.06f).toInt().coerceIn(30, 64)
         }
 
         var lines: List<String> = emptyList()
-        for (attempt in 0 until 8) {
-            val charW = (charH * 0.58f).toInt().coerceAtLeast(24)
-            val gap = (charW * 0.34f).toInt().coerceAtLeast(10)
+        for (attempt in 0 until 12) {
+            val charW = (charH * 0.56f).toInt().coerceAtLeast(14)
+            val gap = (charW * 0.30f).toInt().coerceAtLeast(5)
             val stepX = charW + gap
             val maxCharsPerLine = ((maxBoxW + gap) / stepX).coerceAtLeast(1)
-            lines = wrapWords(cleaned, maxCharsPerLine)
-            val lineStepY = (charH * 1.42f).toInt()
+            lines = rawParagraphs.flatMap { para -> wrapWords(para, maxCharsPerLine) }
+            val lineStepY = (charH * 1.38f).toInt().coerceAtLeast(charH + 8)
             val totalH = charH + (lines.size - 1) * lineStepY
-            if (totalH <= maxBoxH || charH <= 42) break
-            charH = (charH * 0.82f).toInt().coerceAtLeast(42)
+            if (totalH <= maxBoxH || charH <= minCharH) break
+            charH = (charH * 0.84f).toInt().coerceAtLeast(minCharH)
         }
 
-        val charW = (charH * 0.58f).toInt().coerceAtLeast(22)
-        val gap = (charW * 0.34f).toInt().coerceAtLeast(9)
+        val charW = (charH * 0.56f).toInt().coerceAtLeast(14)
+        val gap = (charW * 0.30f).toInt().coerceAtLeast(5)
         val stepX = charW + gap
-        val lineStepY = (charH * 1.42f).toInt()
+        val lineStepY = (charH * 1.38f).toInt().coerceAtLeast(charH + 8)
         val totalH = charH + (lines.size - 1) * lineStepY
         val maxLineChars = lines.maxOfOrNull { it.length } ?: 1
         val totalW = (maxLineChars * stepX - gap).coerceAtLeast(charW)
@@ -368,56 +194,6 @@ object CanvasDrawingHelper {
             lines.add(current.toString())
         }
         return lines
-    }
-
-    private fun normalizeShapeName(raw: String): String {
-        val key = raw.trim().lowercase().replace('-', '_').replace(' ', '_')
-        return when (key) {
-            "circle", "round", "ring", "gola", "o" -> "circle"
-            "square", "box", "chaukora" -> "square"
-            "rectangle", "rect", "ayat" -> "rectangle"
-            "triangle", "trikon" -> "triangle"
-            "diamond", "rhombus" -> "diamond"
-            "kite", "patang" -> "kite"
-            "star", "tara", "sitara", "5_star" -> "star"
-            "heart", "dil", "love" -> "heart"
-            "smiley", "smile", "face", "emoji", "happy", "smiley_face" -> "smiley"
-            "house", "home", "ghar", "hut" -> "house"
-            "sun", "suraj", "sunshine" -> "sun"
-            "flower", "phool", "rose", "lotus" -> "flower"
-            "tree", "ped", "plant" -> "tree"
-            "stick_figure", "stickman", "person", "man", "boy", "girl", "human", "aadmi", "insaan" -> "stick_figure"
-            "car", "gadi", "vehicle" -> "car"
-            "arrow", "teer" -> "arrow"
-            "spiral", "swirl" -> "spiral"
-            "check", "checkmark", "tick", "sahi" -> "checkmark"
-            "cross", "x", "wrong" -> "cross"
-            "cloud", "badal" -> "cloud"
-            "moon", "chand", "chanda", "crescent" -> "moon"
-            else -> "scene"
-        }
-    }
-
-    private fun normCircle(cx: Float, cy: Float, r: Float, steps: Int): NormStroke {
-        return (0..steps).map { i ->
-            val a = (i.toDouble() / steps.toDouble()) * 2.0 * PI
-            (cx + r * cos(a)).toFloat() to (cy + r * sin(a)).toFloat()
-        }
-    }
-
-    private fun normArc(
-        cx: Float,
-        cy: Float,
-        r: Float,
-        startDeg: Float,
-        endDeg: Float,
-        steps: Int
-    ): NormStroke {
-        return (0..steps).map { i ->
-            val deg = startDeg + (endDeg - startDeg) * (i.toFloat() / steps.toFloat())
-            val rad = Math.toRadians(deg.toDouble())
-            (cx + r * cos(rad)).toFloat() to (cy + r * sin(rad)).toFloat()
-        }
     }
 
     private val GLYPHS: Map<Char, List<NormStroke>> = mapOf(
@@ -569,7 +345,13 @@ object CanvasDrawingHelper {
         '(' to listOf(listOf(0.66f to 0.04f, 0.38f to 0.28f, 0.34f to 0.50f, 0.38f to 0.72f, 0.66f to 0.96f)),
         ')' to listOf(listOf(0.34f to 0.04f, 0.62f to 0.28f, 0.66f to 0.50f, 0.62f to 0.72f, 0.34f to 0.96f)),
         '\'' to listOf(listOf(0.52f to 0.04f, 0.46f to 0.26f)),
-        '_' to listOf(listOf(0.10f to 0.94f, 0.90f to 0.94f))
+        '_' to listOf(listOf(0.10f to 0.94f, 0.90f to 0.94f)),
+        '=' to listOf(listOf(0.18f to 0.38f, 0.82f to 0.38f), listOf(0.18f to 0.62f, 0.82f to 0.62f)),
+        '*' to listOf(
+            listOf(0.50f to 0.20f, 0.50f to 0.80f),
+            listOf(0.22f to 0.36f, 0.78f to 0.64f),
+            listOf(0.78f to 0.36f, 0.22f to 0.64f)
+        )
     )
 
     internal fun transliterateToDrawable(raw: String): String {
@@ -580,7 +362,6 @@ object CanvasDrawingHelper {
             val ch = decomposed[i]
             val type = Character.getType(ch)
             if (type == Character.NON_SPACING_MARK.toInt()) {
-                // Keep Devanagari dependent vowel signs, drop Latin combining accents
                 if (ch !in '\u0900'..'\u097F') {
                     i += 1
                     continue
@@ -596,7 +377,6 @@ object CanvasDrawingHelper {
                 }
                 if (ch in DEVANAGARI_CONSONANTS && (next == null || next !in DEVANAGARI_MATRAS)) {
                     out.append(devaMapped)
-                    // Insert inherent 'A' unless word-final before space/end with >=2 chars already emitted
                     val isWordEnd = next == null || next.isWhitespace() || next !in '\u0900'..'\u097F'
                     if (!isWordEnd) {
                         out.append('A')

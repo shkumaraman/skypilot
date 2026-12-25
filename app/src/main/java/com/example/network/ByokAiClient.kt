@@ -35,7 +35,7 @@ sealed class TestConnectionResult {
 class ByokAiClient(
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(45, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
         .build()
 ) {
@@ -78,7 +78,7 @@ class ByokAiClient(
             systemPrompt = systemPrompt,
             userPrompt = userPrompt,
             imageBase64Jpeg = imageBase64Jpeg,
-            maxTokens = 1024,
+            maxTokens = DEFAULT_ACTION_MAX_TOKENS,
             retryOnTimeout = true
         )
     }
@@ -454,6 +454,7 @@ class ByokAiClient(
     }
 
     companion object {
+        internal const val DEFAULT_ACTION_MAX_TOKENS = 4096
         private val TRANSIENT_HTTP_CODES = setOf(429, 502, 503, 504)
     }
 }

@@ -243,6 +243,8 @@ class SkyPilotAccessibilityService : AccessibilityService() {
 
         var succeededCount = 0
         val useExplicitSingleDuration = cleanStrokes.size == 1 && strokeDurationMs > 0L
+        val isDenseText = cleanStrokes.size > 30
+        val liftDelayMs = if (isDenseText) 35L else 70L
 
         for ((idx, pts) in cleanStrokes.withIndex()) {
             var totalLenPx = 0.0
@@ -258,17 +260,17 @@ class SkyPilotAccessibilityService : AccessibilityService() {
                     lineTo(cur.x.toFloat(), cur.y.toFloat())
                 }
             }
-            val duration = if (useExplicitSingleDuration) {
-                strokeDurationMs.coerceIn(180L, 2500L)
-            } else {
-                (140L + (totalLenPx * 0.65).toLong()).coerceIn(160L, 1800L)
+            val duration = when {
+                useExplicitSingleDuration -> strokeDurationMs.coerceIn(180L, 2500L)
+                isDenseText -> (65L + (totalLenPx * 0.45).toLong()).coerceIn(90L, 1200L)
+                else -> (140L + (totalLenPx * 0.65).toLong()).coerceIn(160L, 1800L)
             }
             val stroke = GestureDescription.StrokeDescription(path, 0L, duration)
             if (dispatchGestureAsync(GestureDescription.Builder().addStroke(stroke).build())) {
                 succeededCount += 1
             }
             if (idx < cleanStrokes.lastIndex) {
-                delay(75L)
+                delay(liftDelayMs)
             }
         }
         return succeededCount > 0
