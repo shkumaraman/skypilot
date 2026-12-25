@@ -306,6 +306,38 @@ class ActionJsonParserTest {
             )
         )
 
+        // Android 13+ on-device segmented session selection and missing-pack fallback
+        assertTrue(
+            com.example.voice.SpeechInputController.shouldUseOnDeviceSegmented(
+                sdkInt = android.os.Build.VERSION_CODES.TIRAMISU,
+                isContinuous = true,
+                isOnDeviceAvailable = true,
+                languageTag = "hi-IN",
+                unavailableOnDeviceLangs = emptySet()
+            )
+        )
+        assertTrue(
+            !com.example.voice.SpeechInputController.shouldUseOnDeviceSegmented(
+                sdkInt = android.os.Build.VERSION_CODES.S,
+                isContinuous = true,
+                isOnDeviceAvailable = true,
+                languageTag = "hi-IN",
+                unavailableOnDeviceLangs = emptySet()
+            )
+        )
+        assertTrue(
+            !com.example.voice.SpeechInputController.shouldUseOnDeviceSegmented(
+                sdkInt = android.os.Build.VERSION_CODES.TIRAMISU,
+                isContinuous = true,
+                isOnDeviceAvailable = true,
+                languageTag = "hi-IN",
+                unavailableOnDeviceLangs = setOf("hi-in")
+            )
+        )
+        assertTrue(com.example.voice.SpeechInputController.isLanguageUnavailableError(12))
+        assertTrue(com.example.voice.SpeechInputController.isLanguageUnavailableError(13))
+        assertTrue(!com.example.voice.SpeechInputController.isLanguageUnavailableError(android.speech.SpeechRecognizer.ERROR_NO_MATCH))
+
         val cfg = com.example.model.AgentConfig(apiKey = "k-voice", isVerified = true)
         assertEquals(
             cfg.credentialSignature(),

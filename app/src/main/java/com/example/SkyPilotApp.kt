@@ -134,6 +134,9 @@ class SkyPilotApp : Application() {
                     error = base.error
                 )
             }.collect { state ->
+                if (state.speakingTts && state.listening) {
+                    speechController.pauseForTtsIfActive()
+                }
                 overlayManager.updateListening(
                     continuousMode = state.continuous,
                     isListening = state.listening,

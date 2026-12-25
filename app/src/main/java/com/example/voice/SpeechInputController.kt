@@ -30,6 +30,8 @@ class SpeechInputController(
     private val audioManager: AudioManager? = context.getSystemService(AudioManager::class.java)
 
     private var recognizer: SpeechRecognizer? = null
+    private var recognizerIsOnDevice = false
+    private var currentSessionSegmented = false
     private var activeSessionId = 0L
     private var recognizerActive = false
     private var lastPartialText = ""
@@ -40,6 +42,7 @@ class SpeechInputController(
     private var resumeContinuousAfterManual = false
     private var lastMediaActiveAtMs = 0L
     private var playbackCallbackRegistered = false
+    private val unavailableOnDeviceLangs = mutableSetOf<String>()
 
     private var mutedMusic = false
     private var mutedNotification = false
@@ -207,6 +210,32 @@ class SpeechInputController(
         _error.value = null
     }
 
+    /**
+     * Temporarily yields an open continuous/segmented session while TTS speaks
+     * so spoken replies do not echo back into the microphone.
+     */
+    fun pauseForTtsIfActive() {
+        mainHandler.post {
+            if (!_continuousMode.value || manualOverrideDuringMedia) return@post
+            if (recognizerActive) {
+                activeSessionId += 1L
+                recognizerActive = false
+                currentSessionSegmented = false
+                try {
+                    recognizer?.cancel()
+                } catch (_: Exception) {
+                }
+            }
+            mainHandler.removeCallbacks(unmuteRunnable)
+            restoreRecognizerStreams()
+            _isReady.value = false
+            _micLevel.value = 0f
+            _partialText.value = ""
+            lastPartialText = ""
+            scheduleRestart(TTS_WAIT_POLL_MS)
+        }
+    }
+
     fun release() {
         mainHandler.post {
             stopListeningInternal(restoreImmediately = true)
@@ -321,7 +350,18 @@ class SpeechInputController(
     }
 
     private fun startRecognizerSession() {
-        val rec = ensureRecognizer() ?: run {
+        val langTag = resolveLanguageTag(
+            mode = voiceLanguageProvider(),
+            defaultLocaleTag = Locale.getDefault().toLanguageTag()
+        )
+        val wantSegmentedOnDevice = shouldUseOnDeviceSegmented(
+            sdkInt = Build.VERSION.SDK_INT,
+            isContinuous = _continuousMode.value && !manualOverrideDuringMedia,
+            isOnDeviceAvailable = isOnDeviceRecognitionAvailableSafe(),
+            languageTag = langTag,
+            unavailableOnDeviceLangs = unavailableOnDeviceLangs
+        )
+        val rec = ensureRecognizer(useOnDevice = wantSegmentedOnDevice) ?: run {
             _continuousMode.value = false
             _isListening.value = false
             _isReady.value = false
@@ -342,8 +382,12 @@ class SpeechInputController(
         activeSessionId = sessionId
         lastPartialText = ""
         _partialText.value = ""
+        currentSessionSegmented = wantSegmentedOnDevice && recognizerIsOnDevice
 
-        val intent = buildRecognitionIntent()
+        val intent = buildRecognitionIntent(
+            langTag = langTag,
+            useSegmentedOnDevice = currentSessionSegmented
+        )
         try {
             muteRecognizerBeepsTemporarily()
             recognizerActive = true
@@ -351,9 +395,13 @@ class SpeechInputController(
             rec.startListening(intent)
         } catch (e: Exception) {
             recognizerActive = false
+            currentSessionSegmented = false
             restoreRecognizerStreams()
             destroyRecognizer()
-            if (_continuousMode.value && consecutiveFatalErrors < MAX_CONSECUTIVE_FATAL_ERRORS) {
+            if (wantSegmentedOnDevice) {
+                unavailableOnDeviceLangs.add(langTag.lowercase(Locale.ROOT))
+                scheduleRestart(200L)
+            } else if (_continuousMode.value && consecutiveFatalErrors < MAX_CONSECUTIVE_FATAL_ERRORS) {
                 consecutiveFatalErrors += 1
                 scheduleRestart(FATAL_ERROR_RETRY_MS)
             } else {
@@ -366,20 +414,25 @@ class SpeechInputController(
         }
     }
 
-    private fun buildRecognitionIntent(): Intent {
-        val langTag = resolveLanguageTag(
-            mode = voiceLanguageProvider(),
-            defaultLocaleTag = Locale.getDefault().toLanguageTag()
-        )
+    private fun buildRecognitionIntent(
+        langTag: String,
+        useSegmentedOnDevice: Boolean
+    ): Intent {
         return Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, useSegmentedOnDevice)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1400L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1500L)
+            if (useSegmentedOnDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                putExtra(
+                    RecognizerIntent.EXTRA_SEGMENTED_SESSION,
+                    RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS
+                )
+            }
             if (langTag.isNotEmpty()) {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, langTag)
@@ -429,15 +482,30 @@ class SpeechInputController(
         }
     }
 
-    private fun ensureRecognizer(): SpeechRecognizer? {
-        recognizer?.let { return it }
+    private fun ensureRecognizer(useOnDevice: Boolean): SpeechRecognizer? {
+        val existing = recognizer
+        if (existing != null && recognizerIsOnDevice == useOnDevice) {
+            return existing
+        }
+        if (existing != null) {
+            destroyRecognizer()
+        }
         return try {
-            SpeechRecognizer.createSpeechRecognizer(context).also { created ->
-                created.setRecognitionListener(createListener())
-                recognizer = created
+            val created = if (useOnDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                SpeechRecognizer.createOnDeviceSpeechRecognizer(context).also {
+                    recognizerIsOnDevice = true
+                }
+            } else {
+                SpeechRecognizer.createSpeechRecognizer(context).also {
+                    recognizerIsOnDevice = false
+                }
             }
+            created.setRecognitionListener(createListener())
+            recognizer = created
+            created
         } catch (_: Exception) {
             recognizer = null
+            recognizerIsOnDevice = false
             null
         }
     }
@@ -448,6 +516,20 @@ class SpeechInputController(
         } catch (_: Exception) {
         }
         recognizer = null
+        recognizerIsOnDevice = false
+        currentSessionSegmented = false
+    }
+
+    private fun isOnDeviceRecognitionAvailableSafe(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+            } catch (_: Exception) {
+                false
+            }
+        } else {
+            false
+        }
     }
 
     private fun createListener(): RecognitionListener {
@@ -480,26 +562,51 @@ class SpeechInputController(
 
             override fun onEndOfSpeech() {
                 _micLevel.value = 0.04f
-                // Mute briefly so the recognizer end chime does not beep in continuous mode.
-                if (_continuousMode.value && !isEchoBlockedProvider()) {
+                // Mute briefly only for non-segmented turn-based sessions where end chimes fire.
+                if (_continuousMode.value && !currentSessionSegmented && !isEchoBlockedProvider()) {
                     muteRecognizerBeepsTemporarily()
                 }
             }
 
             override fun onError(errorCode: Int) {
                 if (!recognizerActive) return
+                val wasOnDevice = recognizerIsOnDevice
+                val wasSegmented = currentSessionSegmented
                 recognizerActive = false
+                currentSessionSegmented = false
                 _micLevel.value = 0f
 
                 val fallbackText = lastPartialText.trim()
                 lastPartialText = ""
                 _partialText.value = ""
 
+                if (wasOnDevice && isLanguageUnavailableError(errorCode)) {
+                    val langTag = resolveLanguageTag(
+                        mode = voiceLanguageProvider(),
+                        defaultLocaleTag = Locale.getDefault().toLanguageTag()
+                    )
+                    unavailableOnDeviceLangs.add(langTag.lowercase(Locale.ROOT))
+                    destroyRecognizer()
+                    if (_continuousMode.value) {
+                        scheduleRestart(200L)
+                    } else {
+                        _isReady.value = false
+                        _isListening.value = false
+                    }
+                    return
+                }
+
                 if (isTransientSilenceError(errorCode) && fallbackText.isNotEmpty()) {
                     consecutiveSilenceCount = 0
                     consecutiveFatalErrors = 0
                     _error.value = null
                     handleFinalSpokenText(fallbackText)
+                    return
+                }
+
+                if (wasSegmented && isTransientSilenceError(errorCode) && _continuousMode.value && handsFreeProvider()) {
+                    consecutiveSilenceCount += 1
+                    scheduleRestart(computeRestartDelayMs(errorCode, consecutiveSilenceCount))
                     return
                 }
 
@@ -641,6 +748,57 @@ class SpeechInputController(
                     consecutiveSilenceCount = 0
                     lastPartialText = snippet
                     _partialText.value = snippet
+                }
+            }
+
+            override fun onSegmentResults(segmentResults: Bundle) {
+                if (!recognizerActive) return
+                val candidates = segmentResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                val spoken = candidates
+                    ?.firstOrNull { !it.isNullOrBlank() }
+                    ?.trim()
+                    .orEmpty()
+                    .ifEmpty { lastPartialText.trim() }
+                lastPartialText = ""
+                _partialText.value = ""
+                if (spoken.isEmpty()) return
+
+                consecutiveSilenceCount = 0
+                consecutiveFatalErrors = 0
+                _error.value = null
+                // Keep the single segmented mic session OPEN and auto-send the utterance!
+                onFinalResult(spoken)
+                if (isEchoBlockedProvider()) {
+                    pauseForTtsIfActive()
+                } else if (isExternalMediaActive()) {
+                    lastMediaActiveAtMs = System.currentTimeMillis()
+                    enterPausedForMediaState()
+                }
+            }
+
+            override fun onEndOfSegmentedSession() {
+                if (!recognizerActive) return
+                recognizerActive = false
+                currentSessionSegmented = false
+                _micLevel.value = 0f
+                lastPartialText = ""
+                _partialText.value = ""
+                if (_continuousMode.value && handsFreeProvider()) {
+                    when {
+                        isEchoBlockedProvider() -> {
+                            restoreRecognizerStreams()
+                            scheduleRestart(TTS_WAIT_POLL_MS)
+                        }
+                        isExternalMediaActive() -> {
+                            lastMediaActiveAtMs = System.currentTimeMillis()
+                            enterPausedForMediaState()
+                        }
+                        else -> scheduleRestart(POST_RESULT_RESTART_MS)
+                    }
+                } else {
+                    restoreRecognizerStreams()
+                    _isReady.value = false
+                    _isListening.value = false
                 }
             }
 
@@ -823,6 +981,8 @@ class SpeechInputController(
 
     companion object {
         private const val ERROR_SERVER_DISCONNECTED = 11
+        private const val ERROR_LANGUAGE_NOT_SUPPORTED = 12
+        private const val ERROR_LANGUAGE_UNAVAILABLE = 13
         private const val POST_RESULT_RESTART_MS = 650L
         private const val TTS_WAIT_POLL_MS = 450L
         private const val MEDIA_CALLBACK_DEBOUNCE_MS = 180L
@@ -834,6 +994,24 @@ class SpeechInputController(
         private const val UNMUTE_AFTER_STOP_MS = 260L
         private const val UNMUTE_FALLBACK_MS = 1600L
         private const val MAX_CONSECUTIVE_FATAL_ERRORS = 3
+
+        internal fun shouldUseOnDeviceSegmented(
+            sdkInt: Int,
+            isContinuous: Boolean,
+            isOnDeviceAvailable: Boolean,
+            languageTag: String,
+            unavailableOnDeviceLangs: Set<String>
+        ): Boolean {
+            if (!isContinuous) return false
+            if (sdkInt < Build.VERSION_CODES.TIRAMISU) return false
+            if (!isOnDeviceAvailable) return false
+            return languageTag.lowercase(Locale.ROOT) !in unavailableOnDeviceLangs
+        }
+
+        internal fun isLanguageUnavailableError(errorCode: Int): Boolean {
+            return errorCode == ERROR_LANGUAGE_NOT_SUPPORTED ||
+                errorCode == ERROR_LANGUAGE_UNAVAILABLE
+        }
 
         internal fun shouldYieldMicForMedia(
             isTtsSpeaking: Boolean,
