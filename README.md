@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Zero-backend BYOK autonomous Android phone-use agent</strong><br />
-  On-device Sherpa-ONNX Whisper STT · OpenAI &amp; Gemini REST · Android Keystore AES-256-GCM · Compose M3
+  Offline IndicConformer INT8 STT (22 Indian languages + English) · Zero-Token Local Router · OpenAI &amp; Gemini REST · Keystore AES-256-GCM · Compose M3
 </p>
 
 <p align="center">
@@ -24,22 +24,25 @@
 ┌───────────────────────────────────────────────────────────────────────────┐
 │                         UI & State Layer (Compose M3)                     │
 │  MainViewModel (StateFlow) ◀── EncryptedConfigStore (Keystore AES-GCM)    │
-│  Screens: Console · Setup (Permission Checks) · Settings (BYOK / Voice)   │
+│  Screens: Console · Setup (2×2 Permission Grid) · Settings (BYOK / Voice) │
 └───────────────┬──────────────────────────────────────────┬────────────────┘
                 │                                          │
                 ▼                                          ▼
 ┌───────────────────────────────────────────┐  ┌────────────────────────────┐
-│            Voice I/O Pipeline             │  │    AgentLoopController     │
-│  AudioRecord (16 kHz PCM)                 │  │  Step Loop · Loop Guard    │
-│   └─▶ SpeechSegmenter (Adaptive VAD +     │  │  OkHttp Cancel on Barge-In │
-│       Pre-Roll + ZCR)                     │  │  Confirm Gate (Tap/Voice)  │
-│   └─▶ SherpaOnDeviceEngine (Whisper int8) │  └──────┬─────────────┬───────┘
-│  VoiceSpeaker (TTS, Auto Script Locale)   │         │             │
-└───────────────────────────────────────────┘         ▼             ▼
+│            Voice I/O Pipeline             │  │  Command & Agent Routing   │
+│  AudioRecord (16 kHz PCM + NoiseSuppress) │  │  LocalCommandRouter        │
+│   └─▶ Adaptive RMS VAD + 320 ms Pre-Roll  │  │   (0-token instant device  │
+│   └─▶ IndicConformerEngine (NeMo-CTC INT8)│  │    actions & confirm sets) │
+│  IndicModelManager (per-language HF DL)   │  │  AgentLoopController       │
+│  VoiceSpeaker (TTS, Auto Script Locale)   │  │   (Smart vision gating,    │
+│  Stays ON during media · pauses on calls  │  │    barge-in OkHttp cancel) │
+└───────────────────────────────────────────┘  └──────┬─────────────┬───────┘
+                                                      │             │
+                                                      ▼             ▼
 ┌───────────────────────────────────────┐  ┌────────────────────────────────┐
 │   Accessibility & Perception Layer    │  │   System & Data Connectors     │
 │  • UiTreeExtractor (110 nodes, state) │  │ • ContactsAndCallHelper        │
-│  • MediaProjection Live JPEG Frame    │  │ • SkyPilotNotificationListener │
+│  • MediaProjection JPEG (720p, Q78)   │  │ • SkyPilotNotificationListener │
 │  • DispatchGesture (Tap/Swipe/Pinch)  │  │ • DeviceControlHelper          │
 │  • OEM-Smart Recents Dismiss / Clear  │  │   (App Index, Brightness, DND) │
 │  • SystemOverlay (Orb, Canvas, Pill)  │  │ • Torch / Media / Clock / URL  │
@@ -54,15 +57,26 @@
 - **BYOK LLM Client (`ByokAiClient`)**:
   - Direct OkHttp 4 REST transport supporting **OpenAI-Compatible** (`/chat/completions`) and **Gemini Native** (`:generateContent`) endpoints.
   - True call cancellation bound to coroutine `CancellationException` for immediate voice barge-in abort + 1 automatic retry on transient `SocketTimeoutException` / `UnknownHostException`.
-- **On-Device Voice Pipeline (`SpeechInputController` + `SherpaOnDeviceEngine`)**:
-  - `AudioRecord` at 16 kHz PCM mono with adaptive noise-floor VAD, pre-roll ring buffer, zero-crossing-rate (ZCR) filtering, and `VOICE_COMMUNICATION` echo suppression while TTS speaks.
-  - `Sherpa-ONNX` Whisper int8 streaming inference (`WHISPER_BASE` **Accurate** / `WHISPER_TINY` **Fast**), auto-language detection (`VoiceLanguageMode.AUTO`), hallucination filter (`OnDeviceVoiceSanitizer`), and on-demand HuggingFace model download tracking real stream bytes.
+- **Offline Voice Pipeline (`SpeechInputController` + `IndicConformerEngine` + `IndicModelManager`)**:
+  - Zero Google `SpeechRecognizer` dependency and zero system beep sounds.
+  - `AudioRecord` (`VOICE_RECOGNITION`, 16 kHz mono PCM) with optional `NoiseSuppressor`, adaptive noise-floor RMS VAD, 320 ms pre-roll ring buffer, and TTS self-echo frame discarding.
+  - **AI4Bharat IndicConformer (INT8 NeMo-CTC)** via `sherpa-onnx` (`com.bihe0832.android:lib-sherpa-onnx:8.6.10`) with greedy CTC decoding across **all 22 official Indian languages** (~188 MB per language) plus **English** (`en/`, ~167 MB).
+  - Models are downloaded on demand per language from [`parismitaglobalsolutions/indicconformer-sherpa-onnx`](https://huggingface.co/parismitaglobalsolutions/indicconformer-sherpa-onnx) (English uses `en/tokens.txt`; all 22 Indian languages share root `tokens.txt`), with atomic `.part` writes, cancel/delete controls in Settings, and automatic cleanup of any legacy `whisper_small/` folder.
+  - Strictly honors the **Continuous Mic** toggle in Settings:
+    - **ON**: stays continuously active even while videos, music, or other media play (no audio focus theft); pauses only during active phone/VoIP calls and resumes ~3.5 s after the call ends.
+    - **OFF**: runs single-utterance capture on mic tap only.
+  - `VoiceLanguageMode.AUTO` resolves to the device locale when supported (defaulting to Hindi `hi`).
 - **Voice Output (`VoiceSpeaker`)**:
   - Auto-detects Unicode script block (Devanagari `hi-IN`, Bengali `bn-IN`, Tamil `ta-IN`, Telugu `te-IN`, Gujarati `gu-IN`, Kannada `kn-IN`, Malayalam `ml-IN`, Punjabi `pa-IN`, Latin `en-IN`), strips URLs/markdown, and caps spoken output cleanly.
-- **UI & Screen Perception**:
-  - `UiTreeExtractor`: extracts up to 110 visible nodes with `text`, `contentDescription`, `hint`, `resourceId`, `className`, `clickable`, `editable`, `scrollable`, `selected`, `checked`, `enabled`, and screen center `(x, y)`.
-  - `ScreenCaptureService`: optional foreground `MediaProjection` (`FOREGROUND_SERVICE_MEDIA_PROJECTION`) supplying downscaled JPEG frames for multimodal endpoints.
-  - `DeviceControlHelper`: caches launchable app labels & package names (`3 min` TTL) with Hinglish/alias resolution (`gpay`, `yt`, `wa`, `insta`, etc.) injected into `PromptBuilder`.
+- **Zero-Token Local Command Router (`LocalCommandRouter`)**:
+  - Handles simple single-step commands instantly on device without calling the LLM: torch, volume, brightness (`%`/auto/up/down), DND, speakerphone, media playback, camera, settings sections, exact installed app launch, screenshot, lock screen, back/home/recents, notifications, quick settings, and offline time/date.
+  - Supports English, Hinglish, Hindi, Bengali, Tamil, Telugu, Marathi, Gujarati, Punjabi, Kannada, Malayalam, Odia, Urdu, Assamese, and Nepali phrases, plus multilingual Stop/Pause/Resume and Yes/No confirm matching.
+  - Safety guards fall back to the LLM on multi-step connectors, negations, or non-time/date questions.
+- **Smart Token & Screen Perception**:
+  - `UiTreeExtractor`: extracts up to `110` visible nodes with text, content description, hint, resource ID, class, interaction flags, and screen center `(x, y)`.
+  - `PromptBuilder`: trims prompts with `MAX_ENCODED_NODES = 85`, `MAX_PROMPT_HISTORY = 10`, `MAX_MEMORY_CHARS = 3200`, scored app-hint matching (top 8), and smart screenshot gating (`shouldAttachScreenshot`) so Live Frames are attached only when visually needed.
+  - `ScreenCaptureService`: optional foreground `MediaProjection` (`MAX_FRAME_EDGE = 720`, `JPEG_QUALITY = 78`, `1000 ms` active / `5000 ms` idle throttle).
+  - `DeviceControlHelper`: caches launchable app labels & package names (`3 min` TTL) with Hinglish/alias resolution (`gpay`, `yt`, `wa`, `insta`, etc.).
 
 ---
 
@@ -76,13 +90,13 @@ Strict single-object JSON parsing (with markdown code-fence stripping and `[0..s
 | `tap` / `double_tap` / `long_press` | `x`, `y` | `GestureDescription` single/double stroke |
 | `swipe` / `drag` | `x1`, `y1`, `x2`, `y2`, `hold_ms` | `GestureDescription` linear / continued stroke |
 | `pinch_zoom` | `x`, `y`, `direction` (`in`/`out`), `span` | Dual concurrent diagonal strokes |
-| `draw_path` | `points` (`[{x,y}]`), `duration_ms` | Multi-segment `Path` stroke |
+| `draw_path` / `draw_text` | `points` (`[{x,y}]`), `duration_ms` / `text`, `cx`, `cy` | Multi-segment `Path` stroke / vector glyph strokes on canvas |
 | `tap_text` | `query` | Scores visible UI tree nodes + taps center |
 | `scroll` / `scroll_find` | `direction`, `query`, `max_scrolls` | Iterative scroll with viewport-fingerprint end detection |
 | `type` / `clear_text` / `select_all` | `text` | `ACTION_SET_TEXT` / `ACTION_SET_SELECTION` on focused/editable node |
 | `copy_selection` / `paste` / `clipboard_set` / `press_enter` | `text` | `ACTION_COPY`, `ACTION_PASTE`, `ClipboardManager`, `ACTION_IME_ENTER` |
 | `back` / `home` / `recents` | — | `GLOBAL_ACTION_BACK` / `HOME` / `RECENTS` |
-| `close_current` | `mode` (`auto`/`popup`/`app`/`all`) | Popup dismiss first (`auto`), else Recents task-card swipe (vertical vs MIUI horizontal grid) or `"Clear all"` (`all`) + Home |
+| `close_current` | `mode` (`auto`/`popup`/`app`/`all`) | Popup dismiss first (`auto`), else Recents task-card swipe or `"Clear all"` (`all`) + Home |
 | `open_app` | `name_or_package` | Package lookup + alias/fuzzy launcher resolution |
 | `annotate` | `x`, `y`, `label`, `shape` | Non-touch visual overlay marker (`OverlayManager`) |
 
@@ -110,7 +124,7 @@ Strict single-object JSON parsing (with markdown code-fence stripping and `[0..s
 | `open_camera` / `open_settings` / `open_url` / `web_search` | `mode`/`section`/`url`/`query` | `MediaStore`, `Settings.ACTION_*`, `ACTION_VIEW` (`http`/`https` only) |
 | `volume` / `share_text` / `notifications` / `quick_settings` / `take_screenshot` | `direction`/`text` | `AudioManager`, `ACTION_SEND`, Global Actions |
 | `remember` / `forget` | `fact`/`query` | Persists/removes facts in encrypted `UserMemoryProfile` |
-| `ask_confirm` / `wait` / `done` | `reason`/`ms`/`summary` | Confirm gate (`true`/`false`), interruptible delay, loop termination |
+| `ask_user` / `ask_confirm` / `wait` / `done` | `question`/`reason`/`ms`/`summary` | Spoken/typed reply gate, confirm gate, interruptible delay, loop termination |
 
 ---
 
@@ -130,17 +144,20 @@ Strict single-object JSON parsing (with markdown code-fence stripping and `[0..s
 
 ## Permissions Matrix
 
+`SetupScreen` renders all permissions in a compact **2×2 tile grid** (with a collapsible Android 13+ Restricted Settings guide):
+
 | Permission / Access | Scope | Purpose |
 | :--- | :--- | :--- |
 | `BIND_ACCESSIBILITY_SERVICE` | Core | UI tree extraction, gestures, text actions, global actions (`lock_screen`, `recents`, `home`) |
 | `SYSTEM_ALERT_WINDOW` | Core | Floating orb, overlay canvas markers, live confirmation bar |
-| `RECORD_AUDIO` | Core | Offline Sherpa-ONNX Whisper voice input & hands-free confirmation |
-| `READ_CONTACTS` | Copilot | Local `ContactsContract` lookup for calls, SMS, and WhatsApp |
-| `CALL_PHONE` | Copilot | Direct `ACTION_CALL` placement after confirmation (`ACTION_DIAL` fallback if denied) |
-| `BIND_NOTIFICATION_LISTENER_SERVICE` | Copilot | Background notification summaries, dismissal, and `RemoteInput` replies |
-| `WRITE_SETTINGS` | Copilot | Screen brightness & auto-brightness adjustment |
-| `ACCESS_NOTIFICATION_POLICY` | Copilot | Do Not Disturb (`InterruptionFilter`) switching |
-| `POST_NOTIFICATIONS` / `MediaProjection` | Optional | API 33+ foreground service notification + Live Frame JPEG stream |
+| `RECORD_AUDIO` | Core | Offline IndicConformer voice input & hands-free confirmation |
+| `POST_NOTIFICATIONS` | Optional | API 33+ foreground service notification status |
+| `READ_CONTACTS` | Optional | Local `ContactsContract` lookup for calls, SMS, and WhatsApp |
+| `CALL_PHONE` | Optional | Direct `ACTION_CALL` placement after confirmation (`ACTION_DIAL` fallback if denied) |
+| `BIND_NOTIFICATION_LISTENER_SERVICE` | Optional | Notification summaries, dismissal, and `RemoteInput` replies |
+| `WRITE_SETTINGS` | Optional | Screen brightness & auto-brightness adjustment |
+| `ACCESS_NOTIFICATION_POLICY` | Optional | Do Not Disturb (`InterruptionFilter`) switching |
+| `MediaProjection` | Optional | On-demand Live Frame JPEG stream for vision models |
 | `SET_ALARM` / `MODIFY_AUDIO_SETTINGS` / `INTERNET` | Install-time | Clock intents, speakerphone audio routing, BYOK REST & model downloads |
 
 ---
