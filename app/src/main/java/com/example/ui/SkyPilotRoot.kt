@@ -11,6 +11,9 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -55,6 +58,7 @@ import com.example.model.AppTab
 import com.example.ui.screens.ConsoleScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SetupScreen
+import com.example.ui.screens.SkyPilotSplashScreen
 import com.example.ui.theme.BrandBlue
 import com.example.ui.theme.BrandBlueSoft
 
@@ -71,6 +75,7 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
     val activity = context as? Activity
     val lifecycleOwner = LocalLifecycleOwner.current
 
+    val showSplash by viewModel.showSplash.collectAsStateWithLifecycle()
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val savedConfig by viewModel.savedConfig.collectAsStateWithLifecycle()
     val draftConfig by viewModel.draftConfig.collectAsStateWithLifecycle()
@@ -84,6 +89,7 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
     val isOrbVisible by viewModel.isOrbVisible.collectAsStateWithLifecycle()
     val isListening by viewModel.isListening.collectAsStateWithLifecycle()
     val isMicReady by viewModel.isMicReady.collectAsStateWithLifecycle()
+    val isSpeakingTts by viewModel.isSpeakingTts.collectAsStateWithLifecycle()
     val micLevel by viewModel.micLevel.collectAsStateWithLifecycle()
     val partialSpeech by viewModel.partialSpeech.collectAsStateWithLifecycle()
     val speechError by viewModel.speechError.collectAsStateWithLifecycle()
@@ -239,6 +245,7 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
                             isOrbVisible = isOrbVisible,
                             isListening = isListening,
                             isMicReady = isMicReady,
+                            isSpeakingTts = isSpeakingTts,
                             micLevel = micLevel,
                             partialSpeech = partialSpeech,
                             speechError = speechError,
@@ -307,11 +314,29 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
                             onPerceptionModeChange = viewModel::updatePerceptionMode,
                             onMaxStepsChange = viewModel::updateMaxSteps,
                             onHandsFreeMicChange = viewModel::updateHandsFreeMic,
+                            onSpokenRepliesChange = viewModel::updateSpokenRepliesEnabled,
+                            onFullNameChange = viewModel::updateFullName,
+                            onEmailChange = viewModel::updateEmail,
+                            onPhoneChange = viewModel::updatePhone,
+                            onAddressChange = viewModel::updateAddress,
+                            onCustomInstructionsChange = viewModel::updateCustomInstructions,
+                            onAddMemoryFact = viewModel::addMemoryFact,
+                            onRemoveMemoryFactAt = viewModel::removeMemoryFactAt,
+                            onClearMemoryFacts = viewModel::clearMemoryFacts,
                             onTestAndSave = viewModel::testAndSaveConfig
                         )
                     }
                 }
             }
+        }
+
+        AnimatedVisibility(
+            visible = showSplash,
+            exit = fadeOut(animationSpec = tween(durationMillis = 280))
+        ) {
+            SkyPilotSplashScreen(
+                onFinished = viewModel::dismissSplash
+            )
         }
     }
 }

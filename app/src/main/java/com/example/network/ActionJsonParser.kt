@@ -229,6 +229,22 @@ object ActionJsonParser {
                     )
                 )
             }
+            "remember" -> {
+                val fact = (map["fact"] ?: map["text"] ?: map["memory"])?.toString()?.trim().orEmpty()
+                if (fact.isEmpty()) {
+                    ParseResult.Failure("remember requires 'fact'.")
+                } else {
+                    ParseResult.Success(AgentAction.RememberFact(fact.take(240), reason))
+                }
+            }
+            "forget" -> {
+                val query = (map["query"] ?: map["fact"] ?: map["text"])?.toString()?.trim().orEmpty()
+                if (query.isEmpty()) {
+                    ParseResult.Failure("forget requires 'query'.")
+                } else {
+                    ParseResult.Success(AgentAction.ForgetFact(query.take(120), reason))
+                }
+            }
             "ask_confirm" -> {
                 val confirmReason = reason.ifEmpty {
                     map["message"]?.toString()?.trim().orEmpty()

@@ -80,6 +80,7 @@ import com.example.model.EndpointPreset
 import com.example.model.PerceptionMode
 import com.example.model.ProviderFormat
 import com.example.ui.ConnectionTestUiState
+import com.example.ui.components.MemoryProfileSection
 import com.example.ui.components.SegmentedChoiceRow
 import com.example.ui.components.StudioSectionCard
 import com.example.ui.components.TelemetryPill
@@ -108,6 +109,15 @@ fun SettingsScreen(
     onPerceptionModeChange: (PerceptionMode) -> Unit,
     onMaxStepsChange: (Int) -> Unit,
     onHandsFreeMicChange: (Boolean) -> Unit,
+    onSpokenRepliesChange: (Boolean) -> Unit,
+    onFullNameChange: (String) -> Unit,
+    onEmailChange: (String) -> Unit,
+    onPhoneChange: (String) -> Unit,
+    onAddressChange: (String) -> Unit,
+    onCustomInstructionsChange: (String) -> Unit,
+    onAddMemoryFact: (String) -> Unit,
+    onRemoveMemoryFactAt: (Int) -> Unit,
+    onClearMemoryFacts: () -> Unit,
     onTestAndSave: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -469,7 +479,54 @@ fun SettingsScreen(
                                 modifier = Modifier.testTag("hands_free_mic_switch")
                             )
                         }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.settings_spoken_replies_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = InkPrimary
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_spoken_replies_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = config.spokenRepliesEnabled,
+                                onCheckedChange = onSpokenRepliesChange,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = PureWhite,
+                                    checkedTrackColor = BrandBlue
+                                ),
+                                modifier = Modifier.testTag("spoken_replies_switch")
+                            )
+                        }
                     }
+                }
+
+                item {
+                    MemoryProfileSection(
+                        profile = config.memoryProfile,
+                        onFullNameChange = onFullNameChange,
+                        onEmailChange = onEmailChange,
+                        onPhoneChange = onPhoneChange,
+                        onAddressChange = onAddressChange,
+                        onCustomInstructionsChange = onCustomInstructionsChange,
+                        onAddMemoryFact = onAddMemoryFact,
+                        onRemoveMemoryFactAt = onRemoveMemoryFactAt,
+                        onClearMemoryFacts = onClearMemoryFacts
+                    )
                 }
 
                 item {

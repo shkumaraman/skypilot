@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
@@ -111,6 +112,7 @@ fun ConsoleScreen(
     isOrbVisible: Boolean,
     isListening: Boolean,
     isMicReady: Boolean,
+    isSpeakingTts: Boolean,
     micLevel: Float,
     partialSpeech: String,
     speechError: String?,
@@ -214,6 +216,7 @@ fun ConsoleScreen(
                     commandInput = commandInput,
                     isListening = isListening,
                     isMicReady = isMicReady,
+                    isSpeakingTts = isSpeakingTts,
                     micLevel = micLevel,
                     partialSpeech = partialSpeech,
                     speechError = speechError,
@@ -223,7 +226,8 @@ fun ConsoleScreen(
                     onMicClick = onMicClick,
                     onClearSpeechError = onClearSpeechError,
                     onTogglePause = onTogglePause,
-                    onStop = onStop
+                    onStop = onStop,
+                    onOpenSettings = onOpenSettings
                 )
             }
 
@@ -372,6 +376,7 @@ private fun CommandInputCard(
     commandInput: String,
     isListening: Boolean,
     isMicReady: Boolean,
+    isSpeakingTts: Boolean,
     micLevel: Float,
     partialSpeech: String,
     speechError: String?,
@@ -381,12 +386,18 @@ private fun CommandInputCard(
     onMicClick: () -> Unit,
     onClearSpeechError: () -> Unit,
     onTogglePause: () -> Unit,
-    onStop: () -> Unit
+    onStop: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     val isActive = phase.isActive
+    val showVoiceStrip = isListening || isSpeakingTts
 
     StudioSectionCard(
-        borderColor = if (isListening) BrandAmber else MaterialTheme.colorScheme.outlineVariant
+        borderColor = when {
+            isSpeakingTts -> MintEmerald
+            isListening -> BrandAmber
+            else -> MaterialTheme.colorScheme.outlineVariant
+        }
     ) {
         if (isActive && activeGoal.isNotBlank()) {
             TelemetryPill(
@@ -396,12 +407,14 @@ private fun CommandInputCard(
             )
         }
 
-        if (isListening) {
+        if (showVoiceStrip) {
+            val stripBg = if (isSpeakingTts) EmeraldSoft else AmberSoft
+            val stripBorder = if (isSpeakingTts) MintEmerald else BrandAmber
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(10.dp),
-                color = AmberSoft.copy(alpha = 0.7f),
-                border = BorderStroke(1.dp, BrandAmber.copy(alpha = 0.5f))
+                color = stripBg,
+                border = BorderStroke(1.dp, stripBorder.copy(alpha = 0.5f))
             ) {
                 Column(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -413,12 +426,17 @@ private fun CommandInputCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         StatusPulseDot(
-                            color = if (isMicReady) BrandAmber else BrandBlue,
+                            color = when {
+                                isSpeakingTts -> MintEmerald
+                                isMicReady -> BrandAmber
+                                else -> BrandBlue
+                            },
                             isPulsing = true
                         )
                         Text(
                             text = when {
                                 partialSpeech.isNotBlank() -> partialSpeech
+                                isSpeakingTts -> stringResource(R.string.voice_status_speaking)
                                 isMicReady -> stringResource(R.string.console_mic_listening)
                                 else -> stringResource(R.string.console_mic_starting)
                             },
@@ -430,8 +448,14 @@ private fun CommandInputCard(
                         )
                     }
                     LinearProgressIndicator(
-                        progress = { if (isMicReady) micLevel.coerceIn(0.06f, 1f) else 0f },
-                        color = if (isMicReady) BrandAmber else BrandBlue,
+                        progress = {
+                            when {
+                                isSpeakingTts -> 0.5f
+                                isMicReady -> micLevel.coerceIn(0.06f, 1f)
+                                else -> 0f
+                            }
+                        },
+                        color = if (isSpeakingTts) MintEmerald else if (isMicReady) BrandAmber else BrandBlue,
                         trackColor = PureWhite.copy(alpha = 0.7f),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -525,6 +549,37 @@ private fun CommandInputCard(
                             .testTag("quick_prompt_$idx")
                     )
                 }
+                val memCount = config.memoryProfile.summaryCount()
+                SuggestionChip(
+                    onClick = onOpenSettings,
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Default.Psychology,
+                            contentDescription = null,
+                            tint = BrandBlue,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = if (memCount > 0) {
+                                stringResource(R.string.console_memory_chip_active, memCount)
+                            } else {
+                                stringResource(R.string.console_memory_chip_empty)
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    colors = SuggestionChipDefaults.suggestionChipColors(
+                        containerColor = BrandBlueSoft,
+                        labelColor = BrandBlue
+                    ),
+                    border = BorderStroke(1.dp, BrandBlue.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("open_memory_settings_chip")
+                )
             }
         }
 

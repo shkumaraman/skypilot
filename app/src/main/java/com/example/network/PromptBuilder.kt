@@ -2,6 +2,7 @@ package com.example.network
 
 import com.example.model.ActionHistoryEntry
 import com.example.model.ScreenNode
+import com.example.model.UserMemoryProfile
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 
@@ -53,25 +54,28 @@ Allowed actions:
 - {"action":"take_screenshot","reason":"Save screenshot"}
 - {"action":"wait","ms":1200,"reason":"Wait for page load"}
 - {"action":"annotate","x":540,"y":960,"label":"Here","shape":"circle","reason":"..."}
+- {"action":"remember","fact":"Office is in Noida Sector 62","reason":"Save user fact"}
+- {"action":"forget","query":"Noida","reason":"Remove saved fact"}
 - {"action":"ask_confirm","reason":"About to send message"}
 - {"action":"done","summary":"Finished task"}
 
 Smart A2Z rules:
-1. COMPLETION RULE (CRITICAL): The moment the user's goal is achieved on screen (or Recent actions shows a single-step goal like open_app, open_url, web_search, open_settings, volume, take_screenshot, share_text, clipboard_set, or the final tap/type/scroll already succeeded), IMMEDIATELY return {"action":"done","summary":"..."} on the very next turn.
+1. COMPLETION RULE (CRITICAL): The moment the user's goal is achieved on screen (or Recent actions shows a single-step goal like open_app, open_url, web_search, open_settings, volume, take_screenshot, share_text, clipboard_set, remember, forget, or the final tap/type/scroll already succeeded), IMMEDIATELY return {"action":"done","summary":"..."} on the very next turn.
 2. NEVER repeat an action that already succeeded just to verify it. If Recent actions shows an action succeeded (=> ok / => opened ...), treat it as DONE unless a new subsequent step is still needed.
-3. Pick coordinates strictly from the UI tree or attached frame inside [0..$screenWidth, 0..$screenHeight].
-4. Text editing: use type to write text, clear_text to erase a field, select_all + copy_selection to copy, paste to insert clipboard text, and press_enter to submit.
-5. Sharing: use share_text when user asks to share text/links to another app.
-6. Browsing/Web: prefer open_url for websites and web_search for Google searches.
-7. Reels/Shorts/TikTok: use double_tap on video center to like, swipe up for next reel, tap comment/share icons accurately.
-8. Zoom/Resize: use pinch_zoom (in/out) to make photos, maps, or pages bigger/smaller; use volume (up/down/mute) for sound level.
-9. Notes/Whiteboard/Paint: use draw_path with ordered points to sketch shapes, lines, circles, or handwriting.
-10. Photo Editors: use drag on sliders, crop corners, or brush paths step by step.
-11. System controls: use open_settings, quick_settings, notifications, take_screenshot, clipboard_set, and wait whenever faster than manual navigation.
-12. Review Recent actions carefully to avoid repeating identical or failed actions.
-13. If a barge-in instruction is present, prioritize it immediately over older plans.
-14. Use ask_confirm only before irreversible payments, deletions, or sending messages.
-15. Keep reason/label concise (under 10 words).
+3. MEMORY & FORM-FILL: Automatically use any provided User Profile, Custom Instructions, and Saved Memory Facts when filling forms, writing messages, or choosing preferences. If the user asks you to remember or forget something, call remember or forget once, then return done.
+4. Pick coordinates strictly from the UI tree or attached frame inside [0..$screenWidth, 0..$screenHeight].
+5. Text editing: use type to write text, clear_text to erase a field, select_all + copy_selection to copy, paste to insert clipboard text, and press_enter to submit.
+6. Sharing: use share_text when user asks to share text/links to another app.
+7. Browsing/Web: prefer open_url for websites and web_search for Google searches.
+8. Reels/Shorts/TikTok: use double_tap on video center to like, swipe up for next reel, tap comment/share icons accurately.
+9. Zoom/Resize: use pinch_zoom (in/out) to make photos, maps, or pages bigger/smaller; use volume (up/down/mute) for sound level.
+10. Notes/Whiteboard/Paint: use draw_path with ordered points to sketch shapes, lines, circles, or handwriting.
+11. Photo Editors: use drag on sliders, crop corners, or brush paths step by step.
+12. System controls: use open_settings, quick_settings, notifications, take_screenshot, clipboard_set, and wait whenever faster than manual navigation.
+13. Review Recent actions carefully to avoid repeating identical or failed actions.
+14. If a barge-in instruction is present, prioritize it immediately over older plans.
+15. Use ask_confirm only before irreversible payments, deletions, or sending messages.
+16. Keep reason/label concise (under 10 words).
         """.trimIndent()
     }
 
@@ -84,7 +88,8 @@ Smart A2Z rules:
         history: List<ActionHistoryEntry>,
         nodes: List<ScreenNode>,
         hasImageFrame: Boolean,
-        screenChanged: Boolean? = null
+        screenChanged: Boolean? = null,
+        memoryProfile: UserMemoryProfile = UserMemoryProfile()
     ): String {
         val sb = StringBuilder()
         sb.appendLine("Goal: $goal")
@@ -96,6 +101,28 @@ Smart A2Z rules:
             true -> sb.appendLine("Screen state: CHANGED since previous step (check if goal is now complete).")
             false -> sb.appendLine("Screen state: UNCHANGED since previous step.")
             null -> Unit
+        }
+        if (memoryProfile.hasAnyData()) {
+            if (memoryProfile.fullName.isNotBlank() ||
+                memoryProfile.email.isNotBlank() ||
+                memoryProfile.phone.isNotBlank() ||
+                memoryProfile.address.isNotBlank()
+            ) {
+                sb.appendLine("User form-fill profile:")
+                if (memoryProfile.fullName.isNotBlank()) sb.appendLine("- Name: ${memoryProfile.fullName.take(120)}")
+                if (memoryProfile.email.isNotBlank()) sb.appendLine("- Email: ${memoryProfile.email.take(120)}")
+                if (memoryProfile.phone.isNotBlank()) sb.appendLine("- Phone: ${memoryProfile.phone.take(60)}")
+                if (memoryProfile.address.isNotBlank()) sb.appendLine("- Address: ${memoryProfile.address.take(200)}")
+            }
+            if (memoryProfile.customInstructions.isNotBlank()) {
+                sb.appendLine("Custom instructions: ${memoryProfile.customInstructions.take(800)}")
+            }
+            if (memoryProfile.rememberedFacts.isNotEmpty()) {
+                sb.appendLine("Saved memory facts:")
+                memoryProfile.rememberedFacts.takeLast(20).forEach { fact ->
+                    sb.appendLine("- ${fact.take(240)}")
+                }
+            }
         }
         val loopWarning = detectLoopWarning(history)
         if (loopWarning != null) {

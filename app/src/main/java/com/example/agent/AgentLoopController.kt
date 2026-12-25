@@ -32,7 +32,9 @@ import java.util.concurrent.atomic.AtomicLong
 class AgentLoopController(
     private val aiClient: ByokAiClient,
     private val overlayManager: OverlayManager,
-    private val configProvider: () -> AgentConfig
+    private val configProvider: () -> AgentConfig,
+    private val onRememberFact: (String) -> Boolean = { false },
+    private val onForgetFact: (String) -> Int = { 0 }
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val idSeq = AtomicLong(1L)
@@ -231,7 +233,8 @@ class AgentLoopController(
                     history = history.toList(),
                     nodes = nodes,
                     hasImageFrame = frame != null,
-                    screenChanged = screenChanged
+                    screenChanged = screenChanged,
+                    memoryProfile = liveConfig.memoryProfile
                 )
 
                 val aiResult = aiClient.requestAction(liveConfig, systemPrompt, userPrompt, frame)
@@ -354,7 +357,9 @@ class AgentLoopController(
             is AgentAction.OpenSettings,
             is AgentAction.TakeScreenshot,
             is AgentAction.SetClipboard,
-            is AgentAction.ShareText -> true
+            is AgentAction.ShareText,
+            is AgentAction.RememberFact,
+            is AgentAction.ForgetFact -> true
             else -> false
         }
     }
@@ -392,7 +397,9 @@ class AgentLoopController(
             is AgentAction.SetClipboard,
             is AgentAction.AdjustVolume,
             is AgentAction.TakeScreenshot,
-            is AgentAction.Annotate -> 450L
+            is AgentAction.Annotate,
+            is AgentAction.RememberFact,
+            is AgentAction.ForgetFact -> 450L
             else -> 850L
         }
     }
@@ -524,6 +531,13 @@ class AgentLoopController(
                     )
                 )
                 "highlighted"
+            }
+            is AgentAction.RememberFact -> {
+                if (onRememberFact(action.fact)) "saved to memory" else "already in memory"
+            }
+            is AgentAction.ForgetFact -> {
+                val removed = onForgetFact(action.query)
+                if (removed > 0) "forgot $removed note(s)" else "no matching memory note"
             }
             is AgentAction.AskConfirm, is AgentAction.Done -> "ok"
         }

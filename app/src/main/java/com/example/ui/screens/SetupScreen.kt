@@ -342,53 +342,69 @@ private fun RestrictedSettingsGuideCard(onOpenAppInfo: () -> Unit) {
         stringResource(R.string.setup_restricted_step_3),
         stringResource(R.string.setup_restricted_step_4)
     )
-    StudioSectionCard(
-        borderColor = SignalAmber.copy(alpha = 0.45f),
-        containerColor = AmberSoft.copy(alpha = 0.55f)
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("restricted_settings_guide_card"),
+        shape = RoundedCornerShape(20.dp),
+        color = AmberSoft,
+        border = BorderStroke(1.dp, SignalAmber.copy(alpha = 0.35f))
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Default.AdminPanelSettings,
-                contentDescription = null,
-                tint = SignalAmber,
-                modifier = Modifier.size(22.dp)
-            )
-            Text(
-                text = stringResource(R.string.setup_restricted_title),
-                style = MaterialTheme.typography.titleMedium,
-                color = SignalAmber
-            )
-        }
-        steps.forEachIndexed { index, stepText ->
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.Top
-            ) {
-                TelemetryPill(
-                    text = "${index + 1}",
-                    accent = SignalAmber,
-                    backgroundColor = PureWhite
-                )
-                Text(
-                    text = stepText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = InkPrimary,
-                    modifier = Modifier.padding(top = 3.dp)
-                )
-            }
-        }
-        FilledTonalButton(
-            onClick = onOpenAppInfo,
-            shape = RoundedCornerShape(12.dp),
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .testTag("setup_app_info_button")
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(text = stringResource(R.string.setup_action_app_info), color = InkPrimary)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.AdminPanelSettings,
+                    contentDescription = null,
+                    tint = SignalAmber,
+                    modifier = Modifier.size(22.dp)
+                )
+                Text(
+                    text = stringResource(R.string.setup_restricted_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = SignalAmber
+                )
+            }
+            steps.forEachIndexed { index, stepText ->
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    TelemetryPill(
+                        text = "${index + 1}",
+                        accent = SignalAmber,
+                        backgroundColor = PureWhite
+                    )
+                    Text(
+                        text = stepText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = InkPrimary,
+                        modifier = Modifier.padding(top = 3.dp)
+                    )
+                }
+            }
+            OutlinedButton(
+                onClick = onOpenAppInfo,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = PureWhite,
+                    contentColor = InkPrimary
+                ),
+                border = BorderStroke(1.dp, SignalAmber.copy(alpha = 0.4f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("setup_app_info_button")
+            ) {
+                Text(text = stringResource(R.string.setup_action_app_info), color = InkPrimary)
+            }
         }
     }
 }

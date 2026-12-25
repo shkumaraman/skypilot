@@ -25,6 +25,7 @@ import kotlin.math.sqrt
 class SpeechInputController(
     private val context: Context,
     private val handsFreeProvider: () -> Boolean = { true },
+    private val isEchoBlockedProvider: () -> Boolean = { false },
     private val onFinalResult: (String) -> Unit
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -303,6 +304,12 @@ class SpeechInputController(
                     }
                     if (read == 0) continue
 
+                    if (isEchoBlockedProvider()) {
+                        speechHits = 0
+                        _micLevel.value = 0.02f
+                        continue
+                    }
+
                     val stats = analyzeFrame(frame, read)
                     if (stats.maxAbs == 0) {
                         zeroFrames += 1
@@ -445,6 +452,10 @@ class SpeechInputController(
                 mainHandler.postDelayed(speechStartRunnable, 35L)
                 return
             }
+        }
+        if (_continuousMode.value && isEchoBlockedProvider()) {
+            returnToStandbyOrFallback(delayMs = 260L)
+            return
         }
         pendingSpeechRetries = 0
 
@@ -664,7 +675,6 @@ class SpeechInputController(
                     return
                 }
 
-                // Always-on continuous mode: quietly return to silent AudioRecord standby (no chime loop!).
                 _isListening.value = true
                 _isReady.value = true
                 when (errorCode) {

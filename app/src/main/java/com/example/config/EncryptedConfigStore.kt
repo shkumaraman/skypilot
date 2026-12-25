@@ -8,6 +8,9 @@ import android.util.Base64
 import com.example.model.AgentConfig
 import com.example.model.PerceptionMode
 import com.example.model.ProviderFormat
+import com.example.model.UserMemoryProfile
+import com.squareup.moshi.Moshi
+import com.squareup.moshi.Types
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -18,6 +21,10 @@ class EncryptedConfigStore(context: Context) {
 
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val moshi = Moshi.Builder().build()
+    private val mapAdapter = moshi.adapter<Map<String, Any?>>(
+        Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
+    )
 
     fun load(): AgentConfig {
         val formatName = prefs.getString(KEY_PROVIDER_FORMAT, ProviderFormat.OPENAI_COMPATIBLE.name)
@@ -34,6 +41,8 @@ class EncryptedConfigStore(context: Context) {
         val storedModel = prefs.getString(KEY_MODEL_NAME, "gpt-4o").orEmpty()
         val wasVerified = prefs.getBoolean(KEY_VERIFIED, false)
         val storedSig = prefs.getString(KEY_VERIFIED_SIG, "").orEmpty()
+        val memoryProfile = decodeMemoryProfile(decrypt(prefs.getString(KEY_MEMORY_PROFILE_ENC, null)))
+        val spokenReplies = prefs.getBoolean(KEY_SPOKEN_REPLIES_ENABLED, true)
         val migratedModel = if (storedModel.trim() == LEGACY_NVIDIA_MODEL) {
             CURRENT_NVIDIA_MODEL
         } else {
@@ -48,7 +57,9 @@ class EncryptedConfigStore(context: Context) {
             maxSteps = maxSteps,
             handsFreeMic = handsFreeMic,
             isVerified = wasVerified,
-            lastVerifiedSignature = storedSig
+            lastVerifiedSignature = storedSig,
+            memoryProfile = memoryProfile,
+            spokenRepliesEnabled = spokenReplies
         )
         return if (migratedModel != storedModel) {
             val updated = if (wasVerified) {
@@ -65,6 +76,11 @@ class EncryptedConfigStore(context: Context) {
 
     fun save(config: AgentConfig) {
         val encryptedKey = if (config.apiKey.isBlank()) "" else encrypt(config.apiKey.trim())
+        val encryptedMemory = if (!config.memoryProfile.hasAnyData()) {
+            ""
+        } else {
+            encrypt(encodeMemoryProfile(config.memoryProfile))
+        }
         prefs.edit()
             .putString(KEY_PROVIDER_FORMAT, config.providerFormat.name)
             .putString(KEY_BASE_URL, config.baseUrl.trim())
@@ -78,7 +94,48 @@ class EncryptedConfigStore(context: Context) {
             .putBoolean(KEY_HANDS_FREE_MIC_V2, config.handsFreeMic)
             .putBoolean(KEY_VERIFIED, config.isVerified)
             .putString(KEY_VERIFIED_SIG, config.lastVerifiedSignature)
+            .putString(KEY_MEMORY_PROFILE_ENC, encryptedMemory)
+            .putBoolean(KEY_SPOKEN_REPLIES_ENABLED, config.spokenRepliesEnabled)
             .apply()
+    }
+
+    private fun encodeMemoryProfile(profile: UserMemoryProfile): String {
+        val facts = profile.rememberedFacts
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinctBy { it.lowercase() }
+            .takeLast(UserMemoryProfile.MAX_FACTS)
+        val payload = mapOf(
+            "fullName" to profile.fullName.trim(),
+            "email" to profile.email.trim(),
+            "phone" to profile.phone.trim(),
+            "address" to profile.address.trim(),
+            "customInstructions" to profile.customInstructions.trim(),
+            "rememberedFacts" to facts
+        )
+        return mapAdapter.toJson(payload)
+    }
+
+    private fun decodeMemoryProfile(rawJson: String?): UserMemoryProfile {
+        if (rawJson.isNullOrBlank()) return UserMemoryProfile()
+        return try {
+            val map = mapAdapter.fromJson(rawJson) ?: return UserMemoryProfile()
+            val facts = (map["rememberedFacts"] as? List<*>)
+                ?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                ?.distinctBy { it.lowercase() }
+                ?.takeLast(UserMemoryProfile.MAX_FACTS)
+                .orEmpty()
+            UserMemoryProfile(
+                fullName = map["fullName"]?.toString()?.trim().orEmpty(),
+                email = map["email"]?.toString()?.trim().orEmpty(),
+                phone = map["phone"]?.toString()?.trim().orEmpty(),
+                address = map["address"]?.toString()?.trim().orEmpty(),
+                customInstructions = map["customInstructions"]?.toString()?.trim().orEmpty(),
+                rememberedFacts = facts
+            )
+        } catch (_: Exception) {
+            UserMemoryProfile()
+        }
     }
 
     private fun getOrCreateKey(): SecretKey {
@@ -161,6 +218,8 @@ class EncryptedConfigStore(context: Context) {
         private const val KEY_HANDS_FREE_MIC_V2 = "hands_free_mic_v2"
         private const val KEY_VERIFIED = "verified"
         private const val KEY_VERIFIED_SIG = "verified_sig"
+        private const val KEY_MEMORY_PROFILE_ENC = "memory_profile_enc"
+        private const val KEY_SPOKEN_REPLIES_ENABLED = "spoken_replies_enabled"
         private const val LEGACY_NVIDIA_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
         private const val CURRENT_NVIDIA_MODEL = "qwen/qwen4-35b-a3b"
     }

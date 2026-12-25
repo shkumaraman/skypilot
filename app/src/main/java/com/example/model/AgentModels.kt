@@ -64,6 +64,38 @@ data class EndpointPreset(
     }
 }
 
+data class UserMemoryProfile(
+    val fullName: String = "",
+    val email: String = "",
+    val phone: String = "",
+    val address: String = "",
+    val customInstructions: String = "",
+    val rememberedFacts: List<String> = emptyList()
+) {
+    fun hasAnyData(): Boolean {
+        return fullName.isNotBlank() ||
+            email.isNotBlank() ||
+            phone.isNotBlank() ||
+            address.isNotBlank() ||
+            customInstructions.isNotBlank() ||
+            rememberedFacts.isNotEmpty()
+    }
+
+    fun summaryCount(): Int {
+        var count = rememberedFacts.size
+        if (fullName.isNotBlank()) count += 1
+        if (email.isNotBlank()) count += 1
+        if (phone.isNotBlank()) count += 1
+        if (address.isNotBlank()) count += 1
+        if (customInstructions.isNotBlank()) count += 1
+        return count
+    }
+
+    companion object {
+        const val MAX_FACTS = 25
+    }
+}
+
 data class AgentConfig(
     val providerFormat: ProviderFormat = ProviderFormat.OPENAI_COMPATIBLE,
     val baseUrl: String = "https://api.openai.com/v1",
@@ -73,7 +105,9 @@ data class AgentConfig(
     val maxSteps: Int = DEFAULT_MAX_STEPS,
     val handsFreeMic: Boolean = true,
     val isVerified: Boolean = false,
-    val lastVerifiedSignature: String = ""
+    val lastVerifiedSignature: String = "",
+    val memoryProfile: UserMemoryProfile = UserMemoryProfile(),
+    val spokenRepliesEnabled: Boolean = true
 ) {
     fun credentialSignature(): String {
         val digest = java.security.MessageDigest.getInstance("SHA-256")
@@ -300,6 +334,14 @@ sealed class AgentAction {
         override val actionName: String = "annotate"
     }
 
+    data class RememberFact(val fact: String, override val reason: String = "") : AgentAction() {
+        override val actionName: String = "remember"
+    }
+
+    data class ForgetFact(val query: String, override val reason: String = "") : AgentAction() {
+        override val actionName: String = "forget"
+    }
+
     data class AskConfirm(override val reason: String) : AgentAction() {
         override val actionName: String = "ask_confirm"
     }
@@ -340,6 +382,8 @@ sealed class AgentAction {
             is TakeScreenshot -> "take_screenshot()"
             is Wait -> "wait(${ms}ms)"
             is Annotate -> "annotate($x,$y,${shape.wireName},\"${label.take(20)}\")"
+            is RememberFact -> "remember(\"${fact.take(24)}\")"
+            is ForgetFact -> "forget(\"${query.take(24)}\")"
             is AskConfirm -> "ask_confirm(\"${reason.take(24)}\")"
             is Done -> "done(\"${summary.take(24)}\")"
         }

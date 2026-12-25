@@ -202,4 +202,75 @@ class ActionJsonParserTest {
         assertTrue(speechStats.rms > lowThreshold)
         assertTrue(speechStats.rms > highThreshold)
     }
+
+    @Test
+    fun parsesMemoryActionsAndPromptInjection() {
+        val rememberResult = ActionJsonParser.parse(
+            """{"action":"remember","fact":"Office is in Noida Sector 62","reason":"Save office"}""",
+            1080,
+            2400
+        )
+        assertTrue(rememberResult is ParseResult.Success)
+        val remember = (rememberResult as ParseResult.Success).action as AgentAction.RememberFact
+        assertEquals("Office is in Noida Sector 62", remember.fact)
+
+        val forgetResult = ActionJsonParser.parse(
+            """{"action":"forget","query":"Noida","reason":"Remove old address"}""",
+            1080,
+            2400
+        )
+        assertTrue(forgetResult is ParseResult.Success)
+        val forget = (forgetResult as ParseResult.Success).action as AgentAction.ForgetFact
+        assertEquals("Noida", forget.query)
+
+        assertTrue(ActionJsonParser.parse("""{"action":"remember","fact":"   "}""", 1080, 2400) is ParseResult.Failure)
+        assertTrue(ActionJsonParser.parse("""{"action":"forget","query":""}""", 1080, 2400) is ParseResult.Failure)
+
+        val profile = com.example.model.UserMemoryProfile(
+            fullName = "Aman Kumar",
+            email = "aman@example.com",
+            phone = "9876543210",
+            address = "Noida UP",
+            customInstructions = "Ask before payments",
+            rememberedFacts = listOf("Prefers dark mode")
+        )
+        val prompt = PromptBuilder.buildUserPrompt(
+            goal = "Fill signup form",
+            latestBargeIn = null,
+            stepNumber = 1,
+            maxSteps = 20,
+            foregroundPackage = "com.android.chrome",
+            history = emptyList(),
+            nodes = emptyList(),
+            hasImageFrame = false,
+            screenChanged = null,
+            memoryProfile = profile
+        )
+        assertTrue(prompt.contains("Aman Kumar"))
+        assertTrue(prompt.contains("aman@example.com"))
+        assertTrue(prompt.contains("Ask before payments"))
+        assertTrue(prompt.contains("Prefers dark mode"))
+
+        val base = com.example.model.AgentConfig(apiKey = "secret-key", isVerified = true)
+        assertEquals(base.credentialSignature(), base.copy(memoryProfile = profile).credentialSignature())
+    }
+
+    @Test
+    fun speechSanitizationAndSpokenRepliesConfig() {
+        val rawTts = "Done · opened https://example.com/very/long/url with **Markdown**"
+        val spoken = com.example.voice.VoiceSpeaker.sanitizeForSpeech(rawTts)
+        assertTrue(!spoken.contains("https://"))
+        assertTrue(!spoken.contains("**"))
+        assertTrue(spoken.length <= 180)
+
+        val longText = "a".repeat(250)
+        assertEquals(180, com.example.voice.VoiceSpeaker.sanitizeForSpeech(longText).length)
+
+        val cfg = com.example.model.AgentConfig(apiKey = "k1", isVerified = true)
+        assertTrue(cfg.spokenRepliesEnabled)
+        assertEquals(
+            cfg.credentialSignature(),
+            cfg.copy(spokenRepliesEnabled = false).credentialSignature()
+        )
+    }
 }

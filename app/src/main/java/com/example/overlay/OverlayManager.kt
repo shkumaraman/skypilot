@@ -61,6 +61,7 @@ class OverlayManager(
     private var continuousMic: Boolean = false
     private var listeningNow: Boolean = false
     private var micReadyNow: Boolean = false
+    private var speakingTtsNow: Boolean = false
     private var listeningText: String = ""
     private var speechErrorText: String? = null
     private var micLevel: Float = 0f
@@ -161,6 +162,7 @@ class OverlayManager(
         continuousMode: Boolean,
         isListening: Boolean,
         isReady: Boolean = false,
+        isSpeakingTts: Boolean = false,
         partialText: String = "",
         errorText: String? = null
     ) {
@@ -168,9 +170,10 @@ class OverlayManager(
             continuousMic = continuousMode
             listeningNow = isListening
             micReadyNow = isReady
+            speakingTtsNow = isSpeakingTts
             listeningText = partialText
             speechErrorText = errorText
-            if (!isListening) {
+            if (!isListening || isSpeakingTts) {
                 micLevel = 0f
                 orbFrame?.animate()?.scaleX(1f)?.scaleY(1f)?.setDuration(120L)?.start()
             }
@@ -181,7 +184,7 @@ class OverlayManager(
     fun updateMicLevel(level: Float) {
         mainHandler.post {
             micLevel = level.coerceIn(0f, 1f)
-            if (!attached || !listeningNow) return@post
+            if (!attached || !listeningNow || speakingTtsNow) return@post
             val scale = 1f + (micLevel * 0.14f)
             orbFrame?.scaleX = scale
             orbFrame?.scaleY = scale
@@ -191,6 +194,7 @@ class OverlayManager(
     private fun renderState() {
         val hasSpeechError = !speechErrorText.isNullOrBlank()
         val ringColor = when {
+            speakingTtsNow -> EMERALD
             listeningNow && micReadyNow -> AMBER
             listeningNow -> BLUE
             currentPhase is AgentPhase.Thinking || currentPhase is AgentPhase.Acting -> BLUE
@@ -200,15 +204,20 @@ class OverlayManager(
             currentPhase is AgentPhase.Error || hasSpeechError -> CRIMSON
             else -> BORDER
         }
-        orbBg?.setStroke(dp(if (listeningNow || continuousMic || currentPhase.isActive) 3 else 2), ringColor)
+        orbBg?.setStroke(
+            dp(if (listeningNow || continuousMic || speakingTtsNow || currentPhase.isActive) 3 else 2),
+            ringColor
+        )
 
-        val showPill = listeningNow || continuousMic || currentPhase.isActive ||
-            currentPhase is AgentPhase.Error || currentPhase is AgentPhase.Completed || hasSpeechError
+        val showPill = listeningNow || continuousMic || speakingTtsNow ||
+            currentPhase.isActive || currentPhase is AgentPhase.Error ||
+            currentPhase is AgentPhase.Completed || hasSpeechError
         statusPill?.visibility = if (showPill) View.VISIBLE else View.GONE
 
         statusText?.text = when {
             listeningText.isNotBlank() -> listeningText
             hasSpeechError -> speechErrorText.orEmpty()
+            speakingTtsNow -> context.getString(R.string.voice_status_speaking)
             currentPhase is AgentPhase.Thinking -> "S$currentStep/$currentMaxSteps · Thinking"
             currentPhase is AgentPhase.Acting -> "S$currentStep/$currentMaxSteps · ${(currentPhase as AgentPhase.Acting).label}"
             currentPhase is AgentPhase.Paused -> "Paused"

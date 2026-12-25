@@ -5,9 +5,12 @@ import com.example.accessibility.SkyPilotAccessibilityService
 import com.example.agent.AgentLoopController
 import com.example.config.EncryptedConfigStore
 import com.example.model.AgentConfig
+import com.example.model.AgentPhase
+import com.example.model.UserMemoryProfile
 import com.example.network.ByokAiClient
 import com.example.overlay.OverlayManager
 import com.example.voice.SpeechInputController
+import com.example.voice.VoiceSpeaker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -36,6 +39,9 @@ class SkyPilotApp : Application() {
     lateinit var agentController: AgentLoopController
         private set
 
+    lateinit var voiceSpeaker: VoiceSpeaker
+        private set
+
     lateinit var speechController: SpeechInputController
         private set
 
@@ -50,24 +56,35 @@ class SkyPilotApp : Application() {
 
     private var lastVoiceText: String = ""
     private var lastVoiceAtMs: Long = 0L
+    private var lastSpokenPhaseKey: String = ""
 
     override fun onCreate() {
         super.onCreate()
         configStore = EncryptedConfigStore(this)
         _configState.value = configStore.load()
+
         aiClient = ByokAiClient()
+        voiceSpeaker = VoiceSpeaker(
+            context = this,
+            enabledProvider = { _configState.value.spokenRepliesEnabled }
+        )
         speechController = SpeechInputController(
             context = this,
             handsFreeProvider = { _configState.value.handsFreeMic },
+            isEchoBlockedProvider = { voiceSpeaker.isSpeaking.value },
             onFinalResult = { spoken -> handleVoiceCommand(spoken) }
         )
         overlayManager = OverlayManager(
             context = this,
             onOrbTap = { toggleMicByUser() },
             onTogglePause = { agentController.togglePause() },
-            onStop = { agentController.stop(hideOrb = false) },
+            onStop = {
+                voiceSpeaker.stop()
+                agentController.stop(hideOrb = false)
+            },
             onCloseOrb = {
                 _userMutedMic.value = true
+                voiceSpeaker.stop()
                 speechController.disableContinuousListening()
                 agentController.stop(hideOrb = true)
             },
@@ -77,23 +94,36 @@ class SkyPilotApp : Application() {
         agentController = AgentLoopController(
             aiClient = aiClient,
             overlayManager = overlayManager,
-            configProvider = { _configState.value }
+            configProvider = { _configState.value },
+            onRememberFact = { fact -> addRememberedFact(fact) },
+            onForgetFact = { query -> forgetRememberedFacts(query) }
         )
 
         appScope.launch {
-            combine(
+            val voiceBase = combine(
                 speechController.continuousMode,
                 speechController.isListening,
                 speechController.isReady,
                 speechController.partialText,
                 speechController.error
             ) { continuous, listening, ready, partial, error ->
-                VoiceOverlayState(continuous, listening, ready, partial, error)
+                BaseVoiceOverlayState(continuous, listening, ready, partial, error)
+            }
+            combine(voiceBase, voiceSpeaker.isSpeaking) { base, speakingTts ->
+                VoiceOverlayState(
+                    continuous = base.continuous,
+                    listening = base.listening,
+                    ready = base.ready,
+                    speakingTts = speakingTts,
+                    partial = base.partial,
+                    error = base.error
+                )
             }.collect { state ->
                 overlayManager.updateListening(
                     continuousMode = state.continuous,
                     isListening = state.listening,
                     isReady = state.ready,
+                    isSpeakingTts = state.speakingTts,
                     partialText = state.partial,
                     errorText = state.error
                 )
@@ -105,11 +135,116 @@ class SkyPilotApp : Application() {
                 overlayManager.updateMicLevel(level)
             }
         }
+
+        appScope.launch {
+            agentController.phase.collect { phase ->
+                handlePhaseSpeech(phase)
+            }
+        }
+    }
+
+    private fun handlePhaseSpeech(phase: AgentPhase) {
+        if (!_configState.value.spokenRepliesEnabled) return
+        when (phase) {
+            is AgentPhase.Idle -> {
+                lastSpokenPhaseKey = ""
+            }
+            is AgentPhase.AwaitingConfirm -> {
+                val key = "confirm:${phase.step}:${phase.reason}"
+                if (key != lastSpokenPhaseKey) {
+                    lastSpokenPhaseKey = key
+                    voiceSpeaker.speak("Confirm: ${phase.reason}")
+                }
+            }
+            is AgentPhase.Completed -> {
+                val key = "done:${phase.summary}"
+                if (key != lastSpokenPhaseKey) {
+                    lastSpokenPhaseKey = key
+                    voiceSpeaker.speak(phase.summary)
+                }
+            }
+            is AgentPhase.Error -> {
+                val key = "error:${phase.message}"
+                if (key != lastSpokenPhaseKey) {
+                    lastSpokenPhaseKey = key
+                    voiceSpeaker.speak(phase.message)
+                }
+            }
+            else -> Unit
+        }
     }
 
     fun updateStoredConfig(config: AgentConfig) {
+        val previous = _configState.value
         configStore.save(config)
         _configState.value = config
+        if (!config.spokenRepliesEnabled && previous.spokenRepliesEnabled) {
+            voiceSpeaker.stop()
+        }
+    }
+
+    fun updateMemoryInStateOnly(profile: UserMemoryProfile) {
+        _configState.value = _configState.value.copy(memoryProfile = profile)
+    }
+
+    fun persistCurrentConfig() {
+        configStore.save(_configState.value)
+    }
+
+    fun addRememberedFact(rawFact: String): Boolean {
+        val cleaned = rawFact.trim().take(240)
+        if (cleaned.isEmpty()) return false
+        val current = _configState.value
+        val existing = current.memoryProfile.rememberedFacts
+        if (existing.any { it.equals(cleaned, ignoreCase = true) }) {
+            return false
+        }
+        val updatedFacts = (existing + cleaned).takeLast(UserMemoryProfile.MAX_FACTS)
+        updateStoredConfig(
+            current.copy(
+                memoryProfile = current.memoryProfile.copy(rememberedFacts = updatedFacts)
+            )
+        )
+        return true
+    }
+
+    fun forgetRememberedFacts(rawQuery: String): Int {
+        val query = rawQuery.trim()
+        if (query.isEmpty()) return 0
+        val current = _configState.value
+        val existing = current.memoryProfile.rememberedFacts
+        val remaining = existing.filterNot { it.contains(query, ignoreCase = true) }
+        val removed = existing.size - remaining.size
+        if (removed > 0) {
+            updateStoredConfig(
+                current.copy(
+                    memoryProfile = current.memoryProfile.copy(rememberedFacts = remaining)
+                )
+            )
+        }
+        return removed
+    }
+
+    fun removeRememberedFactAt(index: Int) {
+        val current = _configState.value
+        val existing = current.memoryProfile.rememberedFacts
+        if (index !in existing.indices) return
+        val remaining = existing.filterIndexed { i, _ -> i != index }
+        updateStoredConfig(
+            current.copy(
+                memoryProfile = current.memoryProfile.copy(rememberedFacts = remaining)
+            )
+        )
+    }
+
+    fun clearRememberedFacts() {
+        val current = _configState.value
+        if (current.memoryProfile.rememberedFacts.isEmpty()) return
+        updateStoredConfig(
+            current.copy(
+                memoryProfile = current.memoryProfile.copy(rememberedFacts = emptyList())
+            )
+        )
     }
 
     fun ensureContinuousMicActive(startImmediately: Boolean = false) {
@@ -120,11 +255,18 @@ class SkyPilotApp : Application() {
 
     fun onBackgroundStopped() {
         if (!overlayManager.isOrbVisible.value && !agentController.phase.value.isActive) {
+            voiceSpeaker.stop()
             speechController.disableContinuousListening()
         }
     }
 
     fun toggleMicByUser() {
+        if (voiceSpeaker.isSpeaking.value) {
+            voiceSpeaker.stop()
+            _userMutedMic.value = false
+            speechController.enableContinuousListening(startImmediately = true)
+            return
+        }
         val currentlyActive = speechController.isListening.value || speechController.continuousMode.value
         _userMutedMic.value = currentlyActive
         speechController.toggleListening()
@@ -165,11 +307,13 @@ class SkyPilotApp : Application() {
 
     fun hideFloatingPilot() {
         _userMutedMic.value = true
+        voiceSpeaker.stop()
         speechController.disableContinuousListening()
         agentController.stop(hideOrb = true)
     }
 
     private fun handleVoiceCommand(spoken: String) {
+        voiceSpeaker.stop()
         val cleaned = spoken.trim()
         if (cleaned.isEmpty()) return
         val normalized = cleaned.lowercase().trimEnd('.', '!', '?', ',', '।')
@@ -195,10 +339,19 @@ class SkyPilotApp : Application() {
         }
     }
 
+    private data class BaseVoiceOverlayState(
+        val continuous: Boolean,
+        val listening: Boolean,
+        val ready: Boolean,
+        val partial: String,
+        val error: String?
+    )
+
     private data class VoiceOverlayState(
         val continuous: Boolean,
         val listening: Boolean,
         val ready: Boolean,
+        val speakingTts: Boolean,
         val partial: String,
         val error: String?
     )

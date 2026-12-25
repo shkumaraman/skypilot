@@ -20,7 +20,10 @@ import com.example.model.PerceptionMode
 import com.example.model.PermissionSnapshot
 import com.example.model.ProviderFormat
 import com.example.model.StepLogEntry
+import com.example.model.UserMemoryProfile
 import com.example.network.TestConnectionResult
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,6 +39,9 @@ data class ConnectionTestUiState(
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as SkyPilotApp
+
+    private val _showSplash = MutableStateFlow(true)
+    val showSplash: StateFlow<Boolean> = _showSplash.asStateFlow()
 
     private val _selectedTab = MutableStateFlow(AppTab.CONSOLE)
     val selectedTab: StateFlow<AppTab> = _selectedTab.asStateFlow()
@@ -62,12 +68,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val isListening: StateFlow<Boolean> = app.speechController.isListening
     val isMicReady: StateFlow<Boolean> = app.speechController.isReady
+    val isSpeakingTts: StateFlow<Boolean> = app.voiceSpeaker.isSpeaking
     val micLevel: StateFlow<Float> = app.speechController.micLevel
     val partialSpeech: StateFlow<String> = app.speechController.partialText
     val speechError: StateFlow<String?> = app.speechController.error
 
+    private var memorySaveJob: Job? = null
+
     init {
         refreshPermissions()
+        viewModelScope.launch {
+            app.configState.collect { stored ->
+                _draftConfig.update { current ->
+                    if (current.memoryProfile == stored.memoryProfile) current
+                    else current.copy(memoryProfile = stored.memoryProfile)
+                }
+            }
+        }
         viewModelScope.launch {
             app.spokenCommandEvents.collect { (spoken, started) ->
                 if (started) {
@@ -85,7 +102,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun dismissSplash() {
+        _showSplash.value = false
+    }
+
     fun selectTab(tab: AppTab) {
+        flushPendingMemorySave()
         _selectedTab.value = tab
         if (tab == AppTab.SETUP || tab == AppTab.CONSOLE) {
             refreshPermissions()
@@ -167,7 +189,58 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         app.onHandsFreeSettingChanged(enabled, permissions.value.micGranted)
     }
 
+    fun updateSpokenRepliesEnabled(enabled: Boolean) {
+        _draftConfig.update { it.copy(spokenRepliesEnabled = enabled) }
+        val updated = app.configState.value.copy(spokenRepliesEnabled = enabled)
+        app.updateStoredConfig(updated)
+    }
+
+    fun updateFullName(name: String) = updateMemoryField { it.copy(fullName = name) }
+
+    fun updateEmail(email: String) = updateMemoryField { it.copy(email = email) }
+
+    fun updatePhone(phone: String) = updateMemoryField { it.copy(phone = phone) }
+
+    fun updateAddress(address: String) = updateMemoryField { it.copy(address = address) }
+
+    fun updateCustomInstructions(instructions: String) =
+        updateMemoryField { it.copy(customInstructions = instructions) }
+
+    fun addMemoryFact(fact: String) {
+        memorySaveJob?.cancel()
+        app.addRememberedFact(fact)
+    }
+
+    fun removeMemoryFactAt(index: Int) {
+        memorySaveJob?.cancel()
+        app.removeRememberedFactAt(index)
+    }
+
+    fun clearMemoryFacts() {
+        memorySaveJob?.cancel()
+        app.clearRememberedFacts()
+    }
+
+    private fun updateMemoryField(transform: (UserMemoryProfile) -> UserMemoryProfile) {
+        val updatedProfile = transform(_draftConfig.value.memoryProfile)
+        _draftConfig.update { it.copy(memoryProfile = updatedProfile) }
+        app.updateMemoryInStateOnly(updatedProfile)
+        memorySaveJob?.cancel()
+        memorySaveJob = viewModelScope.launch {
+            delay(350L)
+            app.persistCurrentConfig()
+        }
+    }
+
+    private fun flushPendingMemorySave() {
+        if (memorySaveJob?.isActive == true) {
+            memorySaveJob?.cancel()
+            app.persistCurrentConfig()
+        }
+    }
+
     fun testAndSaveConfig() {
+        flushPendingMemorySave()
         val candidate = _draftConfig.value
         _testState.value = ConnectionTestUiState(isTesting = true)
         viewModelScope.launch {
@@ -224,7 +297,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun togglePause() = app.agentController.togglePause()
 
-    fun stopAgent() = app.agentController.stop(hideOrb = false)
+    fun stopAgent() {
+        app.voiceSpeaker.stop()
+        app.agentController.stop(hideOrb = false)
+    }
 
     fun resolveConfirm(approved: Boolean) = app.agentController.resolveConfirm(approved)
 
@@ -235,9 +311,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun onMicPermissionGranted() = app.onMicPermissionGranted()
 
     fun onUiStopped(isChangingConfigurations: Boolean) {
+        flushPendingMemorySave()
         if (!isChangingConfigurations) {
             app.onBackgroundStopped()
         }
+    }
+
+    override fun onCleared() {
+        flushPendingMemorySave()
+        super.onCleared()
     }
 
     fun clearSpeechError() = app.speechController.clearError()
