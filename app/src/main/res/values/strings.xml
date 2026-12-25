@@ -54,15 +54,8 @@
     <string name="settings_spoken_replies_desc">Replies by voice in your language.</string>
     <string name="settings_fast_thinking_title">Fast Mode (Low Thinking)</string>
     <string name="settings_fast_thinking_desc">Reduces overthinking on Gemini models for quicker responses.</string>
-    <string name="settings_on_device_voice_title">Offline Voice STT</string>
-    <string name="voice_model_status_ready">Ready</string>
-    <string name="voice_model_status_needed">Not downloaded</string>
-    <string name="voice_model_status_error">Error</string>
-    <string name="voice_model_download_cta">Download Model</string>
-    <string name="voice_model_retry_download">Retry Download</string>
-    <string name="voice_model_download_short">Download</string>
-    <string name="voice_model_delete">Remove</string>
-    <string name="console_voice_model_banner_title">Offline Voice Model</string>
+    <string name="settings_voice_language_title">Voice Typing Language</string>
+    <string name="settings_voice_language_desc">Select Auto or any Indian language for Google voice typing.</string>
     <string name="settings_test_and_save">Test &amp; Save</string>
     <string name="settings_testing">Testing endpoint…</string>
     <string name="settings_verified_badge">Verified</string>

@@ -10,7 +10,6 @@ import com.example.model.PerceptionMode
 import com.example.model.ProviderFormat
 import com.example.model.UserMemoryProfile
 import com.example.model.VoiceLanguageMode
-import com.example.model.VoiceModelTier
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import java.security.KeyStore
@@ -45,9 +44,6 @@ class EncryptedConfigStore(context: Context) {
         val storedSig = prefs.getString(KEY_VERIFIED_SIG, "").orEmpty()
         val memoryProfile = decodeMemoryProfile(decrypt(prefs.getString(KEY_MEMORY_PROFILE_ENC, null)))
         val spokenReplies = prefs.getBoolean(KEY_SPOKEN_REPLIES_ENABLED, true)
-        val tierName = prefs.getString(KEY_VOICE_MODEL_TIER, VoiceModelTier.WHISPER_BASE.name)
-        val voiceTier = VoiceModelTier.entries.firstOrNull { it.name == tierName }
-            ?: VoiceModelTier.WHISPER_BASE
         val langName = prefs.getString(KEY_VOICE_LANGUAGE_MODE, VoiceLanguageMode.AUTO.name)
         val voiceLang = VoiceLanguageMode.entries.firstOrNull { it.name == langName }
             ?: VoiceLanguageMode.AUTO
@@ -69,7 +65,6 @@ class EncryptedConfigStore(context: Context) {
             lastVerifiedSignature = storedSig,
             memoryProfile = memoryProfile,
             spokenRepliesEnabled = spokenReplies,
-            voiceModelTier = voiceTier,
             voiceLanguage = voiceLang,
             fastThinkingEnabled = fastThinking
         )
@@ -108,7 +103,6 @@ class EncryptedConfigStore(context: Context) {
             .putString(KEY_VERIFIED_SIG, config.lastVerifiedSignature)
             .putString(KEY_MEMORY_PROFILE_ENC, encryptedMemory)
             .putBoolean(KEY_SPOKEN_REPLIES_ENABLED, config.spokenRepliesEnabled)
-            .putString(KEY_VOICE_MODEL_TIER, config.voiceModelTier.name)
             .putString(KEY_VOICE_LANGUAGE_MODE, config.voiceLanguage.name)
             .putBoolean(KEY_FAST_THINKING_ENABLED, config.fastThinkingEnabled)
             .apply()
@@ -227,7 +221,6 @@ class EncryptedConfigStore(context: Context) {
         private const val KEY_VERIFIED_SIG = "verified_sig"
         private const val KEY_MEMORY_PROFILE_ENC = "memory_profile_enc"
         private const val KEY_SPOKEN_REPLIES_ENABLED = "spoken_replies_enabled"
-        private const val KEY_VOICE_MODEL_TIER = "voice_model_tier"
         private const val KEY_VOICE_LANGUAGE_MODE = "voice_language_mode"
         private const val KEY_FAST_THINKING_ENABLED = "fast_thinking_enabled"
         private const val LEGACY_NVIDIA_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"

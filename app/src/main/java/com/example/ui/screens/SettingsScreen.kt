@@ -27,11 +27,13 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -78,14 +80,12 @@ import com.example.model.AgentConfig
 import com.example.model.EndpointPreset
 import com.example.model.PerceptionMode
 import com.example.model.ProviderFormat
-import com.example.model.VoiceModelTier
+import com.example.model.VoiceLanguageMode
 import com.example.ui.ConnectionTestUiState
 import com.example.ui.components.MemoryProfileSection
-import com.example.ui.components.OnDeviceVoiceSection
 import com.example.ui.components.SegmentedChoiceRow
 import com.example.ui.components.StudioSectionCard
 import com.example.ui.components.TelemetryPill
-import com.example.voice.VoiceModelDownloadState
 import com.example.ui.theme.AmberSoft
 import com.example.ui.theme.BrandBlue
 import com.example.ui.theme.BrandBlueSoft
@@ -103,7 +103,6 @@ import kotlin.math.roundToInt
 fun SettingsScreen(
     config: AgentConfig,
     testState: ConnectionTestUiState,
-    voiceModelState: VoiceModelDownloadState,
     onApplyPreset: (EndpointPreset) -> Unit,
     onFormatChange: (ProviderFormat) -> Unit,
     onBaseUrlChange: (String) -> Unit,
@@ -114,10 +113,7 @@ fun SettingsScreen(
     onHandsFreeMicChange: (Boolean) -> Unit,
     onSpokenRepliesChange: (Boolean) -> Unit,
     onFastThinkingChange: (Boolean) -> Unit,
-    onVoiceModelTierChange: (VoiceModelTier) -> Unit,
-    onDownloadVoiceModel: () -> Unit,
-    onCancelVoiceModelDownload: () -> Unit,
-    onDeleteVoiceModel: () -> Unit,
+    onVoiceLanguageChange: (VoiceLanguageMode) -> Unit,
     onCustomInstructionsChange: (String) -> Unit,
     onRemoveMemoryFactAt: (Int) -> Unit,
     onClearMemoryFacts: () -> Unit,
@@ -125,6 +121,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     var formatMenuExpanded by remember { mutableStateOf(false) }
+    var voiceLangMenuExpanded by remember { mutableStateOf(false) }
     var showApiKey by remember { mutableStateOf(false) }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -513,18 +510,89 @@ fun SettingsScreen(
                                 modifier = Modifier.testTag("fast_thinking_switch")
                             )
                         }
-                    }
-                }
 
-                item {
-                    OnDeviceVoiceSection(
-                        selectedTier = config.voiceModelTier,
-                        downloadState = voiceModelState,
-                        onTierSelected = onVoiceModelTierChange,
-                        onDownloadClick = onDownloadVoiceModel,
-                        onCancelDownload = onCancelVoiceModelDownload,
-                        onDeleteModel = onDeleteVoiceModel
-                    )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = stringResource(R.string.settings_voice_language_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = InkPrimary
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_voice_language_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        ExposedDropdownMenuBox(
+                            expanded = voiceLangMenuExpanded,
+                            onExpandedChange = { voiceLangMenuExpanded = it }
+                        ) {
+                            OutlinedTextField(
+                                value = config.voiceLanguage.label,
+                                onValueChange = {},
+                                readOnly = true,
+                                singleLine = true,
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Language,
+                                        contentDescription = null,
+                                        tint = BrandBlue,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                trailingIcon = {
+                                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = voiceLangMenuExpanded)
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = studioFieldColors(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                                    .testTag("voice_language_dropdown")
+                            )
+                            ExposedDropdownMenu(
+                                expanded = voiceLangMenuExpanded,
+                                onDismissRequest = { voiceLangMenuExpanded = false },
+                                modifier = Modifier.heightIn(max = 320.dp)
+                            ) {
+                                VoiceLanguageMode.entries.forEach { mode ->
+                                    val isSelected = mode == config.voiceLanguage
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = mode.label,
+                                                color = if (isSelected) BrandBlue else InkPrimary
+                                            )
+                                        },
+                                        trailingIcon = {
+                                            if (isSelected) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Check,
+                                                    contentDescription = null,
+                                                    tint = BrandBlue,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            } else if (mode.languageTag.isNotEmpty()) {
+                                                Text(
+                                                    text = mode.languageTag,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        },
+                                        onClick = {
+                                            onVoiceLanguageChange(mode)
+                                            voiceLangMenuExpanded = false
+                                        },
+                                        contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("voice_lang_${mode.name.lowercase()}")
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
 
                 item {

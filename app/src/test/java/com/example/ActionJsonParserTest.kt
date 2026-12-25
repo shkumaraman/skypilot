@@ -185,79 +185,85 @@ class ActionJsonParserTest {
     }
 
     @Test
-    fun vadFrameAnalysisAndThresholds() {
-        val silence = ShortArray(320) { 0 }
-        val silenceStats = com.example.voice.SpeechInputController.analyzeFrame(silence, silence.size)
-        assertEquals(0, silenceStats.maxAbs)
-        assertEquals(0.0, silenceStats.rms, 0.001)
-
-        val speech = ShortArray(320) { idx -> if (idx % 2 == 0) 950 else -950 }
-        val speechStats = com.example.voice.SpeechInputController.analyzeFrame(speech, speech.size)
-        assertEquals(950, speechStats.maxAbs)
-        assertEquals(950.0, speechStats.rms, 0.1)
-
-        val lowThreshold = com.example.voice.SpeechInputController.computeVadThreshold(35.0)
-        val highThreshold = com.example.voice.SpeechInputController.computeVadThreshold(500.0)
-        assertEquals(220.0, lowThreshold, 0.1)
-        assertEquals(880.0, highThreshold, 0.1)
-        assertTrue(speechStats.rms > lowThreshold)
-        assertTrue(speechStats.rms > highThreshold)
-    }
-
-    @Test
-    fun onDeviceSanitizerAndSpeechSegmenter() {
+    fun googleVoiceTypingLanguageAndBackoffHelpers() {
         assertEquals(
-            "Open YouTube",
-            com.example.voice.OnDeviceVoiceSanitizer.sanitizeTranscript("[Music] Open YouTube ♪", 1400L)
+            "en-IN",
+            com.example.voice.SpeechInputController.resolveLanguageTag(
+                com.example.model.VoiceLanguageMode.AUTO,
+                "en-US"
+            )
         )
         assertEquals(
-            "",
-            com.example.voice.OnDeviceVoiceSanitizer.sanitizeTranscript("[BLANK_AUDIO]", 500L)
+            "hi-IN",
+            com.example.voice.SpeechInputController.resolveLanguageTag(
+                com.example.model.VoiceLanguageMode.AUTO,
+                "hi-IN"
+            )
         )
         assertEquals(
-            "",
-            com.example.voice.OnDeviceVoiceSanitizer.sanitizeTranscript("Thank you.", 450L)
+            "es-ES",
+            com.example.voice.SpeechInputController.resolveLanguageTag(
+                com.example.model.VoiceLanguageMode.AUTO,
+                "es-ES"
+            )
         )
         assertEquals(
-            "Thank you.",
-            com.example.voice.OnDeviceVoiceSanitizer.sanitizeTranscript("Thank you.", 1400L)
+            "en-IN",
+            com.example.voice.SpeechInputController.resolveLanguageTag(
+                com.example.model.VoiceLanguageMode.ENGLISH,
+                "hi-IN"
+            )
         )
-
-        val segmenter = com.example.voice.SpeechSegmenter(
-            sampleRateHz = 16_000,
-            frameSamples = 320,
-            preRollFrames = 4,
-            speechConfirmFrames = 3,
-            silenceEndFrames = 5
+        assertEquals(
+            "hi-IN",
+            com.example.voice.SpeechInputController.resolveLanguageTag(
+                com.example.model.VoiceLanguageMode.HINDI,
+                "en-US"
+            )
         )
-        val quiet = ShortArray(320) { 20 }
-        // Voice-like 16kHz sine/alternating wave around ~700Hz (ZCR ~0.09, inside speech range)
-        val voice = ShortArray(320) { idx -> if ((idx / 11) % 2 == 0) 900 else -900 }
-
-        repeat(8) { assertNull(segmenter.acceptFrame(quiet, quiet.size)) }
-        // Single transient click should not trigger capture
-        assertNull(segmenter.acceptFrame(voice, voice.size))
-        assertNull(segmenter.acceptFrame(quiet, quiet.size))
-        assertTrue(!segmenter.isSpeaking)
-
-        // Sustained speech triggers capture and emits utterance on trailing silence
-        repeat(18) { assertNull(segmenter.acceptFrame(voice, voice.size)) }
-        assertTrue(segmenter.isSpeaking)
-
-        var emitted: FloatArray? = null
-        repeat(8) {
-            if (emitted == null) emitted = segmenter.acceptFrame(quiet, quiet.size)
+        val nonAutoModes = com.example.model.VoiceLanguageMode.entries.filter {
+            it != com.example.model.VoiceLanguageMode.AUTO
         }
-        assertNotNull(emitted)
-        assertTrue(emitted!!.size >= 16_000 * 280 / 1000)
+        assertEquals(23, nonAutoModes.size)
+        val tags = nonAutoModes.map { it.languageTag }
+        assertEquals(tags.size, tags.toSet().size)
+        nonAutoModes.forEach { mode ->
+            assertTrue("${mode.name} should use -IN tag", mode.languageTag.endsWith("-IN"))
+            assertEquals(
+                mode.languageTag,
+                com.example.voice.SpeechInputController.resolveLanguageTag(mode, "en-US")
+            )
+        }
+
+        assertTrue(com.example.voice.SpeechInputController.isTransientSilenceError(android.speech.SpeechRecognizer.ERROR_NO_MATCH))
+        assertTrue(com.example.voice.SpeechInputController.isTransientSilenceError(android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT))
+        assertTrue(!com.example.voice.SpeechInputController.isTransientSilenceError(android.speech.SpeechRecognizer.ERROR_NETWORK))
+
+        val firstSilenceDelay = com.example.voice.SpeechInputController.computeRestartDelayMs(
+            android.speech.SpeechRecognizer.ERROR_NO_MATCH,
+            consecutiveSilenceCount = 1
+        )
+        val repeatedSilenceDelay = com.example.voice.SpeechInputController.computeRestartDelayMs(
+            android.speech.SpeechRecognizer.ERROR_NO_MATCH,
+            consecutiveSilenceCount = 4
+        )
+        val cappedSilenceDelay = com.example.voice.SpeechInputController.computeRestartDelayMs(
+            android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
+            consecutiveSilenceCount = 20
+        )
+        val networkDelay = com.example.voice.SpeechInputController.computeRestartDelayMs(
+            android.speech.SpeechRecognizer.ERROR_NETWORK,
+            consecutiveSilenceCount = 1
+        )
+        assertEquals(750L, firstSilenceDelay)
+        assertTrue(repeatedSilenceDelay > firstSilenceDelay)
+        assertEquals(2200L, cappedSilenceDelay)
+        assertEquals(2500L, networkDelay)
 
         val cfg = com.example.model.AgentConfig(apiKey = "k-voice", isVerified = true)
         assertEquals(
             cfg.credentialSignature(),
-            cfg.copy(
-                voiceModelTier = com.example.model.VoiceModelTier.WHISPER_TINY,
-                voiceLanguage = com.example.model.VoiceLanguageMode.ENGLISH
-            ).credentialSignature()
+            cfg.copy(voiceLanguage = com.example.model.VoiceLanguageMode.HINDI).credentialSignature()
         )
     }
 
@@ -388,12 +394,6 @@ class ActionJsonParserTest {
 
         val cam = (ActionJsonParser.parse("""{"action":"open_camera","mode":"selfie"}""", 1080, 2400) as ParseResult.Success).action as AgentAction.OpenCamera
         assertEquals("selfie", cam.mode)
-
-        // Ensure voice tiers have clean labels without fake MB estimates
-        com.example.model.VoiceModelTier.entries.forEach { tier ->
-            assertTrue(!tier.label.contains("MB"))
-            assertTrue(!tier.label.contains("~"))
-        }
     }
 
     @Test
@@ -502,16 +502,11 @@ class ActionJsonParserTest {
     }
 
     @Test
-    fun updatesGeminiPresetAndMusicVadThreshold() {
+    fun updatesGeminiPresetModels() {
         val gemini = com.example.model.EndpointPreset.ALL.first { it.id == "gemini" }
         val openRouter = com.example.model.EndpointPreset.ALL.first { it.id == "openrouter" }
         assertEquals("gemini-3.5-flash-lite", gemini.modelName)
         assertEquals("google/gemini-3.5-flash-lite", openRouter.modelName)
-
-        val quietThresh = com.example.voice.SpeechSegmenter.computeSpeechThreshold(95.0, isMusicActive = false)
-        val musicThresh = com.example.voice.SpeechSegmenter.computeSpeechThreshold(95.0, isMusicActive = true)
-        assertTrue(musicThresh > quietThresh)
-        assertTrue(musicThresh >= 360.0)
     }
 
     @Test

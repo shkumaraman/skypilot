@@ -16,48 +16,34 @@ enum class AppTab {
     SETTINGS
 }
 
-enum class VoiceModelTier(
-    val id: String,
-    val label: String,
-    val subtitle: String,
-    val encoderFileName: String,
-    val decoderFileName: String,
-    val tokensFileName: String,
-    val encoderUrl: String,
-    val decoderUrl: String,
-    val tokensUrl: String
-) {
-    WHISPER_BASE(
-        id = "whisper-base-int8",
-        label = "Accurate",
-        subtitle = "Best Hinglish & multilingual accuracy",
-        encoderFileName = "base-encoder.int8.onnx",
-        decoderFileName = "base-decoder.int8.onnx",
-        tokensFileName = "base-tokens.txt",
-        encoderUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base/resolve/main/base-encoder.int8.onnx",
-        decoderUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base/resolve/main/base-decoder.int8.onnx",
-        tokensUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base/resolve/main/base-tokens.txt"
-    ),
-    WHISPER_TINY(
-        id = "whisper-tiny-int8",
-        label = "Fast",
-        subtitle = "Sub-second response, lighter model",
-        encoderFileName = "tiny-encoder.int8.onnx",
-        decoderFileName = "tiny-decoder.int8.onnx",
-        tokensFileName = "tiny-tokens.txt",
-        encoderUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny/resolve/main/tiny-encoder.int8.onnx",
-        decoderUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny/resolve/main/tiny-decoder.int8.onnx",
-        tokensUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny/resolve/main/tiny-tokens.txt"
-    )
-}
-
 enum class VoiceLanguageMode(
     val label: String,
-    val whisperCode: String
+    val languageTag: String
 ) {
-    AUTO("Auto (EN / HI)", ""),
-    ENGLISH("English / Roman", "en"),
-    HINDI("Hindi", "hi")
+    AUTO("Auto (Device)", ""),
+    ENGLISH("English (India) / Hinglish", "en-IN"),
+    HINDI("Hindi — हिन्दी", "hi-IN"),
+    ASSAMESE("Assamese — অসমীয়া", "as-IN"),
+    BENGALI("Bengali — বাংলা", "bn-IN"),
+    BODO("Bodo — बर’", "brx-IN"),
+    DOGRI("Dogri — डोगरी", "doi-IN"),
+    GUJARATI("Gujarati — ગુજરાતી", "gu-IN"),
+    KANNADA("Kannada — ಕನ್ನಡ", "kn-IN"),
+    KASHMIRI("Kashmiri — कॉशुर", "ks-IN"),
+    KONKANI("Konkani — कोंकणी", "kok-IN"),
+    MAITHILI("Maithili — मैथिली", "mai-IN"),
+    MALAYALAM("Malayalam — മലയാളം", "ml-IN"),
+    MANIPURI("Manipuri — ꯃꯩꯇꯩꯂꯣꯟ", "mni-IN"),
+    MARATHI("Marathi — मराठी", "mr-IN"),
+    NEPALI("Nepali — नेपाली", "ne-IN"),
+    ODIA("Odia — ଓଡ଼ିଆ", "or-IN"),
+    PUNJABI("Punjabi — ਪੰਜਾਬੀ", "pa-IN"),
+    SANSKRIT("Sanskrit — संस्कृतम्", "sa-IN"),
+    SANTALI("Santali — ᱥᱟᱱᱛᱟᱲᱤ", "sat-IN"),
+    SINDHI("Sindhi — سنڌي", "sd-IN"),
+    TAMIL("Tamil — தமிழ்", "ta-IN"),
+    TELUGU("Telugu — తెలుగు", "te-IN"),
+    URDU("Urdu — اردو", "ur-IN")
 }
 
 data class EndpointPreset(
@@ -139,7 +125,6 @@ data class AgentConfig(
     val lastVerifiedSignature: String = "",
     val memoryProfile: UserMemoryProfile = UserMemoryProfile(),
     val spokenRepliesEnabled: Boolean = true,
-    val voiceModelTier: VoiceModelTier = VoiceModelTier.WHISPER_BASE,
     val voiceLanguage: VoiceLanguageMode = VoiceLanguageMode.AUTO,
     val fastThinkingEnabled: Boolean = true
 ) {

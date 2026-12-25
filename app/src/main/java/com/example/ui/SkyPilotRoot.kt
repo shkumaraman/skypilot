@@ -86,7 +86,6 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
     val isListening by viewModel.isListening.collectAsStateWithLifecycle()
     val isMicReady by viewModel.isMicReady.collectAsStateWithLifecycle()
     val isSpeakingTts by viewModel.isSpeakingTts.collectAsStateWithLifecycle()
-    val voiceModelState by viewModel.voiceModelState.collectAsStateWithLifecycle()
     val micLevel by viewModel.micLevel.collectAsStateWithLifecycle()
     val partialSpeech by viewModel.partialSpeech.collectAsStateWithLifecycle()
     val speechError by viewModel.speechError.collectAsStateWithLifecycle()
@@ -258,9 +257,6 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
                             micLevel = micLevel,
                             partialSpeech = partialSpeech,
                             speechError = speechError,
-                            voiceModelState = voiceModelState,
-                            onDownloadVoiceModel = viewModel::downloadOnDeviceVoiceModel,
-                            onCancelVoiceModelDownload = viewModel::cancelVoiceModelDownload,
                             onCommandChange = viewModel::updateCommandInput,
                             onQuickPrompt = viewModel::applyQuickPrompt,
                             onStartOrSubmit = {
@@ -332,7 +328,6 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
                         AppTab.SETTINGS -> SettingsScreen(
                             config = draftConfig,
                             testState = testState,
-                            voiceModelState = voiceModelState,
                             onApplyPreset = viewModel::applyPreset,
                             onFormatChange = viewModel::updateProviderFormat,
                             onBaseUrlChange = viewModel::updateBaseUrl,
@@ -343,10 +338,7 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
                             onHandsFreeMicChange = viewModel::updateHandsFreeMic,
                             onSpokenRepliesChange = viewModel::updateSpokenRepliesEnabled,
                             onFastThinkingChange = viewModel::updateFastThinkingEnabled,
-                            onVoiceModelTierChange = viewModel::updateVoiceModelTier,
-                            onDownloadVoiceModel = viewModel::downloadOnDeviceVoiceModel,
-                            onCancelVoiceModelDownload = viewModel::cancelVoiceModelDownload,
-                            onDeleteVoiceModel = viewModel::deleteOnDeviceVoiceModel,
+                            onVoiceLanguageChange = viewModel::updateVoiceLanguage,
                             onCustomInstructionsChange = viewModel::updateCustomInstructions,
                             onRemoveMemoryFactAt = viewModel::removeMemoryFactAt,
                             onClearMemoryFacts = viewModel::clearMemoryFacts,

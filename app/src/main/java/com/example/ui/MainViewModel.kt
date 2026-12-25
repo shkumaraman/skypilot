@@ -23,10 +23,9 @@ import com.example.model.PermissionSnapshot
 import com.example.model.ProviderFormat
 import com.example.model.StepLogEntry
 import com.example.model.UserMemoryProfile
-import com.example.model.VoiceModelTier
+import com.example.model.VoiceLanguageMode
 import com.example.network.TestConnectionResult
 import com.example.notifications.SkyPilotNotificationListenerService
-import com.example.voice.VoiceModelDownloadState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -71,8 +70,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val isListening: StateFlow<Boolean> = app.speechController.isListening
     val isMicReady: StateFlow<Boolean> = app.speechController.isReady
     val isSpeakingTts: StateFlow<Boolean> = app.voiceSpeaker.isSpeaking
-    val usingOnDeviceStt: StateFlow<Boolean> = app.speechController.usingOnDeviceStt
-    val voiceModelState: StateFlow<VoiceModelDownloadState> = app.voiceModelManager.state
     val micLevel: StateFlow<Float> = app.speechController.micLevel
     val partialSpeech: StateFlow<String> = app.speechController.partialText
     val speechError: StateFlow<String?> = app.speechController.error
@@ -201,22 +198,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         app.updateStoredConfig(updated)
     }
 
-    fun updateVoiceModelTier(tier: VoiceModelTier) {
-        _draftConfig.update { it.copy(voiceModelTier = tier) }
-        val updated = app.configState.value.copy(voiceModelTier = tier)
+    fun updateVoiceLanguage(language: VoiceLanguageMode) {
+        _draftConfig.update { it.copy(voiceLanguage = language) }
+        val updated = app.configState.value.copy(voiceLanguage = language)
         app.updateStoredConfig(updated)
-    }
-
-    fun downloadOnDeviceVoiceModel() {
-        app.voiceModelManager.startDownload(app.configState.value.voiceModelTier)
-    }
-
-    fun cancelVoiceModelDownload() {
-        app.voiceModelManager.cancelDownload()
-    }
-
-    fun deleteOnDeviceVoiceModel() {
-        app.voiceModelManager.deleteModel(app.configState.value.voiceModelTier)
     }
 
     fun updateCustomInstructions(instructions: String) =

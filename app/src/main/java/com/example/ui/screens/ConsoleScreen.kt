@@ -88,11 +88,9 @@ import com.example.model.PerceptionMode
 import com.example.model.PermissionSnapshot
 import com.example.model.StepLogEntry
 import com.example.model.StepStatus
-import com.example.ui.components.OnDeviceVoiceHomeBanner
 import com.example.ui.components.StatusPulseDot
 import com.example.ui.components.StudioSectionCard
 import com.example.ui.components.TelemetryPill
-import com.example.voice.VoiceModelDownloadState
 import com.example.ui.theme.AmberSoft
 import com.example.ui.theme.BrandAmber
 import com.example.ui.theme.BrandBlue
@@ -121,9 +119,6 @@ fun ConsoleScreen(
     micLevel: Float,
     partialSpeech: String,
     speechError: String?,
-    voiceModelState: VoiceModelDownloadState,
-    onDownloadVoiceModel: () -> Unit,
-    onCancelVoiceModelDownload: () -> Unit,
     onCommandChange: (String) -> Unit,
     onQuickPrompt: (String) -> Unit,
     onStartOrSubmit: () -> Unit,
@@ -198,18 +193,6 @@ fun ConsoleScreen(
                         container = CrimsonSoft,
                         tag = "banner_open_setup",
                         onClick = onOpenSetup
-                    )
-                }
-            }
-
-            if (voiceModelState !is VoiceModelDownloadState.Ready) {
-                item {
-                    OnDeviceVoiceHomeBanner(
-                        selectedTier = config.voiceModelTier,
-                        downloadState = voiceModelState,
-                        onDownloadClick = onDownloadVoiceModel,
-                        onCancelDownload = onCancelVoiceModelDownload,
-                        onOpenSettings = onOpenSettings
                     )
                 }
             }
