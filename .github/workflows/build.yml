@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-debug-apk:
+  build-debug:
     runs-on: ubuntu-latest
     timeout-minutes: 25
 
