@@ -194,8 +194,11 @@ class AgentLoopController(
             overlayManager.hide()
         }
         if (resetPhase) {
+            val wasActive = _phase.value.isActive
             setPhase(AgentPhase.Idle, _currentStep.value, configProvider().maxSteps)
-            appendLog(_currentStep.value, "STOP", "Session stopped", StepStatus.SKIPPED)
+            if (wasActive) {
+                appendLog(_currentStep.value, "STOP", "Session stopped", StepStatus.SKIPPED)
+            }
         }
     }
 
@@ -241,16 +244,14 @@ class AgentLoopController(
                     }
                 }
 
-                val frame = if (liveConfig.perceptionMode == PerceptionMode.LIVE_FRAME) {
-                    if (ScreenCaptureService.isCapturing.value) {
-                        ScreenCaptureService.latestFrameBase64.value
-                    } else {
-                        if (!loggedMissingFrame) {
-                            loggedMissingFrame = true
-                            appendLog(step, "INFO", "Live Frame not enabled; using UI Tree", StepStatus.SKIPPED)
-                        }
-                        null
+                val frame = if (ScreenCaptureService.isCapturing.value) {
+                    ScreenCaptureService.latestFrameBase64.value
+                } else if (liveConfig.perceptionMode == PerceptionMode.LIVE_FRAME) {
+                    if (!loggedMissingFrame) {
+                        loggedMissingFrame = true
+                        appendLog(step, "INFO", "Screen Cast is off; using UI Tree", StepStatus.SKIPPED)
                     }
+                    null
                 } else {
                     null
                 }

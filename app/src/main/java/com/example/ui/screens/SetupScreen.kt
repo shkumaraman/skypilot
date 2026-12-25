@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ScreenShare
 import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.BrightnessMedium
@@ -77,8 +76,6 @@ fun SetupScreen(
     onOpenNotificationListenerSettings: () -> Unit,
     onOpenWriteSettings: () -> Unit,
     onOpenDndPolicySettings: () -> Unit,
-    onStartMediaProjection: () -> Unit,
-    onStopMediaProjection: () -> Unit,
     onOpenAppInfo: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -262,29 +259,6 @@ fun SetupScreen(
                         actionLabel = stringResource(R.string.setup_action_open),
                         tag = "setup_dnd_button",
                         onAction = onOpenDndPolicySettings
-                    )
-                }
-
-                item {
-                    ChecklistCard(
-                        icon = Icons.AutoMirrored.Filled.ScreenShare,
-                        title = stringResource(R.string.setup_projection_title),
-                        description = stringResource(R.string.setup_projection_desc),
-                        isGranted = permissions.mediaProjectionReady,
-                        isOptional = true,
-                        actionLabel = if (permissions.mediaProjectionReady) {
-                            stringResource(R.string.console_stop)
-                        } else {
-                            stringResource(R.string.setup_action_enable_capture)
-                        },
-                        tag = "setup_projection_button",
-                        onAction = {
-                            if (permissions.mediaProjectionReady) {
-                                onStopMediaProjection()
-                            } else {
-                                onStartMediaProjection()
-                            }
-                        }
                     )
                 }
 

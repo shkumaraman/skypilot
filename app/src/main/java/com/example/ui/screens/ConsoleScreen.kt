@@ -29,12 +29,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ScreenShare
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.StopScreenShare
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Pause
@@ -43,7 +46,6 @@ import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
-import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledIconButton
@@ -125,7 +127,7 @@ fun ConsoleScreen(
     onCommandChange: (String) -> Unit,
     onQuickPrompt: (String) -> Unit,
     onStartOrSubmit: () -> Unit,
-    onHideOrb: () -> Unit,
+    onToggleScreenCast: () -> Unit,
     onMicClick: () -> Unit,
     onClearSpeechError: () -> Unit,
     onTogglePause: () -> Unit,
@@ -138,6 +140,12 @@ fun ConsoleScreen(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isCasting = permissions.mediaProjectionReady
+    val isAnythingRunning = phase.isActive ||
+        isOrbVisible ||
+        isCasting ||
+        isListening ||
+        isSpeakingTts
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
@@ -155,7 +163,16 @@ fun ConsoleScreen(
                     phase = phase,
                     currentStep = currentStep,
                     isOrbVisible = isOrbVisible,
-                    onHideOrb = onHideOrb
+                    isCasting = isCasting
+                )
+            }
+
+            item {
+                HomeQuickControlsRow(
+                    isCasting = isCasting,
+                    memoryCount = config.memoryProfile.summaryCount(),
+                    onToggleScreenCast = onToggleScreenCast,
+                    onOpenMemorySettings = onOpenSettings
                 )
             }
 
@@ -201,8 +218,6 @@ fun ConsoleScreen(
                 item {
                     AskUserQuestionCard(
                         question = phase.question,
-                        isListening = isListening,
-                        onSpeakClick = onMicClick,
                         onCancel = onQuestionCancel
                     )
                 }
@@ -248,19 +263,14 @@ fun ConsoleScreen(
                     micLevel = micLevel,
                     partialSpeech = partialSpeech,
                     speechError = speechError,
-                    isAnyStoppable = phase.isActive ||
-                        isListening ||
-                        isSpeakingTts ||
-                        isOrbVisible ||
-                        permissions.mediaProjectionReady,
+                    isAnythingRunning = isAnythingRunning,
                     onCommandChange = onCommandChange,
                     onQuickPrompt = onQuickPrompt,
                     onSubmit = onStartOrSubmit,
                     onMicClick = onMicClick,
                     onClearSpeechError = onClearSpeechError,
                     onTogglePause = onTogglePause,
-                    onStop = onStop,
-                    onOpenSettings = onOpenSettings
+                    onStop = onStop
                 )
             }
 
@@ -284,7 +294,7 @@ private fun ConsoleHeaderRow(
     phase: AgentPhase,
     currentStep: Int,
     isOrbVisible: Boolean,
-    onHideOrb: () -> Unit
+    isCasting: Boolean
 ) {
     val (statusLabel, accentColor, bgColor, pulsing) = when {
         phase is AgentPhase.Thinking -> Quad("THINKING", BrandBlue, BrandBlueSoft, true)
@@ -294,6 +304,7 @@ private fun ConsoleHeaderRow(
         phase is AgentPhase.AwaitingConfirm -> Quad("CONFIRM", SignalAmber, AmberSoft, true)
         phase is AgentPhase.Completed -> Quad("DONE", MintEmerald, EmeraldSoft, false)
         phase is AgentPhase.Error -> Quad("ERROR", CoralCrimson, CrimsonSoft, false)
+        isCasting -> Quad("CASTING", MintEmerald, EmeraldSoft, true)
         isOrbVisible -> Quad("ON SCREEN", MintEmerald, EmeraldSoft, true)
         else -> Quad("READY", MaterialTheme.colorScheme.onSurfaceVariant, MaterialTheme.colorScheme.surfaceVariant, false)
     }
@@ -338,7 +349,7 @@ private fun ConsoleHeaderRow(
                     )
                     Text(
                         text = buildString {
-                            append(if (config.perceptionMode == PerceptionMode.UI_TREE) "UI Tree" else "Live Frame")
+                            append(if (isCasting || config.perceptionMode == PerceptionMode.LIVE_FRAME) "Live Frame" else "UI Tree")
                             append(" · S$currentStep/${config.maxSteps}")
                         },
                         style = MaterialTheme.typography.labelSmall,
@@ -348,41 +359,23 @@ private fun ConsoleHeaderRow(
                 }
             }
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = bgColor,
+                border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f))
             ) {
-                if (isOrbVisible) {
-                    IconButton(
-                        onClick = onHideOrb,
-                        modifier = Modifier.testTag("hide_floating_icon_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.VisibilityOff,
-                            contentDescription = stringResource(R.string.console_hide_orb),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = bgColor,
-                    border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f))
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        StatusPulseDot(color = accentColor, isPulsing = pulsing)
-                        Text(
-                            text = statusLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = accentColor,
-                            maxLines = 1
-                        )
-                    }
+                    StatusPulseDot(color = accentColor, isPulsing = pulsing)
+                    Text(
+                        text = statusLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = accentColor,
+                        maxLines = 1
+                    )
                 }
             }
         }
@@ -401,6 +394,103 @@ private fun ConsoleHeaderRow(
     }
 }
 
+@Composable
+private fun HomeQuickControlsRow(
+    isCasting: Boolean,
+    memoryCount: Int,
+    onToggleScreenCast: () -> Unit,
+    onOpenMemorySettings: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            onClick = onToggleScreenCast,
+            shape = RoundedCornerShape(12.dp),
+            color = if (isCasting) EmeraldSoft else MaterialTheme.colorScheme.surface,
+            border = BorderStroke(
+                1.dp,
+                if (isCasting) MintEmerald.copy(alpha = 0.65f)
+                else MaterialTheme.colorScheme.outlineVariant
+            ),
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .testTag("home_screen_cast_button")
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+            ) {
+                if (isCasting) {
+                    StatusPulseDot(color = MintEmerald, isPulsing = true)
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.StopScreenShare,
+                        contentDescription = stringResource(R.string.console_cast_stop_desc),
+                        tint = MintEmerald,
+                        modifier = Modifier.size(18.dp)
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ScreenShare,
+                        contentDescription = stringResource(R.string.console_cast_start),
+                        tint = BrandBlue,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Text(
+                    text = stringResource(
+                        if (isCasting) R.string.console_cast_active
+                        else R.string.console_cast_start
+                    ),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (isCasting) MintEmerald else InkPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        Surface(
+            onClick = onOpenMemorySettings,
+            shape = RoundedCornerShape(12.dp),
+            color = BrandBlueSoft,
+            border = BorderStroke(1.dp, BrandBlue.copy(alpha = 0.35f)),
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .testTag("open_memory_settings_chip")
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Psychology,
+                    contentDescription = null,
+                    tint = BrandBlue,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = if (memoryCount > 0) {
+                        stringResource(R.string.console_memory_chip_active, memoryCount)
+                    } else {
+                        stringResource(R.string.console_memory_chip_empty)
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    color = BrandBlue,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CommandInputCard(
@@ -414,15 +504,14 @@ private fun CommandInputCard(
     micLevel: Float,
     partialSpeech: String,
     speechError: String?,
-    isAnyStoppable: Boolean,
+    isAnythingRunning: Boolean,
     onCommandChange: (String) -> Unit,
     onQuickPrompt: (String) -> Unit,
     onSubmit: () -> Unit,
     onMicClick: () -> Unit,
     onClearSpeechError: () -> Unit,
     onTogglePause: () -> Unit,
-    onStop: () -> Unit,
-    onOpenSettings: () -> Unit
+    onStop: () -> Unit
 ) {
     val isActive = phase.isActive
     val isAwaitingAnswer = phase is AgentPhase.AwaitingAnswer
@@ -588,37 +677,6 @@ private fun CommandInputCard(
                             .testTag("quick_prompt_$idx")
                     )
                 }
-                val memCount = config.memoryProfile.summaryCount()
-                SuggestionChip(
-                    onClick = onOpenSettings,
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Default.Psychology,
-                            contentDescription = null,
-                            tint = BrandBlue,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    },
-                    label = {
-                        Text(
-                            text = if (memCount > 0) {
-                                stringResource(R.string.console_memory_chip_active, memCount)
-                            } else {
-                                stringResource(R.string.console_memory_chip_empty)
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    colors = SuggestionChipDefaults.suggestionChipColors(
-                        containerColor = BrandBlueSoft,
-                        labelColor = BrandBlue
-                    ),
-                    border = BorderStroke(1.dp, BrandBlue.copy(alpha = 0.35f)),
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("open_memory_settings_chip")
-                )
             }
         }
 
@@ -638,7 +696,7 @@ private fun CommandInputCard(
                     .testTag("mic_button")
             ) {
                 Icon(
-                    imageVector = if (isListening) Icons.Default.Stop else Icons.Default.Mic,
+                    imageVector = if (isListening) Icons.Default.GraphicEq else Icons.Default.Mic,
                     contentDescription = stringResource(
                         if (isListening) R.string.console_mic_stop_desc else R.string.console_mic_desc
                     ),
@@ -656,7 +714,7 @@ private fun CommandInputCard(
                     contentColor = PureWhite
                 ),
                 modifier = Modifier
-                    .weight(1.25f)
+                    .weight(if (isAnythingRunning) 1.25f else 1f)
                     .heightIn(min = 48.dp)
                     .testTag(
                         when {
@@ -685,33 +743,32 @@ private fun CommandInputCard(
                 )
             }
 
-            Button(
-                onClick = onStop,
-                enabled = isAnyStoppable,
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = CoralCrimson,
-                    contentColor = PureWhite,
-                    disabledContainerColor = CrimsonSoft.copy(alpha = 0.7f),
-                    disabledContentColor = CoralCrimson.copy(alpha = 0.55f)
-                ),
-                modifier = Modifier
-                    .weight(0.95f)
-                    .heightIn(min = 48.dp)
-                    .testTag("stop_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Stop,
-                    contentDescription = stringResource(R.string.console_stop_all_desc),
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = stringResource(R.string.console_stop),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+            if (isAnythingRunning) {
+                Button(
+                    onClick = onStop,
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CoralCrimson,
+                        contentColor = PureWhite
+                    ),
+                    modifier = Modifier
+                        .weight(0.95f)
+                        .heightIn(min = 48.dp)
+                        .testTag("stop_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Stop,
+                        contentDescription = stringResource(R.string.console_stop_all_desc),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(R.string.console_stop),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
 
@@ -747,8 +804,6 @@ private fun CommandInputCard(
 @Composable
 private fun AskUserQuestionCard(
     question: String,
-    isListening: Boolean,
-    onSpeakClick: () -> Unit,
     onCancel: () -> Unit
 ) {
     StudioSectionCard(
@@ -756,66 +811,47 @@ private fun AskUserQuestionCard(
         containerColor = BrandBlueSoft.copy(alpha = 0.65f)
     ) {
         Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Icon(
-                imageVector = Icons.Default.HelpOutline,
-                contentDescription = null,
-                tint = BrandBlue,
-                modifier = Modifier.size(20.dp)
-            )
-            Text(
-                text = stringResource(R.string.overlay_question_title),
-                style = MaterialTheme.typography.titleSmall,
-                color = BrandBlue
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.HelpOutline,
+                    contentDescription = null,
+                    tint = BrandBlue,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = stringResource(R.string.overlay_question_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = BrandBlue
+                )
+            }
+            OutlinedButton(
+                onClick = onCancel,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, CoralCrimson),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("console_question_cancel")
+            ) {
+                Text(text = stringResource(R.string.overlay_cancel), color = CoralCrimson)
+            }
         }
         Text(
             text = question,
             style = MaterialTheme.typography.bodyMedium,
             color = InkPrimary
         )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            OutlinedButton(
-                onClick = onCancel,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, CoralCrimson),
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .testTag("console_question_cancel")
-            ) {
-                Text(text = stringResource(R.string.overlay_cancel), color = CoralCrimson)
-            }
-            Button(
-                onClick = onSpeakClick,
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isListening) BrandAmber else BrandBlue,
-                    contentColor = PureWhite
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .testTag("console_question_speak")
-            ) {
-                Icon(
-                    imageVector = if (isListening) Icons.Default.Stop else Icons.Default.Mic,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = stringResource(
-                        if (isListening) R.string.console_stop else R.string.overlay_speak_reply
-                    )
-                )
-            }
-        }
+        Text(
+            text = stringResource(R.string.console_question_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 

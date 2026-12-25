@@ -360,11 +360,17 @@ class SkyPilotApp : Application() {
     }
 
     fun stopAll() {
+        val hadMic = speechController.isListening.value || speechController.continuousMode.value
+        val hadTts = voiceSpeaker.isSpeaking.value
+        val hadAgent = agentController.phase.value.isActive
+        val hadOrb = overlayManager.isOrbVisible.value
+        val hadCast = ScreenCaptureService.isCapturing.value
+
         _userMutedMic.value = true
-        voiceSpeaker.stop()
-        speechController.disableContinuousListening()
-        agentController.stop(hideOrb = true)
-        ScreenCaptureService.stop(this)
+        if (hadTts) voiceSpeaker.stop()
+        if (hadMic) speechController.disableContinuousListening()
+        if (hadAgent || hadOrb) agentController.stop(hideOrb = hadOrb)
+        if (hadCast) ScreenCaptureService.stop(this)
     }
 
     fun hideFloatingPilot() {

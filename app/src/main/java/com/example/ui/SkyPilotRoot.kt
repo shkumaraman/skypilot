@@ -278,7 +278,14 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
                                     }
                                 }
                             },
-                            onHideOrb = viewModel::hideFloatingOrb,
+                            onToggleScreenCast = {
+                                if (permissions.mediaProjectionReady) {
+                                    viewModel.stopMediaProjection()
+                                } else {
+                                    val manager = context.getSystemService(MediaProjectionManager::class.java)
+                                    projectionLauncher.launch(manager.createScreenCaptureIntent())
+                                }
+                            },
                             onMicClick = {
                                 if (permissions.micGranted) {
                                     viewModel.toggleMic()
@@ -319,11 +326,6 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
                             onOpenNotificationListenerSettings = { openNotificationListenerSettings(context) },
                             onOpenWriteSettings = { openWriteSettings(context) },
                             onOpenDndPolicySettings = { openDndPolicySettings(context) },
-                            onStartMediaProjection = {
-                                val manager = context.getSystemService(MediaProjectionManager::class.java)
-                                projectionLauncher.launch(manager.createScreenCaptureIntent())
-                            },
-                            onStopMediaProjection = viewModel::stopMediaProjection,
                             onOpenAppInfo = { openAppInfo(context) }
                         )
 

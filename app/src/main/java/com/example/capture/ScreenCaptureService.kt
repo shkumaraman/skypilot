@@ -348,14 +348,14 @@ class ScreenCaptureService : Service() {
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, ScreenCaptureService::class.java).apply {
-                action = ACTION_STOP
-            }
+            val wasRunning = _isCapturing.value
+            _isCapturing.value = false
+            _latestFrameBase64.value = null
+            if (!wasRunning) return
+            val intent = Intent(context, ScreenCaptureService::class.java)
             try {
-                context.startService(intent)
+                context.stopService(intent)
             } catch (_: Exception) {
-                _isCapturing.value = false
-                _latestFrameBase64.value = null
             }
         }
     }

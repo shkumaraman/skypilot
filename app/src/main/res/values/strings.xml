@@ -19,6 +19,10 @@
     <string name="console_resume">Resume</string>
     <string name="console_redirect">Redirect</string>
     <string name="console_reply">Reply</string>
+    <string name="console_question_hint">Reply below using mic or text.</string>
+    <string name="console_cast_start">Screen Cast</string>
+    <string name="console_cast_active">Casting</string>
+    <string name="console_cast_stop_desc">Stop screen cast</string>
     <string name="console_mic_desc">Speak command</string>
     <string name="console_mic_stop_desc">Stop listening</string>
     <string name="console_mic_starting">Starting mic…</string>
