@@ -19,7 +19,6 @@
     <string name="console_resume">Resume</string>
     <string name="console_redirect">Redirect</string>
     <string name="console_reply">Reply</string>
-    <string name="console_question_hint">Reply below using mic or text.</string>
     <string name="console_cast_start">Screen Cast</string>
     <string name="console_cast_active">Casting</string>
     <string name="console_cast_stop_desc">Stop screen cast</string>
@@ -52,8 +51,8 @@
     <string name="voice_status_speaking">Speaking…</string>
     <string name="settings_spoken_replies_title">Spoken Replies</string>
     <string name="settings_spoken_replies_desc">Replies by voice in your language.</string>
-    <string name="settings_fast_thinking_title">Fast Mode (Low Thinking)</string>
-    <string name="settings_fast_thinking_desc">Reduces overthinking on Gemini models for quicker responses.</string>
+    <string name="settings_fast_thinking_title">Fast Mode</string>
+    <string name="settings_fast_thinking_desc">Reduces reasoning delay on supported models for quicker responses.</string>
     <string name="settings_voice_language_title">Voice Typing Language</string>
     <string name="settings_voice_language_desc">Select Auto or any Indian language for Google voice typing.</string>
     <string name="settings_test_and_save">Test &amp; Save</string>
@@ -119,7 +118,6 @@
     <string name="overlay_cancel">Cancel</string>
     <string name="overlay_confirm_title">Confirm Action</string>
     <string name="overlay_question_title">Question</string>
-    <string name="overlay_speak_reply">Speak</string>
     <string name="overlay_pause">Pause</string>
     <string name="overlay_resume">Resume</string>
     <string name="overlay_stop">Stop</string>

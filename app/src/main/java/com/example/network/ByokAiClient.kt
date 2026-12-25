@@ -101,13 +101,30 @@ class ByokAiClient(
         }
     }
 
+    internal fun buildOpenAiReasoningParams(baseUrl: String, modelName: String): Map<String, Any>? {
+        val url = baseUrl.trim().lowercase()
+        val m = modelName.trim().lowercase().removePrefix("models/")
+        if (url.contains("openrouter.ai")) {
+            return mapOf("reasoning" to mapOf("effort" to "low"))
+        }
+        val isReasoningModel = OPENAI_REASONING_MODEL_REGEX.containsMatchIn(m) ||
+            REASONING_MODEL_MARKERS.any { m.contains(it) }
+        return if (isReasoningModel) {
+            mapOf("reasoning_effort" to "low")
+        } else {
+            null
+        }
+    }
+
     internal fun buildOpenAiBody(
         modelName: String,
         systemPrompt: String,
         userPrompt: String,
         imageBase64Jpeg: String?,
         maxTokens: Int,
-        includeJsonMode: Boolean
+        includeJsonMode: Boolean,
+        baseUrl: String = "",
+        includeFastReasoning: Boolean = false
     ): String {
         val userContent: Any = if (!imageBase64Jpeg.isNullOrBlank()) {
             listOf(
@@ -119,6 +136,11 @@ class ByokAiClient(
             )
         } else {
             userPrompt
+        }
+        val reasoningParams = if (includeFastReasoning) {
+            buildOpenAiReasoningParams(baseUrl, modelName)
+        } else {
+            null
         }
         val payload = buildMap<String, Any> {
             put("model", modelName.trim())
@@ -133,6 +155,9 @@ class ByokAiClient(
             )
             if (includeJsonMode) {
                 put("response_format", mapOf("type" to "json_object"))
+            }
+            if (reasoningParams != null) {
+                putAll(reasoningParams)
             }
         }
         return mapAdapter.toJson(payload)
@@ -219,6 +244,7 @@ class ByokAiClient(
                         imageBase64Jpeg,
                         maxTokens,
                         includeJsonMode = true,
+                        includeFastReasoning = config.fastThinkingEnabled,
                         started = started
                     )
                     ProviderFormat.GEMINI_NATIVE -> executeGemini(
@@ -320,6 +346,7 @@ class ByokAiClient(
         imageBase64Jpeg: String?,
         maxTokens: Int,
         includeJsonMode: Boolean,
+        includeFastReasoning: Boolean,
         started: Long
     ): AttemptOutcome {
         val url = buildOpenAiUrl(config.baseUrl)
@@ -329,7 +356,9 @@ class ByokAiClient(
             userPrompt = userPrompt,
             imageBase64Jpeg = imageBase64Jpeg,
             maxTokens = maxTokens,
-            includeJsonMode = includeJsonMode
+            includeJsonMode = includeJsonMode,
+            baseUrl = config.baseUrl,
+            includeFastReasoning = includeFastReasoning
         )
         val requestBuilder = Request.Builder()
             .url(url)
@@ -341,14 +370,36 @@ class ByokAiClient(
         val (code, raw) = executeCancellable(requestBuilder.build())
         val elapsed = System.currentTimeMillis() - started
         if (code !in 200..299) {
+            if ((code == 400 || code == 422) && includeFastReasoning &&
+                buildOpenAiReasoningParams(config.baseUrl, config.modelName) != null &&
+                (raw.contains("reasoning", ignoreCase = true) ||
+                    raw.contains("thinking", ignoreCase = true) ||
+                    raw.contains("effort", ignoreCase = true) ||
+                    raw.contains("unknown", ignoreCase = true) ||
+                    raw.contains("unsupported", ignoreCase = true) ||
+                    raw.contains("extra", ignoreCase = true) ||
+                    raw.contains("invalid", ignoreCase = true))
+            ) {
+                return executeOpenAi(
+                    config = config,
+                    systemPrompt = systemPrompt,
+                    userPrompt = userPrompt,
+                    imageBase64Jpeg = imageBase64Jpeg,
+                    maxTokens = maxTokens,
+                    includeJsonMode = includeJsonMode,
+                    includeFastReasoning = false,
+                    started = started
+                )
+            }
             if (code == 400 && includeJsonMode && raw.contains("response_format", ignoreCase = true)) {
                 return executeOpenAi(
-                    config,
-                    systemPrompt,
-                    userPrompt,
-                    imageBase64Jpeg,
-                    maxTokens,
+                    config = config,
+                    systemPrompt = systemPrompt,
+                    userPrompt = userPrompt,
+                    imageBase64Jpeg = imageBase64Jpeg,
+                    maxTokens = maxTokens,
                     includeJsonMode = false,
+                    includeFastReasoning = includeFastReasoning,
                     started = started
                 )
             }
@@ -499,5 +550,25 @@ class ByokAiClient(
     companion object {
         internal const val DEFAULT_ACTION_MAX_TOKENS = 4096
         private val TRANSIENT_HTTP_CODES = setOf(429, 502, 503, 504)
+        private val OPENAI_REASONING_MODEL_REGEX = Regex("""(?:^|[/_:-])(o1|o3|o4)(?:$|[/_:-])""")
+        private val REASONING_MODEL_MARKERS = listOf(
+            "gpt-5",
+            "gemini-2.5",
+            "gemini-3",
+            "deepseek-r1",
+            "deepseek-reasoner",
+            "qwen3",
+            "qwen4",
+            "qwq",
+            "thinking",
+            "reason",
+            "grok-3",
+            "grok-4",
+            "claude-3-7",
+            "claude-3.7",
+            "claude-4",
+            "sonnet-4",
+            "opus-4"
+        )
     }
 }

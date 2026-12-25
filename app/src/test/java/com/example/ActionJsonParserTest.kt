@@ -800,5 +800,68 @@ class ActionJsonParserTest {
         val res = fallbackClient.requestAction(cfg, "sys", "usr", null)
         assertTrue(res is com.example.network.AiResponse.Success)
         assertEquals(2, calls)
+
+        // OpenRouter uses unified reasoning.effort
+        assertEquals(
+            mapOf("reasoning" to mapOf("effort" to "low")),
+            client.buildOpenAiReasoningParams("https://openrouter.ai/api/v1", "google/gemini-3.5-flash-lite")
+        )
+        val openRouterBody = client.buildOpenAiBody(
+            modelName = "qwen/qwen3-vl-235b",
+            systemPrompt = "sys",
+            userPrompt = "usr",
+            imageBase64Jpeg = null,
+            maxTokens = 4096,
+            includeJsonMode = true,
+            baseUrl = "https://openrouter.ai/api/v1",
+            includeFastReasoning = true
+        )
+        assertTrue(openRouterBody.contains("\"reasoning\":{\"effort\":\"low\"}"))
+
+        // OpenAI-compatible reasoning models use reasoning_effort
+        assertEquals(
+            mapOf("reasoning_effort" to "low"),
+            client.buildOpenAiReasoningParams("https://api.openai.com/v1", "o3-mini")
+        )
+        assertEquals(
+            mapOf("reasoning_effort" to "low"),
+            client.buildOpenAiReasoningParams("https://integrate.api.nvidia.com/v1", "qwen/qwen4-35b-a3b")
+        )
+        assertNull(client.buildOpenAiReasoningParams("https://api.openai.com/v1", "gpt-4o"))
+
+        // Verify graceful fallback when an OpenAI-compatible model rejects reasoning_effort with HTTP 400
+        var openAiCalls = 0
+        val openAiFallbackInterceptor = okhttp3.Interceptor { chain ->
+            openAiCalls += 1
+            val req = chain.request()
+            if (openAiCalls == 1) {
+                okhttp3.Response.Builder()
+                    .request(req)
+                    .protocol(okhttp3.Protocol.HTTP_1_1)
+                    .code(400)
+                    .message("Bad Request")
+                    .body("""{"error":{"message":"Unsupported parameter: reasoning_effort"}}""".toResponseBody())
+                    .build()
+            } else {
+                okhttp3.Response.Builder()
+                    .request(req)
+                    .protocol(okhttp3.Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("""{"choices":[{"message":{"content":"{\"action\":\"done\",\"summary\":\"OK\"}"}}]}""".toResponseBody())
+                    .build()
+            }
+        }
+        val openAiFallbackClient = ByokAiClient(okhttp3.OkHttpClient.Builder().addInterceptor(openAiFallbackInterceptor).build())
+        val openAiCfg = com.example.model.AgentConfig(
+            providerFormat = com.example.model.ProviderFormat.OPENAI_COMPATIBLE,
+            baseUrl = "https://integrate.api.nvidia.com/v1",
+            apiKey = "test-key",
+            modelName = "qwen/qwen4-35b-a3b",
+            fastThinkingEnabled = true
+        )
+        val openAiRes = openAiFallbackClient.requestAction(openAiCfg, "sys", "usr", null)
+        assertTrue(openAiRes is com.example.network.AiResponse.Success)
+        assertEquals(2, openAiCalls)
     }
 }

@@ -129,7 +129,6 @@ fun ConsoleScreen(
     onStop: () -> Unit,
     onConfirmApprove: () -> Unit,
     onConfirmCancel: () -> Unit,
-    onQuestionCancel: () -> Unit,
     onClearLogs: () -> Unit,
     onOpenSetup: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -199,10 +198,7 @@ fun ConsoleScreen(
 
             if (phase is AgentPhase.AwaitingAnswer) {
                 item {
-                    AskUserQuestionCard(
-                        question = phase.question,
-                        onCancel = onQuestionCancel
-                    )
+                    AskUserQuestionCard(question = phase.question)
                 }
             } else if (phase is AgentPhase.AwaitingConfirm) {
                 item {
@@ -786,54 +782,32 @@ private fun CommandInputCard(
 
 @Composable
 private fun AskUserQuestionCard(
-    question: String,
-    onCancel: () -> Unit
+    question: String
 ) {
     StudioSectionCard(
         borderColor = BrandBlue,
         containerColor = BrandBlueSoft.copy(alpha = 0.65f)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.HelpOutline,
-                    contentDescription = null,
-                    tint = BrandBlue,
-                    modifier = Modifier.size(20.dp)
-                )
-                Text(
-                    text = stringResource(R.string.overlay_question_title),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = BrandBlue
-                )
-            }
-            OutlinedButton(
-                onClick = onCancel,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, CoralCrimson),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("console_question_cancel")
-            ) {
-                Text(text = stringResource(R.string.overlay_cancel), color = CoralCrimson)
-            }
+            Icon(
+                imageVector = Icons.Default.HelpOutline,
+                contentDescription = null,
+                tint = BrandBlue,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = stringResource(R.string.overlay_question_title),
+                style = MaterialTheme.typography.titleSmall,
+                color = BrandBlue
+            )
         }
         Text(
             text = question,
             style = MaterialTheme.typography.bodyMedium,
             color = InkPrimary
-        )
-        Text(
-            text = stringResource(R.string.console_question_hint),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }

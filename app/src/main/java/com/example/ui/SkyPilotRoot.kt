@@ -294,7 +294,6 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
                             onStop = viewModel::stopAgent,
                             onConfirmApprove = { viewModel.resolveConfirm(true) },
                             onConfirmCancel = { viewModel.resolveConfirm(false) },
-                            onQuestionCancel = viewModel::cancelQuestion,
                             onClearLogs = viewModel::clearLogs,
                             onOpenSetup = { viewModel.selectTab(AppTab.SETUP) },
                             onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) }

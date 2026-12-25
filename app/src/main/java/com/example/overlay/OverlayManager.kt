@@ -57,6 +57,7 @@ class OverlayManager(
     private var confirmCardBg: GradientDrawable? = null
     private var confirmTitleView: TextView? = null
     private var confirmReasonView: TextView? = null
+    private var confirmActionsRow: LinearLayout? = null
     private var confirmApproveView: TextView? = null
     private var currentPhase: AgentPhase = AgentPhase.Idle
     private var currentStep: Int = 0
@@ -250,7 +251,9 @@ class OverlayManager(
                 confirmTitleView?.text = context.getString(R.string.overlay_confirm_title)
                 confirmTitleView?.setTextColor(AMBER_DARK)
                 confirmReasonView?.text = phase.reason
+                confirmReasonView?.setPadding(0, dp(4), 0, dp(8))
                 confirmApproveView?.text = context.getString(R.string.overlay_approve)
+                confirmActionsRow?.visibility = View.VISIBLE
                 confirmCard?.visibility = View.VISIBLE
             }
             is AgentPhase.AwaitingAnswer -> {
@@ -258,7 +261,8 @@ class OverlayManager(
                 confirmTitleView?.text = context.getString(R.string.overlay_question_title)
                 confirmTitleView?.setTextColor(BLUE)
                 confirmReasonView?.text = phase.question
-                confirmApproveView?.text = context.getString(R.string.overlay_speak_reply)
+                confirmReasonView?.setPadding(0, dp(4), 0, dp(4))
+                confirmActionsRow?.visibility = View.GONE
                 confirmCard?.visibility = View.VISIBLE
             }
             else -> {
@@ -518,6 +522,7 @@ class OverlayManager(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
         }
+        confirmActionsRow = row
 
         val cancel = TextView(context).apply {
             text = context.getString(R.string.overlay_cancel)
@@ -583,6 +588,7 @@ class OverlayManager(
         confirmCardBg = null
         confirmTitleView = null
         confirmReasonView = null
+        confirmActionsRow = null
         confirmApproveView = null
         attached = false
         _isOrbVisible.value = false
