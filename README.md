@@ -1,6 +1,22 @@
-# SkyPilot
+<p align="center">
+  <img src="app/src/main/res/drawable/skypilot_logo.png" alt="SkyPilot Logo" width="112" />
+</p>
 
-Android BYOK phone-use agent (`com.ska.skypilot`, namespace `com.example`). Zero backend.
+<h1 align="center">SkyPilot</h1>
+
+<p align="center">
+  <strong>Zero-backend BYOK Android phone-use agent</strong><br />
+  Offline IndicConformer INT8 (22 Indian languages + English) · OpenAI &amp; Gemini REST · Keystore AES-256-GCM
+</p>
+
+<p align="center">
+  <img alt="Platform" src="https://img.shields.io/badge/Android-7.0%2B%20(API%2024--37)-0284C7?style=flat-square&logo=android&logoColor=white" />
+  <img alt="Package" src="https://img.shields.io/badge/Package-com.ska.skypilot-14181F?style=flat-square" />
+  <img alt="UI" src="https://img.shields.io/badge/UI-Jetpack%20Compose%20M3-0369A1?style=flat-square" />
+  <img alt="Backend" src="https://img.shields.io/badge/Backend-Zero%20Server%20(BYOK)-059669?style=flat-square" />
+</p>
+
+---
 
 ## Requirements & Build
 
