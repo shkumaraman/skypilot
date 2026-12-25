@@ -2,6 +2,7 @@ package com.example.network
 
 import com.example.model.ActionHistoryEntry
 import com.example.model.CanvasBounds
+import com.example.model.PerceptionMode
 import com.example.model.ScreenNode
 import com.example.model.UserMemoryProfile
 import com.squareup.moshi.Moshi
@@ -78,6 +79,32 @@ object PromptBuilder {
         if (goalNeedsVision(goal)) return true
         if (isVisualApp(foregroundPackage)) return true
         return false
+    }
+
+    enum class VisionCaptureSource {
+        NONE,
+        SCREEN_CAST_LIVE,
+        ON_DEMAND_CAST,
+        ON_DEMAND_ACCESSIBILITY
+    }
+
+    fun resolveVisionCaptureSource(
+        perceptionMode: PerceptionMode,
+        isScreenCasting: Boolean,
+        needVision: Boolean
+    ): VisionCaptureSource {
+        return when (perceptionMode) {
+            PerceptionMode.LIVE_FRAME -> when {
+                isScreenCasting -> VisionCaptureSource.SCREEN_CAST_LIVE
+                needVision -> VisionCaptureSource.ON_DEMAND_ACCESSIBILITY
+                else -> VisionCaptureSource.NONE
+            }
+            PerceptionMode.UI_TREE -> when {
+                !needVision -> VisionCaptureSource.NONE
+                isScreenCasting -> VisionCaptureSource.ON_DEMAND_CAST
+                else -> VisionCaptureSource.ON_DEMAND_ACCESSIBILITY
+            }
+        }
     }
 
     fun buildSystemPrompt(

@@ -19,6 +19,7 @@ class OverlayAnnotationView(context: Context) : View(context) {
 
     private val density = context.resources.displayMetrics.density
     private val visuals = mutableListOf<OverlayVisual>()
+    private val screenOrigin = IntArray(2)
 
     private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -79,6 +80,15 @@ class OverlayAnnotationView(context: Context) : View(context) {
         val iterator = visuals.iterator()
         var needsNextFrame = false
 
+        getLocationOnScreen(screenOrigin)
+        val offsetX = screenOrigin[0].toFloat()
+        val offsetY = screenOrigin[1].toFloat()
+
+        canvas.save()
+        if (offsetX != 0f || offsetY != 0f) {
+            canvas.translate(-offsetX, -offsetY)
+        }
+
         while (iterator.hasNext()) {
             val visual = iterator.next()
             val age = now - visual.createdAtMs
@@ -94,9 +104,11 @@ class OverlayAnnotationView(context: Context) : View(context) {
                 is OverlayVisual.PinchRing -> drawPinchRing(canvas, visual, progress)
                 is OverlayVisual.DrawTrail -> drawFreehandTrail(canvas, visual, progress)
                 is OverlayVisual.SwipeTrail -> drawSwipeTrail(canvas, visual, progress)
-                is OverlayVisual.GuideMarker -> drawGuideMarker(canvas, visual, progress)
+                is OverlayVisual.GuideMarker -> drawGuideMarker(canvas, visual, progress, offsetX, offsetY)
             }
         }
+
+        canvas.restore()
 
         if (needsNextFrame) {
             postInvalidateOnAnimation()
@@ -105,32 +117,41 @@ class OverlayAnnotationView(context: Context) : View(context) {
 
     private fun drawTapRing(canvas: Canvas, visual: OverlayVisual.TapRing, progress: Float) {
         val alpha = ((1f - progress) * 255).toInt().coerceIn(0, 255)
-        val baseRadius = (if (visual.isLongPress) 24f else 18f) * density
-        val maxRadius = (if (visual.isLongPress) 76f else 56f) * density
+        val (baseRadius, maxRadius) = tapRingRadiiPx(visual.isLongPress, density)
         val r1 = baseRadius + (maxRadius - baseRadius) * progress
-        val r2 = baseRadius * 0.55f + (maxRadius * 0.65f) * progress
+        val r2 = baseRadius * 0.55f + (maxRadius * 0.62f) * progress
+        val tint = if (visual.isLongPress) AMBER else BRAND_BLUE
 
-        fillGlowPaint.color = if (visual.isLongPress) AMBER else BRAND_BLUE
+        fillGlowPaint.color = tint
         fillGlowPaint.alpha = (alpha * 0.22f).toInt()
-        canvas.drawCircle(visual.x, visual.y, r1 * 0.62f, fillGlowPaint)
+        canvas.drawCircle(visual.x, visual.y, r1 * 0.58f, fillGlowPaint)
 
-        ringPaint.color = if (visual.isLongPress) AMBER else BRAND_BLUE
-        ringPaint.strokeWidth = 3f * density
+        // Pinpoint center dot at the exact tap coordinate
+        fillGlowPaint.alpha = alpha
+        canvas.drawCircle(visual.x, visual.y, 3.2f * density, fillGlowPaint)
+
+        ringPaint.color = tint
+        ringPaint.strokeWidth = 2.2f * density
         ringPaint.alpha = alpha
         canvas.drawCircle(visual.x, visual.y, r1, ringPaint)
 
-        ringPaint.strokeWidth = 2f * density
-        ringPaint.alpha = (alpha * 0.8f).toInt()
+        ringPaint.strokeWidth = 1.4f * density
+        ringPaint.alpha = (alpha * 0.78f).toInt()
         canvas.drawCircle(visual.x, visual.y, r2, ringPaint)
     }
 
     private fun drawDoubleTapRing(canvas: Canvas, visual: OverlayVisual.DoubleTapRing, progress: Float) {
         val alpha = ((1f - progress) * 255).toInt().coerceIn(0, 255)
-        val r1 = 16f * density + 58f * density * progress
+        val r1 = 8f * density + 24f * density * progress
         val p2 = (progress - 0.18f).coerceIn(0f, 1f)
-        val r2 = 14f * density + 48f * density * p2
+        val r2 = 6f * density + 18f * density * p2
+
+        fillGlowPaint.color = AMBER
+        fillGlowPaint.alpha = alpha
+        canvas.drawCircle(visual.x, visual.y, 3.2f * density, fillGlowPaint)
+
         ringPaint.color = AMBER
-        ringPaint.strokeWidth = 3f * density
+        ringPaint.strokeWidth = 2.2f * density
         ringPaint.alpha = alpha
         canvas.drawCircle(visual.x, visual.y, r1, ringPaint)
         if (p2 > 0f) {
@@ -155,20 +176,20 @@ class OverlayAnnotationView(context: Context) : View(context) {
 
         swipePaint.shader = null
         swipePaint.color = BRAND_BLUE
-        swipePaint.strokeWidth = 3f * density
+        swipePaint.strokeWidth = 2.8f * density
         swipePaint.alpha = (alpha * 0.75f).toInt()
         canvas.drawLine(p1x, p1y, p2x, p2y, swipePaint)
 
         fillGlowPaint.color = BRAND_BLUE
         fillGlowPaint.alpha = alpha
-        canvas.drawCircle(p1x, p1y, 8f * density, fillGlowPaint)
-        canvas.drawCircle(p2x, p2y, 8f * density, fillGlowPaint)
+        canvas.drawCircle(p1x, p1y, 5f * density, fillGlowPaint)
+        canvas.drawCircle(p2x, p2y, 5f * density, fillGlowPaint)
 
         ringPaint.color = AMBER
-        ringPaint.strokeWidth = 2.2f * density
+        ringPaint.strokeWidth = 2f * density
         ringPaint.alpha = alpha
-        canvas.drawCircle(p1x, p1y, 16f * density, ringPaint)
-        canvas.drawCircle(p2x, p2y, 16f * density, ringPaint)
+        canvas.drawCircle(p1x, p1y, 11f * density, ringPaint)
+        canvas.drawCircle(p2x, p2y, 11f * density, ringPaint)
     }
 
     private fun drawFreehandTrail(canvas: Canvas, visual: OverlayVisual.DrawTrail, progress: Float) {
@@ -225,51 +246,65 @@ class OverlayAnnotationView(context: Context) : View(context) {
         drawArrowHead(canvas, visual.x1, visual.y1, curX, curY, 13f * density, BRAND_BLUE, alpha)
     }
 
-    private fun drawGuideMarker(canvas: Canvas, visual: OverlayVisual.GuideMarker, progress: Float) {
+    private fun drawGuideMarker(
+        canvas: Canvas,
+        visual: OverlayVisual.GuideMarker,
+        progress: Float,
+        offsetX: Float,
+        offsetY: Float
+    ) {
         val fadeIn = (progress / 0.12f).coerceIn(0f, 1f)
         val fadeOut = ((1f - progress) / 0.22f).coerceIn(0f, 1f)
         val alpha = (fadeIn * fadeOut * 255).toInt().coerceIn(0, 255)
         val pulse = 1f + 0.08f * sin(progress * 18f)
 
         ringPaint.color = COBALT
-        ringPaint.strokeWidth = 3.5f * density
+        ringPaint.strokeWidth = 2.8f * density
         ringPaint.alpha = alpha
 
         when (visual.shape) {
             AnnotationShape.CIRCLE, AnnotationShape.RING -> {
-                val radius = 34f * density * pulse
+                val radius = 24f * density * pulse
                 fillGlowPaint.color = COBALT
                 fillGlowPaint.alpha = (alpha * 0.18f).toInt()
                 canvas.drawCircle(visual.x, visual.y, radius, fillGlowPaint)
                 canvas.drawCircle(visual.x, visual.y, radius, ringPaint)
                 if (visual.shape == AnnotationShape.RING) {
-                    ringPaint.strokeWidth = 1.6f * density
-                    canvas.drawCircle(visual.x, visual.y, radius * 1.32f, ringPaint)
+                    ringPaint.strokeWidth = 1.5f * density
+                    canvas.drawCircle(visual.x, visual.y, radius * 1.3f, ringPaint)
                 }
             }
             AnnotationShape.ARROW -> {
-                val startX = (visual.x - 58f * density).coerceAtLeast(16f * density)
-                val startY = (visual.y - 68f * density).coerceAtLeast(16f * density)
+                val startX = (visual.x - 52f * density).coerceAtLeast(offsetX + 16f * density)
+                val startY = (visual.y - 60f * density).coerceAtLeast(offsetY + 16f * density)
                 swipePaint.shader = null
                 swipePaint.color = BRAND_BLUE
-                swipePaint.strokeWidth = 4f * density
+                swipePaint.strokeWidth = 3.6f * density
                 swipePaint.alpha = alpha
                 canvas.drawLine(startX, startY, visual.x, visual.y, swipePaint)
-                drawArrowHead(canvas, startX, startY, visual.x, visual.y, 15f * density, BRAND_BLUE, alpha)
+                drawArrowHead(canvas, startX, startY, visual.x, visual.y, 14f * density, BRAND_BLUE, alpha)
             }
             AnnotationShape.LABEL -> {
                 fillGlowPaint.color = BRAND_BLUE
                 fillGlowPaint.alpha = alpha
-                canvas.drawCircle(visual.x, visual.y, 6f * density, fillGlowPaint)
+                canvas.drawCircle(visual.x, visual.y, 5f * density, fillGlowPaint)
             }
         }
 
         if (visual.label.isNotBlank()) {
-            drawLabelPill(canvas, visual.x, visual.y - 52f * density, visual.label, alpha)
+            drawLabelPill(canvas, visual.x, visual.y - 44f * density, visual.label, alpha, offsetX, offsetY)
         }
     }
 
-    private fun drawLabelPill(canvas: Canvas, cx: Float, cy: Float, text: String, alpha: Int) {
+    private fun drawLabelPill(
+        canvas: Canvas,
+        cx: Float,
+        cy: Float,
+        text: String,
+        alpha: Int,
+        offsetX: Float,
+        offsetY: Float
+    ) {
         val padH = 12f * density
         val padV = 7f * density
         val textW = labelTextPaint.measureText(text)
@@ -277,8 +312,12 @@ class OverlayAnnotationView(context: Context) : View(context) {
         val textH = fm.descent - fm.ascent
         val pillW = textW + padH * 2f
         val pillH = textH + padV * 2f
-        val left = (cx - pillW / 2f).coerceIn(12f * density, (width - pillW - 12f * density).coerceAtLeast(12f * density))
-        val top = cy.coerceIn(28f * density, (height - pillH - 28f * density).coerceAtLeast(28f * density))
+        val minLeft = offsetX + 12f * density
+        val maxLeft = (offsetX + width - pillW - 12f * density).coerceAtLeast(minLeft)
+        val minTop = offsetY + 28f * density
+        val maxTop = (offsetY + height - pillH - 28f * density).coerceAtLeast(minTop)
+        val left = (cx - pillW / 2f).coerceIn(minLeft, maxLeft)
+        val top = cy.coerceIn(minTop, maxTop)
         val rect = RectF(left, top, left + pillW, top + pillH)
         val corner = pillH / 2f
 
@@ -319,8 +358,21 @@ class OverlayAnnotationView(context: Context) : View(context) {
 
     companion object {
         private const val MAX_VISUALS = 16
-        private val BRAND_BLUE = Color.rgb(2, 132, 199)
-        private val COBALT = Color.rgb(3, 105, 161)
-        private val AMBER = Color.rgb(217, 119, 6)
+        private const val BRAND_BLUE = 0xFF0284C7.toInt()
+        private const val COBALT = 0xFF0369A1.toInt()
+        private const val AMBER = 0xFFD97706.toInt()
+
+        fun tapRingRadiiPx(isLongPress: Boolean, density: Float): Pair<Float, Float> {
+            val baseDp = if (isLongPress) 11f else 8f
+            val maxDp = if (isLongPress) 34f else 24f
+            return (baseDp * density) to (maxDp * density)
+        }
+
+        fun mapScreenToViewPoint(
+            screenX: Float,
+            screenY: Float,
+            windowOriginX: Int,
+            windowOriginY: Int
+        ): Pair<Float, Float> = (screenX - windowOriginX) to (screenY - windowOriginY)
     }
 }

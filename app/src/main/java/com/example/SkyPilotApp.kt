@@ -544,9 +544,14 @@ class SkyPilotApp : Application() {
                 if (ok) "SETTINGS" to "Opened ${cmd.section} settings" else null
             }
             is LocalCommandRouter.LocalCommand.OpenApp -> {
-                val match = DeviceControlHelper.findBestApp(this, cmd.target) ?: return false
-                val ok = service?.openApp(match.packageName) ?: launchPackageDirect(match.packageName)
-                if (ok) "OPEN_APP" to "Opened ${match.label}" else null
+                val match = DeviceControlHelper.findBestApp(this, cmd.target)
+                if (match != null) {
+                    val ok = service?.openApp(match.packageName) ?: launchPackageDirect(match.packageName)
+                    if (ok) "OPEN_APP" to "Opened ${match.label}" else null
+                } else {
+                    val fallbackLabel = DeviceControlHelper.launchKnownAppFallback(this, cmd.target)
+                    if (fallbackLabel != null) "OPEN_APP" to "Opened $fallbackLabel" else null
+                }
             }
             is LocalCommandRouter.LocalCommand.Screenshot -> {
                 if (service?.takeScreenshotAction() == true) "SCREENSHOT" to "Screenshot taken" else null

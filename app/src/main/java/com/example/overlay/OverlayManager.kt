@@ -125,9 +125,9 @@ class OverlayManager(
 
     fun previewOverlay(label: String) {
         if (!canDrawOverlays()) return
-        val metrics = context.resources.displayMetrics
-        val cx = metrics.widthPixels * 0.5f
-        val cy = metrics.heightPixels * 0.42f
+        val (screenW, screenH) = currentScreenSize()
+        val cx = screenW * 0.5f
+        val cy = screenH * 0.42f
         val now = System.currentTimeMillis()
         showVisual(
             OverlayVisual.TapRing(
@@ -284,8 +284,22 @@ class OverlayManager(
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
-        )
-        val view = OverlayAnnotationView(context)
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = 0
+            y = 0
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                fitInsetsTypes = 0
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        val view = OverlayAnnotationView(context).apply {
+            fitsSystemWindows = false
+        }
         windowManager.addView(view, params)
         annotationView = view
     }

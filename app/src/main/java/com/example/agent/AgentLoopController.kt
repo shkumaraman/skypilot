@@ -268,21 +268,24 @@ class AgentLoopController(
                 )
                 requestedVisualNextStep = false
 
-                val frame = if (ScreenCaptureService.isCapturing.value) {
-                    if (needVision) {
-                        ScreenCaptureService.requestFreshFrame()
-                        ScreenCaptureService.latestFrameBase64.value
-                    } else {
-                        null
-                    }
-                } else if (liveConfig.perceptionMode == PerceptionMode.LIVE_FRAME || needVision) {
-                    if (!loggedMissingFrame && liveConfig.perceptionMode == PerceptionMode.LIVE_FRAME) {
-                        loggedMissingFrame = true
-                        appendLog(step, "INFO", "Screen Cast is off; using UI Tree", StepStatus.SKIPPED)
-                    }
-                    null
-                } else {
-                    null
+                val isCasting = ScreenCaptureService.isCapturing.value
+                val captureSource = PromptBuilder.resolveVisionCaptureSource(
+                    perceptionMode = liveConfig.perceptionMode,
+                    isScreenCasting = isCasting,
+                    needVision = needVision
+                )
+                if (!isCasting && liveConfig.perceptionMode == PerceptionMode.LIVE_FRAME && !loggedMissingFrame) {
+                    loggedMissingFrame = true
+                    appendLog(step, "INFO", "Screen Cast is off; using UI Tree + on-demand vision", StepStatus.SKIPPED)
+                }
+
+                val frame = when (captureSource) {
+                    PromptBuilder.VisionCaptureSource.SCREEN_CAST_LIVE,
+                    PromptBuilder.VisionCaptureSource.ON_DEMAND_CAST ->
+                        ScreenCaptureService.captureFreshFrameOrLatest()
+                    PromptBuilder.VisionCaptureSource.ON_DEMAND_ACCESSIBILITY ->
+                        service.captureOnDemandScreenshotBase64()
+                    PromptBuilder.VisionCaptureSource.NONE -> null
                 }
 
                 val bargeInNote = pendingBargeIn
@@ -450,6 +453,9 @@ class AgentLoopController(
                             recoveryHint = "Action ${action.actionName} just repeated (${consecutiveRepeats + 1}x). Check if the goal is already done (if so, return done), use ask_user if you need clarification, or try a different approach."
                         }
                         interruptibleDelay(settleDelayMs(action))
+                        if (liveConfig.perceptionMode == PerceptionMode.LIVE_FRAME && ScreenCaptureService.isCapturing.value) {
+                            ScreenCaptureService.requestFreshFrame()
+                        }
                     }
                 }
             }

@@ -37,15 +37,12 @@ import androidx.compose.material.icons.filled.MarkChatUnread
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.PermissionSnapshot
+import com.example.ui.components.CompactScreenHeader
 import com.example.ui.components.TelemetryPill
 import com.example.ui.theme.AmberSoft
 import com.example.ui.theme.BrandBlue
@@ -86,7 +84,6 @@ private data class PermissionTileData(
     val onSecondaryAction: (() -> Unit)? = null
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SetupScreen(
     permissions: PermissionSnapshot,
@@ -103,12 +100,6 @@ fun SetupScreen(
     onOpenAppInfo: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val coreGranted = listOf(
-        permissions.accessibilityEnabled,
-        permissions.overlayEnabled,
-        permissions.micGranted
-    ).count { it }
-
     val coreTiles = buildList {
         add(
             PermissionTileData(
@@ -211,26 +202,7 @@ fun SetupScreen(
     )
 
     Column(modifier = modifier.fillMaxSize()) {
-        TopAppBar(
-            title = {
-                Text(
-                    text = stringResource(R.string.setup_title),
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = InkPrimary
-                )
-            },
-            actions = {
-                TelemetryPill(
-                    text = "$coreGranted/3 ready",
-                    accent = if (coreGranted == 3) MintEmerald else SignalAmber,
-                    backgroundColor = if (coreGranted == 3) EmeraldSoft else AmberSoft,
-                    modifier = Modifier.padding(end = 12.dp)
-                )
-            },
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.background
-            )
-        )
+        CompactScreenHeader(title = stringResource(R.string.setup_title))
         Box(
             modifier = Modifier
                 .weight(1f)

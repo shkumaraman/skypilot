@@ -12,8 +12,9 @@ enum class PerceptionMode(val label: String) {
 
 enum class AppTab {
     CONSOLE,
-    SETUP,
-    SETTINGS
+    API,
+    SETTINGS,
+    SETUP
 }
 
 enum class VoiceLanguageMode(

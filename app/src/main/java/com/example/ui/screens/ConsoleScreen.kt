@@ -130,6 +130,7 @@ fun ConsoleScreen(
     onConfirmApprove: () -> Unit,
     onConfirmCancel: () -> Unit,
     onClearLogs: () -> Unit,
+    onOpenApi: () -> Unit,
     onOpenSetup: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
@@ -148,8 +149,8 @@ fun ConsoleScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 680.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
                 ConsoleHeaderRow(
@@ -177,8 +178,8 @@ fun ConsoleScreen(
                         body = stringResource(R.string.console_verify_banner_body),
                         accent = SignalAmber,
                         container = AmberSoft,
-                        tag = "banner_open_settings",
-                        onClick = onOpenSettings
+                        tag = "banner_open_api",
+                        onClick = onOpenApi
                     )
                 }
             }
@@ -328,7 +329,11 @@ private fun ConsoleHeaderRow(
                     )
                     Text(
                         text = buildString {
-                            append(if (isCasting || config.perceptionMode == PerceptionMode.LIVE_FRAME) "Live Frame" else "UI Tree")
+                            val modeLabel = when (config.perceptionMode) {
+                                PerceptionMode.LIVE_FRAME -> if (isCasting) "Live Frame" else "Live Frame (Cast off)"
+                                PerceptionMode.UI_TREE -> "UI Tree · On-Demand"
+                            }
+                            append(modeLabel)
                             append(" · S$currentStep/${config.maxSteps}")
                         },
                         style = MaterialTheme.typography.labelSmall,

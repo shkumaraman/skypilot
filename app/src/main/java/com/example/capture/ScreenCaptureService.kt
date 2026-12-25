@@ -27,10 +27,12 @@ import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.IntentCompat
 import com.example.R
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 
 class ScreenCaptureService : Service() {
@@ -150,7 +152,10 @@ class ScreenCaptureService : Service() {
                     if (shouldEncode) {
                         lastCaptureMs = now
                         forceNextFrame = false
-                        encodeFrame(image)?.let { _latestFrameBase64.value = it }
+                        encodeFrame(image)?.let { encoded ->
+                            _latestFrameBase64.value = encoded
+                            frameSeq.incrementAndGet()
+                        }
                     }
                 } catch (_: Exception) {
                 } finally {
@@ -335,6 +340,8 @@ class ScreenCaptureService : Service() {
         @Volatile
         private var forceNextFrame = false
 
+        private val frameSeq = AtomicLong(0L)
+
         private val _isCapturing = MutableStateFlow(false)
         val isCapturing: StateFlow<Boolean> = _isCapturing.asStateFlow()
 
@@ -357,6 +364,18 @@ class ScreenCaptureService : Service() {
             if (_isCapturing.value) {
                 forceNextFrame = true
             }
+        }
+
+        suspend fun captureFreshFrameOrLatest(maxWaitMs: Long = 220L): String? {
+            if (!_isCapturing.value) return null
+            val before = frameSeq.get()
+            forceNextFrame = true
+            var waited = 0L
+            while (waited < maxWaitMs && _isCapturing.value && frameSeq.get() == before) {
+                delay(30L)
+                waited += 30L
+            }
+            return _latestFrameBase64.value
         }
 
         fun start(context: Context, resultCode: Int, data: Intent) {

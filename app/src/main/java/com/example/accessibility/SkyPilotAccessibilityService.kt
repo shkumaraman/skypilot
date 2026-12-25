@@ -6,6 +6,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
 import android.hardware.camera2.CameraCharacteristics
@@ -19,7 +20,9 @@ import android.os.Looper
 import android.provider.AlarmClock
 import android.provider.MediaStore
 import android.provider.Settings
+import android.util.Base64
 import android.util.DisplayMetrics
+import android.view.Display
 import android.view.KeyEvent
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
@@ -30,13 +33,18 @@ import com.example.model.ScreenNode
 import com.example.model.ScreenPoint
 import com.example.model.ScrollDirection
 import com.example.notifications.SkyPilotNotificationListenerService
+import java.io.ByteArrayOutputStream
 import java.net.URLEncoder
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
+import kotlin.math.max
 
 class SkyPilotAccessibilityService : AccessibilityService() {
 
@@ -484,6 +492,76 @@ class SkyPilotAccessibilityService : AccessibilityService() {
         }
     }
 
+    @Volatile
+    private var lastOnDemandScreenshotMs: Long = 0L
+
+    suspend fun captureOnDemandScreenshotBase64(): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        val elapsed = System.currentTimeMillis() - lastOnDemandScreenshotMs
+        if (elapsed in 0 until 1050L) {
+            delay((1050L - elapsed).coerceAtMost(550L))
+        }
+        val softwareBitmap = withTimeoutOrNull(1800L) {
+            suspendCancellableCoroutine<Bitmap?> { continuation ->
+                try {
+                    takeScreenshot(
+                        Display.DEFAULT_DISPLAY,
+                        mainExecutor,
+                        object : TakeScreenshotCallback {
+                            override fun onSuccess(screenshot: ScreenshotResult) {
+                                lastOnDemandScreenshotMs = System.currentTimeMillis()
+                                val hwBuffer = screenshot.hardwareBuffer
+                                var hwBitmap: Bitmap? = null
+                                val copy = try {
+                                    hwBitmap = Bitmap.wrapHardwareBuffer(hwBuffer, screenshot.colorSpace)
+                                    hwBitmap?.copy(Bitmap.Config.ARGB_8888, false)
+                                } catch (_: Exception) {
+                                    null
+                                } finally {
+                                    hwBitmap?.recycle()
+                                    try {
+                                        hwBuffer.close()
+                                    } catch (_: Exception) {
+                                    }
+                                }
+                                if (continuation.isActive) continuation.resume(copy) else copy?.recycle()
+                            }
+
+                            override fun onFailure(errorCode: Int) {
+                                if (continuation.isActive) continuation.resume(null)
+                            }
+                        }
+                    )
+                } catch (_: Exception) {
+                    if (continuation.isActive) continuation.resume(null)
+                }
+            }
+        } ?: return null
+
+        return withContext(Dispatchers.Default) {
+            var scaled: Bitmap? = null
+            try {
+                val maxEdge = max(softwareBitmap.width, softwareBitmap.height)
+                val toCompress = if (maxEdge > ON_DEMAND_MAX_EDGE) {
+                    val scale = ON_DEMAND_MAX_EDGE.toFloat() / maxEdge.toFloat()
+                    val w = (softwareBitmap.width * scale).toInt().coerceAtLeast(160)
+                    val h = (softwareBitmap.height * scale).toInt().coerceAtLeast(160)
+                    Bitmap.createScaledBitmap(softwareBitmap, w, h, true).also { scaled = it }
+                } else {
+                    softwareBitmap
+                }
+                val out = ByteArrayOutputStream()
+                toCompress.compress(Bitmap.CompressFormat.JPEG, ON_DEMAND_JPEG_QUALITY, out)
+                Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+            } catch (_: Exception) {
+                null
+            } finally {
+                scaled?.let { if (it !== softwareBitmap) it.recycle() }
+                softwareBitmap.recycle()
+            }
+        }
+    }
+
     fun lockScreen(): String {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             if (performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)) "screen locked" else "Failed locking screen"
@@ -740,7 +818,10 @@ class SkyPilotAccessibilityService : AccessibilityService() {
             val label = info.loadLabel(pm).toString()
             label.contains(query, ignoreCase = true) ||
                 info.activityInfo.packageName.contains(query, ignoreCase = true)
-        } ?: return false
+        }
+        if (match == null) {
+            return DeviceControlHelper.launchKnownAppFallback(this, query) != null
+        }
         val intent = pm.getLaunchIntentForPackage(match.activityInfo.packageName) ?: return false
         return try {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -1113,6 +1194,9 @@ class SkyPilotAccessibilityService : AccessibilityService() {
     }
 
     companion object {
+        private const val ON_DEMAND_MAX_EDGE = 720
+        private const val ON_DEMAND_JPEG_QUALITY = 78
+
         private val POPUP_CLOSE_LABELS = setOf(
             "close",
             "dismiss",

@@ -11,8 +11,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,7 +26,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -36,24 +33,16 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.NetworkCheck
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -65,8 +54,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -77,17 +64,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.AgentConfig
-import com.example.model.EndpointPreset
 import com.example.model.PerceptionMode
-import com.example.model.ProviderFormat
 import com.example.model.VoiceLanguageMode
-import com.example.ui.ConnectionTestUiState
 import com.example.voice.IndicModelState
+import com.example.ui.components.CompactScreenHeader
 import com.example.ui.components.MemoryProfileSection
 import com.example.ui.components.SegmentedChoiceRow
 import com.example.ui.components.StudioSectionCard
@@ -104,16 +87,10 @@ import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SignalAmber
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     config: AgentConfig,
-    testState: ConnectionTestUiState,
-    onApplyPreset: (EndpointPreset) -> Unit,
-    onFormatChange: (ProviderFormat) -> Unit,
-    onBaseUrlChange: (String) -> Unit,
-    onApiKeyChange: (String) -> Unit,
-    onModelNameChange: (String) -> Unit,
     onPerceptionModeChange: (PerceptionMode) -> Unit,
     onMaxStepsChange: (Int) -> Unit,
     onHandsFreeMicChange: (Boolean) -> Unit,
@@ -127,38 +104,12 @@ fun SettingsScreen(
     onCustomInstructionsChange: (String) -> Unit,
     onRemoveMemoryFactAt: (Int) -> Unit,
     onClearMemoryFacts: () -> Unit,
-    onTestAndSave: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var formatMenuExpanded by remember { mutableStateOf(false) }
     var voiceLangMenuExpanded by remember { mutableStateOf(false) }
-    var showApiKey by remember { mutableStateOf(false) }
 
     Column(modifier = modifier.fillMaxSize()) {
-        TopAppBar(
-            title = {
-                Text(
-                    text = stringResource(R.string.tab_settings),
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = InkPrimary
-                )
-            },
-            actions = {
-                TelemetryPill(
-                    text = if (config.isReadyToRun()) {
-                        stringResource(R.string.settings_verified_badge)
-                    } else {
-                        stringResource(R.string.settings_unverified_badge)
-                    },
-                    accent = if (config.isReadyToRun()) MintEmerald else SignalAmber,
-                    backgroundColor = if (config.isReadyToRun()) EmeraldSoft else AmberSoft,
-                    modifier = Modifier.padding(end = 12.dp)
-                )
-            },
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.background
-            )
-        )
+        CompactScreenHeader(title = stringResource(R.string.tab_settings))
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -169,207 +120,9 @@ fun SettingsScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .widthIn(max = 680.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-
-                item {
-                    StudioSectionCard {
-                        Text(
-                            text = stringResource(R.string.settings_connection_group),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = InkPrimary
-                        )
-                        Text(
-                            text = stringResource(R.string.settings_presets),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            EndpointPreset.ALL.forEach { preset ->
-                                val selected = config.providerFormat == preset.format &&
-                                    config.baseUrl.trim().trimEnd('/') == preset.baseUrl.trimEnd('/')
-                                FilterChip(
-                                    selected = selected,
-                                    onClick = { onApplyPreset(preset) },
-                                    label = { Text(text = preset.label) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = BrandBlueSoft,
-                                        selectedLabelColor = BrandBlue
-                                    ),
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("preset_${preset.id}")
-                                )
-                            }
-                        }
-
-                        Text(
-                            text = stringResource(R.string.settings_provider_format),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        ExposedDropdownMenuBox(
-                            expanded = formatMenuExpanded,
-                            onExpandedChange = { formatMenuExpanded = it }
-                        ) {
-                            OutlinedTextField(
-                                value = config.providerFormat.label,
-                                onValueChange = {},
-                                readOnly = true,
-                                trailingIcon = {
-                                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = formatMenuExpanded)
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                colors = studioFieldColors(),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
-                                    .testTag("provider_format_dropdown")
-                            )
-                            ExposedDropdownMenu(
-                                expanded = formatMenuExpanded,
-                                onDismissRequest = { formatMenuExpanded = false }
-                            ) {
-                                ProviderFormat.entries.forEach { format ->
-                                    DropdownMenuItem(
-                                        text = { Text(text = format.label) },
-                                        onClick = {
-                                            onFormatChange(format)
-                                            formatMenuExpanded = false
-                                        },
-                                        modifier = Modifier.testTag("format_${format.name.lowercase()}")
-                                    )
-                                }
-                            }
-                        }
-
-                        OutlinedTextField(
-                            value = config.baseUrl,
-                            onValueChange = onBaseUrlChange,
-                            label = { Text(text = stringResource(R.string.settings_base_url)) },
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.labelMedium.copy(color = InkPrimary),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = studioFieldColors(),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("base_url_input")
-                        )
-
-                        OutlinedTextField(
-                            value = config.apiKey,
-                            onValueChange = onApiKeyChange,
-                            label = { Text(text = stringResource(R.string.settings_api_key)) },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Default.Key,
-                                    contentDescription = null,
-                                    tint = BrandBlue,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            },
-                            trailingIcon = {
-                                IconButton(
-                                    onClick = { showApiKey = !showApiKey },
-                                    modifier = Modifier.testTag("toggle_api_key_visibility")
-                                ) {
-                                    Icon(
-                                        imageVector = if (showApiKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                        contentDescription = if (showApiKey) "Hide API key" else "Show API key",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            },
-                            visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = studioFieldColors(),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("api_key_input")
-                        )
-
-                        OutlinedTextField(
-                            value = config.modelName,
-                            onValueChange = onModelNameChange,
-                            label = { Text(text = stringResource(R.string.settings_model_name)) },
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.labelMedium.copy(color = InkPrimary),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = studioFieldColors(),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("model_name_input")
-                        )
-
-                        Button(
-                            onClick = onTestAndSave,
-                            enabled = !testState.isTesting,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = BrandBlue,
-                                contentColor = PureWhite
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 50.dp)
-                                .testTag("test_and_save_button")
-                        ) {
-                            if (testState.isTesting) {
-                                CircularProgressIndicator(
-                                    strokeWidth = 2.dp,
-                                    color = PureWhite,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(text = stringResource(R.string.settings_testing))
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Default.NetworkCheck,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(text = stringResource(R.string.settings_test_and_save))
-                            }
-                        }
-
-                        testState.statusMessage?.let { message ->
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (testState.isError) CrimsonSoft else EmeraldSoft,
-                                border = BorderStroke(
-                                    1.dp,
-                                    (if (testState.isError) CoralCrimson else MintEmerald).copy(alpha = 0.5f)
-                                )
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = if (testState.isError) Icons.Default.ErrorOutline else Icons.Default.CheckCircle,
-                                        contentDescription = null,
-                                        tint = if (testState.isError) CoralCrimson else MintEmerald,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text(
-                                        text = message,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = InkPrimary
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
 
                 item {
                     StudioSectionCard {
@@ -378,11 +131,18 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.titleMedium,
                             color = InkPrimary
                         )
-                        Text(
-                            text = stringResource(R.string.settings_perception_title),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = stringResource(R.string.settings_perception_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_perception_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         SegmentedChoiceRow(
                             options = listOf(
                                 PerceptionMode.UI_TREE to stringResource(R.string.settings_perception_tree),

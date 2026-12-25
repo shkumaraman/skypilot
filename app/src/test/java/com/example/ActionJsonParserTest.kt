@@ -1086,4 +1086,213 @@ class ActionJsonParserTest {
         assertEquals(false, router.matchesConfirmDecision("نہیں"))
         assertEquals(false, router.matchesConfirmDecision("வேண்டாம்"))
     }
+
+    @Test
+    fun localShortcutsCoverAllScriptsAndVisionModesAreDistinct() {
+        val router = com.example.agent.LocalCommandRouter
+
+        // YouTube across scripts (bare + open verbs)
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.OpenApp("youtube"), router.match("open youtube"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.OpenApp("youtube"), router.match("youtube"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.OpenApp("youtube"), router.match("यूट्यूब खोलो"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.OpenApp("youtube"), router.match("ইউটিউব খোলো"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.OpenApp("youtube"), router.match("யூடியூப் திற"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.OpenApp("youtube"), router.match("యూట్యూబ్ తెరువు"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.OpenApp("youtube"), router.match("ಯೂಟ್ಯೂಬ್ ತೆರೆ"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.OpenApp("youtube"), router.match("യൂട്യൂബ് തുറക്കൂ"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.OpenApp("youtube"), router.match("ਯੂਟਿਊਬ ਖੋਲ੍ਹੋ"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.OpenApp("youtube"), router.match("યુટ્યુબ ખોલો"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.OpenApp("youtube"), router.match("ୟୁଟ୍ୟୁବ୍ ଖୋଲ"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.OpenApp("youtube"), router.match("یوٹیوب کھولو"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.OpenApp("youtube"), router.match("ꯌꯨꯇ꯭ꯌꯨꯕ"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.OpenApp("youtube"), router.match("ᱤᱭᱩᱴᱤᱭᱩᱵ"))
+
+        // Play Store across scripts
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.OpenApp("play store"), router.match("playstore"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.OpenApp("play store"), router.match("open play store"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.OpenApp("play store"), router.match("प्ले स्टोर खोलो"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.OpenApp("play store"), router.match("প্লে স্টোর খোলো"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.OpenApp("play store"), router.match("பிளே ஸ்டோர் திற"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.OpenApp("play store"), router.match("پلے اسٹور کھولو"))
+
+        // Gmail & Email across scripts
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.OpenApp("gmail"), router.match("gmail"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.OpenApp("gmail"), router.match("जीमेल खोलो"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.OpenApp("gmail"), router.match("জিমেইল খোলো"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.OpenApp("gmail"), router.match("ஜிமெயில் திற"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.OpenApp("email"), router.match("open email"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.OpenApp("email"), router.match("ईमेल खोलो"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.OpenApp("email"), router.match("ای میل کھولو"))
+
+        // Camera across scripts (photo / selfie / video)
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Camera("photo"), router.match("ক্যামেরা খোলো"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Camera("photo"), router.match("ক্যামেরা খুলে দাও"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Camera("photo"), router.match("ক্যামেরা ওপেন করো"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Camera("photo"), router.match("கேமரா திற"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Camera("photo"), router.match("کیمرہ کھولو"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Camera("photo"), router.match("ਕੈਮਰਾ ਖੋਲ੍ਹੋ"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Camera("selfie"), router.match("सेल्फी कैमरा खोलो"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Camera("video"), router.match("वीडियो कैमरा खोलो"))
+
+        // Complex multi-step utterances stay routed to AI
+        assertNull(router.match("open gmail and send email to Rahul"))
+        assertNull(router.match("youtube par song play karo aur volume badhao"))
+
+        // Live Frame vs UI Tree vision capture plan distinction
+        assertEquals(
+            PromptBuilder.VisionCaptureSource.SCREEN_CAST_LIVE,
+            PromptBuilder.resolveVisionCaptureSource(
+                perceptionMode = com.example.model.PerceptionMode.LIVE_FRAME,
+                isScreenCasting = true,
+                needVision = false
+            )
+        )
+        assertEquals(
+            PromptBuilder.VisionCaptureSource.ON_DEMAND_ACCESSIBILITY,
+            PromptBuilder.resolveVisionCaptureSource(
+                perceptionMode = com.example.model.PerceptionMode.LIVE_FRAME,
+                isScreenCasting = false,
+                needVision = true
+            )
+        )
+        assertEquals(
+            PromptBuilder.VisionCaptureSource.NONE,
+            PromptBuilder.resolveVisionCaptureSource(
+                perceptionMode = com.example.model.PerceptionMode.UI_TREE,
+                isScreenCasting = true,
+                needVision = false
+            )
+        )
+        assertEquals(
+            PromptBuilder.VisionCaptureSource.ON_DEMAND_CAST,
+            PromptBuilder.resolveVisionCaptureSource(
+                perceptionMode = com.example.model.PerceptionMode.UI_TREE,
+                isScreenCasting = true,
+                needVision = true
+            )
+        )
+        assertEquals(
+            PromptBuilder.VisionCaptureSource.ON_DEMAND_ACCESSIBILITY,
+            PromptBuilder.resolveVisionCaptureSource(
+                perceptionMode = com.example.model.PerceptionMode.UI_TREE,
+                isScreenCasting = false,
+                needVision = true
+            )
+        )
+    }
+
+    @Test
+    fun allLocalControlsWorkAcross22LanguagesAndRespectGuards() {
+        val router = com.example.agent.LocalCommandRouter
+        val cmd = com.example.agent.LocalCommandRouter.LocalCommand::class
+
+        // Navigation & System controls across scripts
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Back, router.match("पीछे जाओ"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Back, router.match("পিছনে যাও"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Back, router.match("பின்னால் போ"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Back, router.match("వెనక్కి వెళ్ళు"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Back, router.match("मागे जा"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Back, router.match("પાછા જાઓ"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Back, router.match("ਪਿੱਛੇ ਜਾਓ"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Back, router.match("ಹಿಂದಕ್ಕೆ ಹೋಗು"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Back, router.match("തിരികെ പോകൂ"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Back, router.match("ପଛକୁ ଯାଅ"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Back, router.match("پیچھے جاؤ"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Back, router.match("पछाडि जाउ"))
+
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Home, router.match("হোম স্ক্রিন"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Home, router.match("ஹோம் ஸ்கிரீன்"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Home, router.match("హోమ్ స్క్రీన్"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Home, router.match("ہوم اسکرین"))
+
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Recents, router.match("रीसेंट ऐप्स"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Recents, router.match("রিসেন্ট অ্যাপস"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Recents, router.match("రీసెంట్ యాప్స్"))
+
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Screenshot, router.match("স্ক্রিনশট নাও"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Screenshot, router.match("ஸ்கிரீன்ஷாட்"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Screenshot, router.match("സ്ക്രീൻഷോട്ട്"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Screenshot, router.match("اسکرین شاٹ"))
+
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.LockScreen, router.match("ফোন লক"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.LockScreen, router.match("ஸ்கிரீன் லாக்"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.LockScreen, router.match("ഫോൺ ലോക്ക്"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.LockScreen, router.match("فون لاک"))
+
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Notifications, router.match("নোটিফিকেশন দেখাও"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Notifications, router.match("நோட்டிபிகேஷன்"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.QuickSettings, router.match("কুইক সেটিংস"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.QuickSettings, router.match("क्विक सेटिंग्स"))
+
+        // Time & Date across languages
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.CurrentTime, router.match("এখন কটা বাজে?"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.CurrentTime, router.match("மணி என்ன"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.CurrentTime, router.match("సమయం ఎంత"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.CurrentTime, router.match("કેટલા વાગ્યા"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.CurrentTime, router.match("کتنے بجے ہیں"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.CurrentDate, router.match("আজকের তারিখ"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.CurrentDate, router.match("આજની તારીખ"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.CurrentDate, router.match("ഇന്നത്തെ തീയതി"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.CurrentDate, router.match("آج کی تاریخ"))
+
+        // Media controls across languages (including fixed Assamese prev song)
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Media("next"), router.match("পরের গান"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Media("next"), router.match("அடுத்த பாடல்"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Media("previous"), router.match("আগৰ গান"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Media("previous"), router.match("മുൻപത്തെ പാട്ട്"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Media("stop"), router.match("গান থামাও"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Media("stop"), router.match("పాట ఆపు"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Media("play_pause"), router.match("গান চালাও"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Media("play_pause"), router.match("ગાણું ચલાવો"))
+
+        // DND, Speaker, Brightness, Volume, Torch across scripts (and no false 'का' collision)
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Dnd("on"), router.match("সাইলেন্ট মোড অন"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Dnd("off"), router.match("ಡಿಎನ್‌ಡಿ ಆಫ್"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Speaker("on"), router.match("ஸ்பீக்கர் ஆன்"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Speaker("off"), router.match("স্পিকার বন্ধ"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Brightness(delta = "up"), router.match("प्रकाश वाढवा"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Brightness(delta = "down"), router.match("வெளிச்சம் குறை"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Brightness(auto = true), router.match("অটো ব্রাইটনেস"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Volume("up"), router.match("फोन का वॉल्यूम बढ़ाओ"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Volume("down"), router.match("వాల్యూమ్ తగ్గించు"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Torch("on"), router.match("ਟਾਰਚ ਚਾਲੂ"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Torch("off"), router.match("ടോർച്ച് ഓഫാക്കൂ"))
+
+        // Settings subsections across languages
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.SettingsSection("main"), router.match("সেটিংস খোলো"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.SettingsSection("wifi"), router.match("वाईफाई खोलो"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.SettingsSection("bluetooth"), router.match("ব্লুটুথ সেটিং"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.SettingsSection("battery"), router.match("बैटरी सेटिंग"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.SettingsSection("storage"), router.match("સ્ટોરેજ સેટિંગ્સ"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.SettingsSection("accessibility"), router.match("অ্যাক্সেসিবিলিটি সেটিংস"))
+
+        // Multilingual safety guards must still delegate to AI
+        assertNull(router.match("টর্চ জ্বালাও না"))
+        assertNull(router.match("ஃபிளாஷ் வேண்டாம்"))
+        assertNull(router.match("torch on তারপর ক্যামেরা খোলো"))
+        assertNull(router.match("వైఫై ఎలా ఆన్ చేయాలి"))
+        assertNull(router.match("प्रकाश कसे वाढवायचे"))
+        assertTrue(cmd.sealedSubclasses.isNotEmpty())
+    }
+
+    @Test
+    fun overlayTapRingSizeAndScreenOriginOffsetCompensation() {
+        val (tapBase, tapMax) = com.example.overlay.OverlayAnnotationView.tapRingRadiiPx(false, density = 3f)
+        assertEquals(24f, tapBase, 0.01f)
+        assertEquals(72f, tapMax, 0.01f)
+
+        val (longBase, longMax) = com.example.overlay.OverlayAnnotationView.tapRingRadiiPx(true, density = 3f)
+        assertTrue(longBase > tapBase && longMax > tapMax)
+
+        // If OEM window manager shifts overlay down by 96px status bar/cutout height, view draws at y - 96
+        val (vx, vy) = com.example.overlay.OverlayAnnotationView.mapScreenToViewPoint(
+            screenX = 540f,
+            screenY = 600f,
+            windowOriginX = 0,
+            windowOriginY = 96
+        )
+        assertEquals(540f, vx, 0.01f)
+        assertEquals(504f, vy, 0.01f)
+    }
 }
+

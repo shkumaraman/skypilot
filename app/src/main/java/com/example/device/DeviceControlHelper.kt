@@ -23,20 +23,83 @@ object DeviceControlHelper {
 
     private const val CACHE_TTL_MS = 3 * 60 * 1000L
 
-    private val COMMON_ALIASES = mapOf(
-        "yt" to listOf("youtube"),
-        "yt studio" to listOf("studio", "youtube studio"),
-        "gpay" to listOf("google pay", "tez"),
-        "wa" to listOf("whatsapp"),
-        "insta" to listOf("instagram"),
-        "fb" to listOf("facebook"),
-        "tg" to listOf("telegram"),
-        "wp" to listOf("whatsapp"),
-        "calc" to listOf("calculator"),
-        "cam" to listOf("camera"),
-        "msg" to listOf("messages"),
-        "dialer" to listOf("phone")
-    )
+    private val COMMON_ALIASES = buildMap<String, List<String>> {
+        val ytTargets = listOf("youtube", "com.google.android.youtube")
+        listOf(
+            "yt", "youtube", "you tube",
+            "यूट्यूब", "युट्यूब", "यू ट्यूब", "यूटुब", "युटुब",
+            "ইউটিউব", "ইউ টিউব", "यूटिउब",
+            "યૂટ્યુબ", "યુટ્યુબ", "યુ ટ્યુબ",
+            "ਯੂਟਿਊਬ", "ਯੂ ਟਿਊਬ",
+            "யூடியூப்", "யூடியூப்", "யூ டியூப்",
+            "యూట్యూబ్", "యూ ట్యూబ్",
+            "ಯೂಟ್ಯೂಬ್", "ಯೂ ಟ್ಯೂಬ್",
+            "യൂട്യൂബ്", "യൂ ട്യൂബ്",
+            "ୟୁଟ୍ୟୁବ୍", "ୟୁଟ୍ୟୁବ",
+            "یوٹیوب", "یو ٹیوب", "يوٽيوب", "يو ٽيوب", "یوٹیوب ایپ",
+            "ꯌꯨꯇ꯭ꯌꯨꯕ", "ᱤᱭᱩᱴᱤᱭᱩᱵ"
+        ).forEach { put(it, ytTargets) }
+
+        val playTargets = listOf("play store", "google play store", "google play", "com.android.vending")
+        listOf(
+            "play store", "playstore", "google play", "google play store", "play",
+            "प्ले स्टोर", "प्लेस्टोर", "पले स्टोर", "गूगल प्ले", "गूगल प्ले स्टोर",
+            "প্লে স্টোর", "প্লেস্টোর", "প্লে ষ্টোর", "গুগল প্লে", "গুগল প্লে স্টোর",
+            "પ્લે સ્ટોર", "પ્લેસ્ટોર", "ગૂગલ પ્લે", "ગૂગલ પ્લે સ્ટોર",
+            "ਪਲੇ ਸਟੋਰ", "ਪਲੇਸਟੋਰ", "ਗੂਗਲ ਪਲੇ", "ਗੂਗਲ ਪਲੇ ਸਟੋਰ",
+            "பிளே ஸ்டோர்", "பிளேஸ்டோர்", "கூகுள் பிளே", "கூகுள் பிளே ஸ்டோர்",
+            "ప్లే స్టోర్", "ప్లేస్టోర్", "గూగుల్ ప్లే", "గూగుల్ ప్లే స్టోర్",
+            "ಪ್ಲೇ ಸ್ಟೋರ್", "ಪ್ಲೇಸ್ಟೋರ್", "ಗೂಗಲ್ ಪ್ಲೇ",
+            "പ്ലേ സ്റ്റോർ", "പ്ലേസ്റ്റോർ", "ഗൂഗിൾ പ্লে",
+            "ପ୍ଲେ ଷ୍ଟୋର", "ପ୍ଲେ ଷ୍ଟୋର୍", "ଗୁଗଲ୍ ପ୍ଲେ",
+            "پلے اسٹور", "پلے سٹور", "گوگل پلے", "پلي اسٽور", "گوگل پلي",
+            "ꯄ꯭ꯂꯦ ꯁ꯭ꯇꯣꯔ", "ᱯᱞᱮ ᱥᱴᱳᱨ"
+        ).forEach { put(it, playTargets) }
+
+        val gmailTargets = listOf("gmail", "com.google.android.gm", "google mail", "email", "mail")
+        listOf(
+            "gmail", "g mail", "g-mail", "google mail",
+            "जीमेल", "जी मेल", "जी-मेल", "जिमेल",
+            "জিমেইল", "জি মেইল", "জিমেল",
+            "જીમેલ", "જી મેલ", "જીમેઇલ",
+            "ਜੀਮੇਲ", "ਜੀ ਮੇਲ",
+            "ஜிமெயில்", "ஜி மெயில்",
+            "జీమెయిల్", "జీ మెయిల్",
+            "ಜಿಮೇಲ್", "ಜಿ ಮೇಲ್",
+            "ജിമെയിൽ", "ജി മെയിൽ",
+            "ଜିମେଲ୍", "ଜିମେଲ", "ଜି ମେଲ୍",
+            "جی میل", "جي ميل",
+            "ꯖꯤꯃꯦꯜ", "ᱡᱤᱢᱮᱞ"
+        ).forEach { put(it, gmailTargets) }
+
+        val emailTargets = listOf("gmail", "com.google.android.gm", "email", "mail", "outlook", "yahoo mail", "samsung email")
+        listOf(
+            "email", "e mail", "e-mail", "mail",
+            "ईमेल", "ई मेल", "ई-मेल", "इमेल", "मेल",
+            "ইমেইল", "ইমেল", "ই-মেইল", "মেইল",
+            "ઈમેલ", "ઇમેલ", "ઈમેઈલ", "મેલ",
+            "ਈਮੇਲ", "ਈ-ਮੇਲ", "ਮੇਲ",
+            "இமெயில்", "மின்னஞ்சல்", "மெயில்",
+            "ఈమెయిల్", "మెయిల్",
+            "ಇಮೇಲ್", "ಮೇಲ್",
+            "ഇമെയിൽ", "മെയിൽ",
+            "ଇମେଲ୍", "ଇମେଲ", "ମେଲ୍",
+            "ای میل", "میل", "اي ميل",
+            "ꯏꯃꯦꯜ", "ᱤᱢᱮᱞ"
+        ).forEach { put(it, emailTargets) }
+
+        put("yt studio", listOf("studio", "youtube studio"))
+        put("gpay", listOf("google pay", "tez"))
+        put("wa", listOf("whatsapp"))
+        put("insta", listOf("instagram"))
+        put("fb", listOf("facebook"))
+        put("tg", listOf("telegram"))
+        put("wp", listOf("whatsapp"))
+        put("calc", listOf("calculator"))
+        put("cam", listOf("camera"))
+        put("msg", listOf("messages"))
+        put("dialer", listOf("phone"))
+    }
 
     fun canWriteSystemSettings(context: Context): Boolean {
         return try {
@@ -310,6 +373,59 @@ object DeviceControlHelper {
             }
         }
         return best?.second
+    }
+
+    fun openEmailAppDirect(context: Context): Boolean {
+        return try {
+            val intent = Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_APP_EMAIL)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun launchKnownAppFallback(context: Context, rawTarget: String): String? {
+        val key = rawTarget.trim().lowercase()
+        val pm = context.packageManager
+        val candidatePackages = when (key) {
+            "youtube" -> listOf("com.google.android.youtube")
+            "play store", "playstore" -> listOf("com.android.vending")
+            "gmail" -> listOf("com.google.android.gm")
+            "email", "mail" -> listOf("com.google.android.gm", "com.microsoft.office.outlook", "com.samsung.android.email.provider")
+            else -> emptyList()
+        }
+        for (pkg in candidatePackages) {
+            try {
+                val intent = pm.getLaunchIntentForPackage(pkg)
+                if (intent != null) {
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(intent)
+                    return when (key) {
+                        "youtube" -> "YouTube"
+                        "play store", "playstore" -> "Play Store"
+                        else -> "Gmail"
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+        if (key == "email" || key == "mail" || key == "gmail") {
+            if (openEmailAppDirect(context)) return "Email"
+        }
+        if (key == "play store" || key == "playstore") {
+            try {
+                val marketIntent = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.android.vending"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(marketIntent)
+                return "Play Store"
+            } catch (_: Exception) {
+            }
+        }
+        return null
     }
 
     fun buildPromptAppsHint(context: Context, goal: String, maxEntries: Int = 8): String {

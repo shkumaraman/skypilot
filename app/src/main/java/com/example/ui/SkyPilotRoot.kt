@@ -23,9 +23,11 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -53,6 +55,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.model.AgentPhase
 import com.example.model.AppTab
+import com.example.ui.screens.ApiScreen
 import com.example.ui.screens.ConsoleScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SetupScreen
@@ -162,8 +165,9 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
 
     val destinations = listOf(
         NavDestination(AppTab.CONSOLE, R.string.tab_console, Icons.Filled.Home, Icons.Outlined.Home),
-        NavDestination(AppTab.SETUP, R.string.tab_setup, Icons.Filled.Checklist, Icons.Outlined.Checklist),
-        NavDestination(AppTab.SETTINGS, R.string.tab_settings, Icons.Filled.Settings, Icons.Outlined.Settings)
+        NavDestination(AppTab.API, R.string.tab_api, Icons.Filled.Key, Icons.Outlined.Key),
+        NavDestination(AppTab.SETTINGS, R.string.tab_settings, Icons.Filled.Settings, Icons.Outlined.Settings),
+        NavDestination(AppTab.SETUP, R.string.tab_setup, Icons.Filled.Checklist, Icons.Outlined.Checklist)
     )
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -296,8 +300,37 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
                             onConfirmApprove = { viewModel.resolveConfirm(true) },
                             onConfirmCancel = { viewModel.resolveConfirm(false) },
                             onClearLogs = viewModel::clearLogs,
+                            onOpenApi = { viewModel.selectTab(AppTab.API) },
                             onOpenSetup = { viewModel.selectTab(AppTab.SETUP) },
                             onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) }
+                        )
+
+                        AppTab.API -> ApiScreen(
+                            config = draftConfig,
+                            testState = testState,
+                            onApplyPreset = viewModel::applyPreset,
+                            onFormatChange = viewModel::updateProviderFormat,
+                            onBaseUrlChange = viewModel::updateBaseUrl,
+                            onApiKeyChange = viewModel::updateApiKey,
+                            onModelNameChange = viewModel::updateModelName,
+                            onTestAndSave = viewModel::testAndSaveConfig
+                        )
+
+                        AppTab.SETTINGS -> SettingsScreen(
+                            config = draftConfig,
+                            onPerceptionModeChange = viewModel::updatePerceptionMode,
+                            onMaxStepsChange = viewModel::updateMaxSteps,
+                            onHandsFreeMicChange = viewModel::updateHandsFreeMic,
+                            onSpokenRepliesChange = viewModel::updateSpokenRepliesEnabled,
+                            onFastThinkingChange = viewModel::updateFastThinkingEnabled,
+                            onVoiceLanguageChange = viewModel::updateVoiceLanguage,
+                            voiceModelState = voiceModelState,
+                            onDownloadVoiceModel = viewModel::downloadVoiceModel,
+                            onCancelVoiceModelDownload = viewModel::cancelVoiceModelDownload,
+                            onDeleteVoiceModel = viewModel::deleteVoiceModel,
+                            onCustomInstructionsChange = viewModel::updateCustomInstructions,
+                            onRemoveMemoryFactAt = viewModel::removeMemoryFactAt,
+                            onClearMemoryFacts = viewModel::clearMemoryFacts
                         )
 
                         AppTab.SETUP -> SetupScreen(
@@ -323,30 +356,6 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
                             onOpenWriteSettings = { openWriteSettings(context) },
                             onOpenDndPolicySettings = { openDndPolicySettings(context) },
                             onOpenAppInfo = { openAppInfo(context) }
-                        )
-
-                        AppTab.SETTINGS -> SettingsScreen(
-                            config = draftConfig,
-                            testState = testState,
-                            onApplyPreset = viewModel::applyPreset,
-                            onFormatChange = viewModel::updateProviderFormat,
-                            onBaseUrlChange = viewModel::updateBaseUrl,
-                            onApiKeyChange = viewModel::updateApiKey,
-                            onModelNameChange = viewModel::updateModelName,
-                            onPerceptionModeChange = viewModel::updatePerceptionMode,
-                            onMaxStepsChange = viewModel::updateMaxSteps,
-                            onHandsFreeMicChange = viewModel::updateHandsFreeMic,
-                            onSpokenRepliesChange = viewModel::updateSpokenRepliesEnabled,
-                            onFastThinkingChange = viewModel::updateFastThinkingEnabled,
-                            onVoiceLanguageChange = viewModel::updateVoiceLanguage,
-                            voiceModelState = voiceModelState,
-                            onDownloadVoiceModel = viewModel::downloadVoiceModel,
-                            onCancelVoiceModelDownload = viewModel::cancelVoiceModelDownload,
-                            onDeleteVoiceModel = viewModel::deleteVoiceModel,
-                            onCustomInstructionsChange = viewModel::updateCustomInstructions,
-                            onRemoveMemoryFactAt = viewModel::removeMemoryFactAt,
-                            onClearMemoryFacts = viewModel::clearMemoryFacts,
-                            onTestAndSave = viewModel::testAndSaveConfig
                         )
                     }
                 }
