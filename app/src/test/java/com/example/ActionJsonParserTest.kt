@@ -190,17 +190,74 @@ class ActionJsonParserTest {
         assertEquals(0, silenceStats.maxAbs)
         assertEquals(0.0, silenceStats.rms, 0.001)
 
-        val speech = ShortArray(320) { idx -> if (idx % 2 == 0) 800 else -800 }
+        val speech = ShortArray(320) { idx -> if (idx % 2 == 0) 950 else -950 }
         val speechStats = com.example.voice.SpeechInputController.analyzeFrame(speech, speech.size)
-        assertEquals(800, speechStats.maxAbs)
-        assertEquals(800.0, speechStats.rms, 0.1)
+        assertEquals(950, speechStats.maxAbs)
+        assertEquals(950.0, speechStats.rms, 0.1)
 
         val lowThreshold = com.example.voice.SpeechInputController.computeVadThreshold(35.0)
         val highThreshold = com.example.voice.SpeechInputController.computeVadThreshold(500.0)
-        assertEquals(190.0, lowThreshold, 0.1)
-        assertEquals(750.0, highThreshold, 0.1)
+        assertEquals(220.0, lowThreshold, 0.1)
+        assertEquals(880.0, highThreshold, 0.1)
         assertTrue(speechStats.rms > lowThreshold)
         assertTrue(speechStats.rms > highThreshold)
+    }
+
+    @Test
+    fun onDeviceSanitizerAndSpeechSegmenter() {
+        assertEquals(
+            "Open YouTube",
+            com.example.voice.OnDeviceVoiceSanitizer.sanitizeTranscript("[Music] Open YouTube ♪", 1400L)
+        )
+        assertEquals(
+            "",
+            com.example.voice.OnDeviceVoiceSanitizer.sanitizeTranscript("[BLANK_AUDIO]", 500L)
+        )
+        assertEquals(
+            "",
+            com.example.voice.OnDeviceVoiceSanitizer.sanitizeTranscript("Thank you.", 450L)
+        )
+        assertEquals(
+            "Thank you.",
+            com.example.voice.OnDeviceVoiceSanitizer.sanitizeTranscript("Thank you.", 1400L)
+        )
+
+        val segmenter = com.example.voice.SpeechSegmenter(
+            sampleRateHz = 16_000,
+            frameSamples = 320,
+            preRollFrames = 4,
+            speechConfirmFrames = 3,
+            silenceEndFrames = 5
+        )
+        val quiet = ShortArray(320) { 20 }
+        // Voice-like 16kHz sine/alternating wave around ~700Hz (ZCR ~0.09, inside speech range)
+        val voice = ShortArray(320) { idx -> if ((idx / 11) % 2 == 0) 900 else -900 }
+
+        repeat(8) { assertNull(segmenter.acceptFrame(quiet, quiet.size)) }
+        // Single transient click should not trigger capture
+        assertNull(segmenter.acceptFrame(voice, voice.size))
+        assertNull(segmenter.acceptFrame(quiet, quiet.size))
+        assertTrue(!segmenter.isSpeaking)
+
+        // Sustained speech triggers capture and emits utterance on trailing silence
+        repeat(18) { assertNull(segmenter.acceptFrame(voice, voice.size)) }
+        assertTrue(segmenter.isSpeaking)
+
+        var emitted: FloatArray? = null
+        repeat(8) {
+            if (emitted == null) emitted = segmenter.acceptFrame(quiet, quiet.size)
+        }
+        assertNotNull(emitted)
+        assertTrue(emitted!!.size >= 16_000 * 280 / 1000)
+
+        val cfg = com.example.model.AgentConfig(apiKey = "k-voice", isVerified = true)
+        assertEquals(
+            cfg.credentialSignature(),
+            cfg.copy(
+                voiceModelTier = com.example.model.VoiceModelTier.WHISPER_TINY,
+                voiceLanguage = com.example.model.VoiceLanguageMode.ENGLISH
+            ).credentialSignature()
+        )
     }
 
     @Test
@@ -227,11 +284,7 @@ class ActionJsonParserTest {
         assertTrue(ActionJsonParser.parse("""{"action":"forget","query":""}""", 1080, 2400) is ParseResult.Failure)
 
         val profile = com.example.model.UserMemoryProfile(
-            fullName = "Aman Kumar",
-            email = "aman@example.com",
-            phone = "9876543210",
-            address = "Noida UP",
-            customInstructions = "Ask before payments",
+            customInstructions = "Name: Aman Kumar, Email: aman@example.com. Ask before payments",
             rememberedFacts = listOf("Prefers dark mode")
         )
         val prompt = PromptBuilder.buildUserPrompt(
@@ -272,5 +325,19 @@ class ActionJsonParserTest {
             cfg.credentialSignature(),
             cfg.copy(spokenRepliesEnabled = false).credentialSignature()
         )
+    }
+
+    @Test
+    fun autoDetectsReplyLanguageAndTtsLocale() {
+        assertEquals("hi-IN", com.example.voice.VoiceSpeaker.detectSpeechLanguageTag("यूट्यूब खोल दिया"))
+        assertEquals("bn-IN", com.example.voice.VoiceSpeaker.detectSpeechLanguageTag("ইউটিউব খোলা হয়েছে"))
+        assertEquals("ta-IN", com.example.voice.VoiceSpeaker.detectSpeechLanguageTag("யூடியூப் திறக்கப்பட்டது"))
+        assertEquals("te-IN", com.example.voice.VoiceSpeaker.detectSpeechLanguageTag("యూట్యూబ్ తెరవబడింది"))
+        assertEquals("gu-IN", com.example.voice.VoiceSpeaker.detectSpeechLanguageTag("યુટ્યુબ ખોલી દીધું"))
+        assertEquals("en-IN", com.example.voice.VoiceSpeaker.detectSpeechLanguageTag("YouTube khol diya"))
+        assertEquals("en-IN", com.example.voice.VoiceSpeaker.detectSpeechLanguageTag("Opened YouTube"))
+
+        val sysPrompt = PromptBuilder.buildSystemPrompt(1080, 2400)
+        assertTrue(sysPrompt.contains("Reply in the user's own language"))
     }
 }

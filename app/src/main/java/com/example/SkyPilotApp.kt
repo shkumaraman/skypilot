@@ -9,6 +9,7 @@ import com.example.model.AgentPhase
 import com.example.model.UserMemoryProfile
 import com.example.network.ByokAiClient
 import com.example.overlay.OverlayManager
+import com.example.voice.OnDeviceModelManager
 import com.example.voice.SpeechInputController
 import com.example.voice.VoiceSpeaker
 import kotlinx.coroutines.CoroutineScope
@@ -42,6 +43,9 @@ class SkyPilotApp : Application() {
     lateinit var voiceSpeaker: VoiceSpeaker
         private set
 
+    lateinit var voiceModelManager: OnDeviceModelManager
+        private set
+
     lateinit var speechController: SpeechInputController
         private set
 
@@ -68,12 +72,27 @@ class SkyPilotApp : Application() {
             context = this,
             enabledProvider = { _configState.value.spokenRepliesEnabled }
         )
+        voiceModelManager = OnDeviceModelManager(
+            context = this,
+            activeTier = _configState.value.voiceModelTier,
+            onModelBecameReady = {
+                speechController.preloadOnDeviceEngine()
+            },
+            onModelRemoved = {
+                speechController.unloadOnDeviceEngine()
+            }
+        )
         speechController = SpeechInputController(
             context = this,
             handsFreeProvider = { _configState.value.handsFreeMic },
             isEchoBlockedProvider = { voiceSpeaker.isSpeaking.value },
+            readyModelPathsProvider = {
+                voiceModelManager.getReadyPaths(_configState.value.voiceModelTier)
+            },
+            voiceLanguageProvider = { _configState.value.voiceLanguage },
             onFinalResult = { spoken -> handleVoiceCommand(spoken) }
         )
+        speechController.preloadOnDeviceEngine()
         overlayManager = OverlayManager(
             context = this,
             onOrbTap = { toggleMicByUser() },
@@ -181,6 +200,18 @@ class SkyPilotApp : Application() {
         if (!config.spokenRepliesEnabled && previous.spokenRepliesEnabled) {
             voiceSpeaker.stop()
         }
+        if (config.voiceModelTier != previous.voiceModelTier) {
+            voiceModelManager.setActiveTier(config.voiceModelTier)
+            if (voiceModelManager.isReady(config.voiceModelTier)) {
+                speechController.preloadOnDeviceEngine()
+            } else {
+                speechController.unloadOnDeviceEngine()
+            }
+        } else if (config.voiceLanguage != previous.voiceLanguage &&
+            voiceModelManager.isReady(config.voiceModelTier)
+        ) {
+            speechController.preloadOnDeviceEngine()
+        }
     }
 
     fun updateMemoryInStateOnly(profile: UserMemoryProfile) {
@@ -248,7 +279,10 @@ class SkyPilotApp : Application() {
     }
 
     fun ensureContinuousMicActive(startImmediately: Boolean = false) {
-        if (_configState.value.handsFreeMic && !_userMutedMic.value) {
+        if (_configState.value.handsFreeMic &&
+            !_userMutedMic.value &&
+            voiceModelManager.isReady(_configState.value.voiceModelTier)
+        ) {
             speechController.enableContinuousListening(startImmediately = startImmediately)
         }
     }
@@ -284,7 +318,7 @@ class SkyPilotApp : Application() {
     fun onHandsFreeSettingChanged(enabled: Boolean, hasMicPermission: Boolean) {
         if (enabled) {
             _userMutedMic.value = false
-            if (hasMicPermission) {
+            if (hasMicPermission && voiceModelManager.isReady(_configState.value.voiceModelTier)) {
                 speechController.enableContinuousListening(startImmediately = false)
             }
         } else {

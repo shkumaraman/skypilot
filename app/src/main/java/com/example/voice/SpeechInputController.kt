@@ -15,9 +15,11 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.core.content.ContextCompat
+import com.example.model.VoiceLanguageMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.sqrt
@@ -26,25 +28,28 @@ class SpeechInputController(
     private val context: Context,
     private val handsFreeProvider: () -> Boolean = { true },
     private val isEchoBlockedProvider: () -> Boolean = { false },
+    private val readyModelPathsProvider: () -> VoiceModelPaths? = { null },
+    private val voiceLanguageProvider: () -> VoiceLanguageMode = { VoiceLanguageMode.AUTO },
     private val onFinalResult: (String) -> Unit
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var recognizer: SpeechRecognizer? = null
+    private val asrExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "SkyPilot-OnDeviceASR").apply { isDaemon = true }
+    }
+    private val onDeviceEngine = SherpaOnDeviceEngine()
+
+    private var googleRecognizer: SpeechRecognizer? = null
 
     @Volatile
     private var activeSessionId = 0L
 
     @Volatile
-    private var recognizerActive = false
+    private var googleRecognizerActive = false
 
-    private val standbyActive = AtomicBoolean(false)
+    private val captureActive = AtomicBoolean(false)
     private val audioRecordInUse = AtomicBoolean(false)
 
     private var lastPartialText = ""
-    private var consecutiveErrors = 0
-    private var consecutiveAudioRecordFailures = 0
-    private var triedZeroFallback = false
-    private var pendingSpeechRetries = 0
 
     private val _continuousMode = MutableStateFlow(false)
     val continuousMode: StateFlow<Boolean> = _continuousMode.asStateFlow()
@@ -55,6 +60,9 @@ class SpeechInputController(
     private val _isReady = MutableStateFlow(false)
     val isReady: StateFlow<Boolean> = _isReady.asStateFlow()
 
+    private val _usingOnDeviceStt = MutableStateFlow(false)
+    val usingOnDeviceStt: StateFlow<Boolean> = _usingOnDeviceStt.asStateFlow()
+
     private val _micLevel = MutableStateFlow(0f)
     val micLevel: StateFlow<Float> = _micLevel.asStateFlow()
 
@@ -64,30 +72,44 @@ class SpeechInputController(
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
 
-    private val standbyStartRunnable = Runnable {
-        if (_continuousMode.value && handsFreeProvider() && !recognizerActive) {
-            startSilentStandby()
+    private val restartCaptureRunnable = Runnable {
+        if ((_continuousMode.value || _isListening.value) && !captureActive.get()) {
+            startOnDeviceCaptureLoop()
         }
     }
 
-    private val speechStartRunnable = Runnable {
-        if (!recognizerActive) {
-            startSpeechSession()
+    fun preloadOnDeviceEngine() {
+        val paths = readyModelPathsProvider() ?: return
+        val language = voiceLanguageProvider()
+        asrExecutor.execute {
+            val result = onDeviceEngine.ensureLoaded(paths, language)
+            mainHandler.post {
+                _usingOnDeviceStt.value = result.isSuccess
+                if (result.isFailure) {
+                    _error.value = result.exceptionOrNull()?.message
+                        ?: "Could not load on-device voice model."
+                }
+            }
         }
     }
 
-    private val watchdogRunnable = Runnable {
-        if (_continuousMode.value && recognizerActive) {
-            recognizerActive = false
-            _micLevel.value = 0f
-            destroyRecognizer()
-            returnToStandbyOrFallback(delayMs = STANDBY_COOLDOWN_MS)
+    fun unloadOnDeviceEngine() {
+        asrExecutor.execute {
+            onDeviceEngine.release()
+            mainHandler.post {
+                _usingOnDeviceStt.value = false
+            }
+        }
+        if (captureActive.get()) {
+            stopListeningInternal()
         }
     }
+
+    fun hasReadyOnDeviceModel(): Boolean = readyModelPathsProvider() != null
 
     fun toggleListening() {
         mainHandler.post {
-            if (recognizerActive || _continuousMode.value || _isListening.value || standbyActive.get()) {
+            if (googleRecognizerActive || captureActive.get() || _continuousMode.value || _isListening.value) {
                 stopListeningInternal()
             } else {
                 startListeningInternal(enableHandsFree = handsFreeProvider(), startImmediately = true)
@@ -109,27 +131,40 @@ class SpeechInputController(
                 _error.value = "Microphone permission required."
                 return@post
             }
+
+            // Never run continuous background ping-pong on Google SpeechRecognizer.
+            if (!hasReadyOnDeviceModel()) {
+                if (startImmediately) {
+                    startSingleGoogleUtterance()
+                }
+                return@post
+            }
+
             if (!handsFreeProvider()) {
                 if (startImmediately) {
                     startListeningInternal(enableHandsFree = false, startImmediately = true)
                 }
                 return@post
             }
-            if (_continuousMode.value && (_isListening.value || recognizerActive || standbyActive.get())) {
-                if (startImmediately && !recognizerActive) {
-                    standbyActive.set(false)
-                    activeSessionId += 1L
-                    startSpeechSession()
-                }
+
+            if (_continuousMode.value && captureActive.get()) {
                 return@post
             }
-            startListeningInternal(enableHandsFree = true, startImmediately = startImmediately)
+            startListeningInternal(enableHandsFree = true, startImmediately = true)
         }
     }
 
     fun startSingleUtterance() {
         mainHandler.post {
-            startListeningInternal(enableHandsFree = false, startImmediately = true)
+            if (!hasMicPermission()) {
+                _error.value = "Microphone permission required."
+                return@post
+            }
+            if (hasReadyOnDeviceModel()) {
+                startListeningInternal(enableHandsFree = false, startImmediately = true)
+            } else {
+                startSingleGoogleUtterance()
+            }
         }
     }
 
@@ -153,24 +188,13 @@ class SpeechInputController(
 
     fun release() {
         mainHandler.post {
-            activeSessionId += 1L
-            _continuousMode.value = false
-            standbyActive.set(false)
-            clearPendingRunnables()
-            recognizerActive = false
-            _isListening.value = false
-            _isReady.value = false
-            _micLevel.value = 0f
-            _partialText.value = ""
-            lastPartialText = ""
-            destroyRecognizer()
+            stopListeningInternal()
+            destroyGoogleRecognizer()
         }
-    }
-
-    private fun clearPendingRunnables() {
-        mainHandler.removeCallbacks(standbyStartRunnable)
-        mainHandler.removeCallbacks(speechStartRunnable)
-        mainHandler.removeCallbacks(watchdogRunnable)
+        asrExecutor.execute {
+            onDeviceEngine.release()
+        }
+        asrExecutor.shutdown()
     }
 
     private fun startListeningInternal(enableHandsFree: Boolean, startImmediately: Boolean) {
@@ -182,83 +206,75 @@ class SpeechInputController(
             _error.value = "Microphone permission required."
             return
         }
-        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-            _continuousMode.value = false
-            _isListening.value = false
-            _isReady.value = false
-            _micLevel.value = 0f
-            _error.value = "Speech recognition service unavailable on this device."
+
+        val modelPaths = readyModelPathsProvider()
+        if (modelPaths == null) {
+            if (startImmediately) {
+                startSingleGoogleUtterance()
+            }
             return
         }
-        clearPendingRunnables()
-        standbyActive.set(false)
+
+        mainHandler.removeCallbacks(restartCaptureRunnable)
+        destroyGoogleRecognizer()
+        googleRecognizerActive = false
+
         _continuousMode.value = enableHandsFree
         _error.value = null
-        consecutiveErrors = 0
-        consecutiveAudioRecordFailures = 0
-        triedZeroFallback = false
-        pendingSpeechRetries = 0
+        _usingOnDeviceStt.value = true
 
-        if (enableHandsFree) {
+        if (!onDeviceEngine.isLoaded) {
             _isListening.value = true
-            _isReady.value = true
-        }
-
-        if (startImmediately || !enableHandsFree) {
-            startSpeechSession()
+            _isReady.value = false
+            _partialText.value = "Loading on-device voice…"
+            val lang = voiceLanguageProvider()
+            asrExecutor.execute {
+                val res = onDeviceEngine.ensureLoaded(modelPaths, lang)
+                mainHandler.post {
+                    if (!_isListening.value && !_continuousMode.value) return@post
+                    if (res.isSuccess) {
+                        _partialText.value = ""
+                        startOnDeviceCaptureLoop()
+                    } else {
+                        _partialText.value = ""
+                        _continuousMode.value = false
+                        _isListening.value = false
+                        _isReady.value = false
+                        _usingOnDeviceStt.value = false
+                        _error.value = res.exceptionOrNull()?.message ?: "Failed to load voice model."
+                    }
+                }
+            }
         } else {
-            startSilentStandby()
+            startOnDeviceCaptureLoop()
         }
     }
 
-    private fun stopListeningInternal() {
-        activeSessionId += 1L
-        _continuousMode.value = false
-        standbyActive.set(false)
-        clearPendingRunnables()
-        recognizerActive = false
-        _isListening.value = false
-        _isReady.value = false
-        _micLevel.value = 0f
-        _partialText.value = ""
-        lastPartialText = ""
-        consecutiveErrors = 0
-        consecutiveAudioRecordFailures = 0
-        triedZeroFallback = false
-        pendingSpeechRetries = 0
-        try {
-            recognizer?.cancel()
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun startSilentStandby() {
-        if (!_continuousMode.value || !handsFreeProvider() || recognizerActive) return
+    private fun startOnDeviceCaptureLoop() {
         if (!hasMicPermission()) {
             stopListeningInternal()
             _error.value = "Microphone permission required."
             return
         }
-        if (standbyActive.get() || audioRecordInUse.get()) {
-            mainHandler.removeCallbacks(standbyStartRunnable)
-            mainHandler.postDelayed(standbyStartRunnable, 80L)
+        if (captureActive.get() || audioRecordInUse.get()) {
+            mainHandler.removeCallbacks(restartCaptureRunnable)
+            mainHandler.postDelayed(restartCaptureRunnable, 60L)
             return
         }
 
-        clearPendingRunnables()
         val sessionId = activeSessionId + 1L
         activeSessionId = sessionId
-        lastPartialText = ""
-        _partialText.value = ""
         _error.value = null
+        _partialText.value = ""
         _isListening.value = true
         _isReady.value = true
+        _usingOnDeviceStt.value = true
         _micLevel.value = 0.04f
 
-        standbyActive.set(true)
+        captureActive.set(true)
         Thread(
-            { runSilentStandbyLoop(sessionId) },
-            "SkyPilot-MicStandby-$sessionId"
+            { runPersistentAudioLoop(sessionId) },
+            "SkyPilot-OnDeviceMic-$sessionId"
         ).apply {
             isDaemon = true
             start()
@@ -266,23 +282,26 @@ class SpeechInputController(
     }
 
     @SuppressLint("MissingPermission")
-    private fun runSilentStandbyLoop(sessionId: Long) {
+    private fun runPersistentAudioLoop(sessionId: Long) {
         val record = createAudioRecord()
         if (record == null) {
-            standbyActive.set(false)
+            captureActive.set(false)
             mainHandler.post {
-                if (activeSessionId == sessionId && _continuousMode.value && !recognizerActive) {
-                    consecutiveAudioRecordFailures += 1
-                    scheduleSpeechFallback(fallbackDelayMs())
+                if (activeSessionId == sessionId) {
+                    _continuousMode.value = false
+                    _isListening.value = false
+                    _isReady.value = false
+                    _micLevel.value = 0f
+                    _error.value = "Microphone busy. Close other mic apps and retry."
                 }
             }
             return
         }
 
         audioRecordInUse.set(true)
-        var speechDetected = false
-        var zeroStreamBlocked = false
+        val segmenter = SpeechSegmenter(sampleRateHz = SAMPLE_RATE_HZ, frameSamples = FRAME_SAMPLES)
         var readFailed = false
+        var wasSpeechActive = false
 
         try {
             record.startRecording()
@@ -290,13 +309,9 @@ class SpeechInputController(
                 readFailed = true
             } else {
                 val frame = ShortArray(FRAME_SAMPLES)
-                var noiseFloor = INITIAL_NOISE_FLOOR
-                var calibratedFrames = 0
-                var speechHits = 0
-                var zeroFrames = 0
                 var lastLevelEmitAt = 0L
 
-                while (standbyActive.get() && activeSessionId == sessionId && _continuousMode.value) {
+                while (captureActive.get() && activeSessionId == sessionId) {
                     val read = record.read(frame, 0, FRAME_SAMPLES)
                     if (read < 0) {
                         readFailed = true
@@ -305,59 +320,49 @@ class SpeechInputController(
                     if (read == 0) continue
 
                     if (isEchoBlockedProvider()) {
-                        speechHits = 0
+                        segmenter.onEchoBlockedFrame()
+                        if (wasSpeechActive) {
+                            wasSpeechActive = false
+                            mainHandler.post {
+                                if (activeSessionId == sessionId) _partialText.value = ""
+                            }
+                        }
                         _micLevel.value = 0.02f
                         continue
                     }
 
-                    val stats = analyzeFrame(frame, read)
-                    if (stats.maxAbs == 0) {
-                        zeroFrames += 1
-                        if (zeroFrames >= MAX_ZERO_FRAMES) {
-                            zeroStreamBlocked = true
-                            break
-                        }
-                        continue
-                    } else {
-                        zeroFrames = 0
-                        consecutiveAudioRecordFailures = 0
-                        triedZeroFallback = false
-                    }
+                    val stats = SpeechSegmenter.analyzePcmFrame(frame, read)
+                    val completedUtterance = segmenter.acceptFrame(frame, read)
+                    val speakingNow = segmenter.isSpeaking
 
-                    val rms = stats.rms
-                    if (calibratedFrames < CALIBRATION_FRAMES) {
-                        noiseFloor = if (calibratedFrames == 0) {
-                            rms.coerceIn(MIN_NOISE_FLOOR, MAX_NOISE_FLOOR)
-                        } else {
-                            ((noiseFloor * 0.7) + (rms * 0.3)).coerceIn(MIN_NOISE_FLOOR, MAX_NOISE_FLOOR)
-                        }
-                        calibratedFrames += 1
-                    }
-
-                    val threshold = computeVadThreshold(noiseFloor)
-                    if (calibratedFrames >= CALIBRATION_FRAMES) {
-                        if (rms >= threshold * SPIKE_MULTIPLIER) {
-                            speechHits += 2
-                        } else if (rms >= threshold) {
-                            speechHits += 1
-                        } else {
-                            speechHits = (speechHits - 1).coerceAtLeast(0)
-                            noiseFloor = ((noiseFloor * 0.96) + (rms * 0.04))
-                                .coerceIn(MIN_NOISE_FLOOR, MAX_NOISE_FLOOR)
+                    if (speakingNow != wasSpeechActive) {
+                        wasSpeechActive = speakingNow
+                        mainHandler.post {
+                            if (activeSessionId == sessionId && captureActive.get()) {
+                                _partialText.value = if (speakingNow) "Hearing you…" else ""
+                            }
                         }
                     }
 
                     val now = android.os.SystemClock.uptimeMillis()
                     if (now - lastLevelEmitAt >= LEVEL_EMIT_INTERVAL_MS) {
                         lastLevelEmitAt = now
-                        val level = (((rms - noiseFloor * 0.75) / 680.0).toFloat()).coerceIn(0.04f, 1f)
-                        _micLevel.value = level
+                        _micLevel.value = if (stats.maxAbs == 0) 0.02f else segmenter.currentNormalizedLevel(stats.rms)
                     }
 
-                    if (speechHits >= REQUIRED_SPEECH_HITS) {
-                        speechDetected = true
-                        break
+                    if (completedUtterance != null) {
+                        val stayContinuous = _continuousMode.value && handsFreeProvider()
+                        dispatchTranscription(sessionId, completedUtterance, stopAfter = !stayContinuous)
+                        if (!stayContinuous) {
+                            captureActive.set(false)
+                            break
+                        }
                     }
+                }
+
+                if (!readFailed && !captureActive.get() && !_continuousMode.value) {
+                    // If single-shot ended manually before pause completed, discard partial or nothing.
+                    segmenter.reset()
                 }
             }
         } catch (_: Exception) {
@@ -373,34 +378,63 @@ class SpeechInputController(
                 record.release()
             } catch (_: Exception) {
             }
-            standbyActive.set(false)
+            captureActive.set(false)
             audioRecordInUse.set(false)
         }
 
         mainHandler.post {
-            if (activeSessionId != sessionId || !_continuousMode.value || recognizerActive) {
-                return@post
+            if (activeSessionId != sessionId) return@post
+            if (readFailed) {
+                _continuousMode.value = false
+                _isListening.value = false
+                _isReady.value = false
+                _micLevel.value = 0f
+                _partialText.value = ""
+                _error.value = "Audio input interrupted. Tap mic to retry."
+            } else if (!_continuousMode.value) {
+                _isListening.value = false
+                _isReady.value = false
+                _micLevel.value = 0f
             }
-            when {
-                speechDetected -> {
-                    pendingSpeechRetries = 0
-                    mainHandler.removeCallbacks(speechStartRunnable)
-                    mainHandler.postDelayed(speechStartRunnable, HAL_RELEASE_SETTLE_MS)
-                }
-                zeroStreamBlocked -> {
-                    _micLevel.value = 0.03f
-                    if (!triedZeroFallback) {
-                        triedZeroFallback = true
-                        mainHandler.removeCallbacks(speechStartRunnable)
-                        mainHandler.postDelayed(speechStartRunnable, 120L)
-                    } else {
-                        mainHandler.removeCallbacks(standbyStartRunnable)
-                        mainHandler.postDelayed(standbyStartRunnable, ZERO_STREAM_RETRY_MS)
+        }
+    }
+
+    private fun dispatchTranscription(sessionId: Long, samples: FloatArray, stopAfter: Boolean) {
+        val paths = readyModelPathsProvider() ?: return
+        val language = voiceLanguageProvider()
+        mainHandler.post {
+            if (activeSessionId == sessionId) {
+                _partialText.value = "Transcribing…"
+            }
+        }
+        asrExecutor.execute {
+            val loaded = if (onDeviceEngine.isLoaded) {
+                Result.success(Unit)
+            } else {
+                onDeviceEngine.ensureLoaded(paths, language)
+            }
+            val text = if (loaded.isSuccess) {
+                onDeviceEngine.transcribe(samples, SAMPLE_RATE_HZ)
+            } else {
+                ""
+            }
+            mainHandler.post {
+                if (activeSessionId == sessionId) {
+                    _partialText.value = ""
+                    if (stopAfter) {
+                        _continuousMode.value = false
+                        _isListening.value = false
+                        _isReady.value = false
+                        _micLevel.value = 0f
                     }
                 }
-                readFailed -> {
-                    consecutiveAudioRecordFailures += 1
-                    scheduleSpeechFallback(fallbackDelayMs())
+                if (loaded.isFailure) {
+                    _error.value = loaded.exceptionOrNull()?.message ?: "Speech decode failed."
+                } else if (text.isNotBlank()) {
+                    _error.value = null
+                    onFinalResult(text)
+                } else if (stopAfter) {
+                    _error.value = "Didn't catch that. Tap mic to try again."
                 }
             }
         }
@@ -414,10 +448,10 @@ class SpeechInputController(
             AudioFormat.ENCODING_PCM_16BIT
         )
         if (minBuf <= 0) return null
-        val bufferSize = maxOf(minBuf, FRAME_SAMPLES * 2 * 4)
+        val bufferSize = maxOf(minBuf, FRAME_SAMPLES * 2 * 6)
         val sources = intArrayOf(
-            MediaRecorder.AudioSource.MIC,
-            MediaRecorder.AudioSource.VOICE_RECOGNITION
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
+            MediaRecorder.AudioSource.MIC
         )
         for (source in sources) {
             try {
@@ -438,203 +472,129 @@ class SpeechInputController(
         return null
     }
 
-    private fun startSpeechSession() {
+    private fun stopListeningInternal() {
+        activeSessionId += 1L
+        mainHandler.removeCallbacks(restartCaptureRunnable)
+        captureActive.set(false)
+        _continuousMode.value = false
+        _isListening.value = false
+        _isReady.value = false
+        _micLevel.value = 0f
+        _partialText.value = ""
+        lastPartialText = ""
+        googleRecognizerActive = false
+        try {
+            googleRecognizer?.cancel()
+        } catch (_: Exception) {
+        }
+    }
+
+    // --- One-shot Google SpeechRecognizer fallback (used ONLY on tap before on-device model download) ---
+
+    private fun startSingleGoogleUtterance() {
         if (!hasMicPermission()) {
-            stopListeningInternal()
             _error.value = "Microphone permission required."
             return
         }
-        if (audioRecordInUse.get()) {
-            standbyActive.set(false)
-            if (pendingSpeechRetries < 10) {
-                pendingSpeechRetries += 1
-                mainHandler.removeCallbacks(speechStartRunnable)
-                mainHandler.postDelayed(speechStartRunnable, 35L)
-                return
-            }
-        }
-        if (_continuousMode.value && isEchoBlockedProvider()) {
-            returnToStandbyOrFallback(delayMs = 260L)
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+            _error.value = "Download the On-Device Voice model in Settings to use voice."
             return
         }
-        pendingSpeechRetries = 0
-
-        clearPendingRunnables()
-        val sessionId = activeSessionId + 1L
-        activeSessionId = sessionId
+        mainHandler.removeCallbacks(restartCaptureRunnable)
+        captureActive.set(false)
+        _continuousMode.value = false
+        _usingOnDeviceStt.value = false
+        _error.value = null
         lastPartialText = ""
         _partialText.value = ""
-        _micLevel.value = 0f
-        if (!_continuousMode.value) {
-            _isReady.value = false
-        }
 
-        val rec = ensureRecognizer() ?: run {
-            recognizerActive = false
-            if (_continuousMode.value) {
-                _isListening.value = true
-                consecutiveErrors += 1
-                returnToStandbyOrFallback(delayMs = backoffMs(consecutiveErrors))
-            } else {
-                _isListening.value = false
-                _error.value = "Could not initialize speech recognizer."
-            }
+        val rec = ensureGoogleRecognizer() ?: run {
+            _isListening.value = false
+            _isReady.value = false
+            _error.value = "Could not initialize speech recognizer."
             return
         }
 
-        if (recognizerActive) {
+        if (googleRecognizerActive) {
             try {
                 rec.cancel()
             } catch (_: Exception) {
             }
         }
 
-        val intent = buildRecognizerIntent()
-        try {
-            recognizerActive = true
-            _isListening.value = true
-            rec.startListening(intent)
-            if (_continuousMode.value) {
-                mainHandler.postDelayed(watchdogRunnable, WATCHDOG_TIMEOUT_MS)
-            }
-        } catch (e: Exception) {
-            recognizerActive = false
-            _micLevel.value = 0f
-            destroyRecognizer()
-            if (_continuousMode.value) {
-                consecutiveErrors += 1
-                _isListening.value = true
-                returnToStandbyOrFallback(delayMs = backoffMs(consecutiveErrors))
-            } else {
-                _isReady.value = false
-                _isListening.value = false
-                _error.value = e.message ?: "Unable to start microphone."
-            }
-        }
-    }
-
-    private fun returnToStandbyOrFallback(delayMs: Long) {
-        if (!_continuousMode.value || !handsFreeProvider()) {
-            _continuousMode.value = false
-            _isReady.value = false
-            _isListening.value = false
-            return
-        }
-        _isListening.value = true
-        _isReady.value = true
-        if (consecutiveAudioRecordFailures < 3) {
-            mainHandler.removeCallbacks(standbyStartRunnable)
-            mainHandler.postDelayed(standbyStartRunnable, delayMs)
-        } else {
-            scheduleSpeechFallback(backoffMs(consecutiveErrors).coerceAtLeast(1800L))
-        }
-    }
-
-    private fun scheduleSpeechFallback(delayMs: Long) {
-        if (!_continuousMode.value || !handsFreeProvider()) return
-        mainHandler.removeCallbacks(speechStartRunnable)
-        mainHandler.postDelayed(speechStartRunnable, delayMs)
-    }
-
-    private fun fallbackDelayMs(): Long {
-        return when {
-            consecutiveAudioRecordFailures <= 1 -> 500L
-            consecutiveAudioRecordFailures == 2 -> 1200L
-            else -> 2400L
-        }
-    }
-
-    private fun buildRecognizerIntent(): Intent {
-        return Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(
-                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-            )
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 15000L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
         }
-    }
-
-    private fun backoffMs(errors: Int): Long {
-        return when {
-            errors <= 1 -> 600L
-            errors == 2 -> 1200L
-            errors == 3 -> 2200L
-            else -> 3500L
-        }
-    }
-
-    private fun destroyRecognizer() {
         try {
-            recognizer?.destroy()
-        } catch (_: Exception) {
+            googleRecognizerActive = true
+            _isListening.value = true
+            _isReady.value = false
+            rec.startListening(intent)
+        } catch (e: Exception) {
+            googleRecognizerActive = false
+            _isListening.value = false
+            _isReady.value = false
+            _micLevel.value = 0f
+            destroyGoogleRecognizer()
+            _error.value = e.message ?: "Unable to start microphone."
         }
-        recognizer = null
     }
 
-    private fun hasMicPermission(): Boolean {
-        return ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.RECORD_AUDIO
-        ) == PackageManager.PERMISSION_GRANTED
-    }
-
-    private fun ensureRecognizer(): SpeechRecognizer? {
-        recognizer?.let { return it }
+    private fun ensureGoogleRecognizer(): SpeechRecognizer? {
+        googleRecognizer?.let { return it }
         return try {
             SpeechRecognizer.createSpeechRecognizer(context).also { created ->
-                created.setRecognitionListener(createListener())
-                recognizer = created
+                created.setRecognitionListener(createGoogleListener())
+                googleRecognizer = created
             }
         } catch (_: Exception) {
-            recognizer = null
+            googleRecognizer = null
             null
         }
     }
 
-    private fun createListener(): RecognitionListener {
+    private fun destroyGoogleRecognizer() {
+        try {
+            googleRecognizer?.destroy()
+        } catch (_: Exception) {
+        }
+        googleRecognizer = null
+    }
+
+    private fun createGoogleListener(): RecognitionListener {
         return object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
-                if (!recognizerActive) return
-                consecutiveErrors = 0
+                if (!googleRecognizerActive) return
                 _error.value = null
                 _isReady.value = true
                 _isListening.value = true
             }
 
             override fun onBeginningOfSpeech() {
-                if (!recognizerActive) return
-                mainHandler.removeCallbacks(watchdogRunnable)
+                if (!googleRecognizerActive) return
                 _isReady.value = true
             }
 
             override fun onRmsChanged(rmsdB: Float) {
-                if (!recognizerActive) return
-                val normalized = ((rmsdB + 2f) / 12f).coerceIn(0.05f, 1f)
-                _micLevel.value = normalized
+                if (!googleRecognizerActive) return
+                _micLevel.value = ((rmsdB + 2f) / 12f).coerceIn(0.05f, 1f)
             }
 
-            override fun onBufferReceived(buffer: ByteArray?) {
-            }
+            override fun onBufferReceived(buffer: ByteArray?) {}
 
             override fun onEndOfSpeech() {
                 _micLevel.value = 0.04f
-                if (_continuousMode.value) {
-                    mainHandler.removeCallbacks(watchdogRunnable)
-                    mainHandler.postDelayed(watchdogRunnable, 10000L)
-                }
             }
 
             override fun onError(errorCode: Int) {
-                if (!recognizerActive && !_continuousMode.value) return
-                mainHandler.removeCallbacks(watchdogRunnable)
-                recognizerActive = false
-                _micLevel.value = 0.04f
+                if (!googleRecognizerActive) return
+                googleRecognizerActive = false
+                _isReady.value = false
+                _isListening.value = false
+                _micLevel.value = 0f
 
                 val fallbackText = lastPartialText.trim()
                 lastPartialText = ""
@@ -644,65 +604,25 @@ class SpeechInputController(
                         errorCode == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) &&
                     fallbackText.isNotEmpty()
                 ) {
-                    consecutiveErrors = 0
                     _error.value = null
-                    deliverFinalText(fallbackText)
-                    finishOrContinueAfterUtterance(delayMs = STANDBY_COOLDOWN_MS)
+                    onFinalResult(fallbackText)
                     return
                 }
 
-                if (errorCode == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
-                    _continuousMode.value = false
-                    _isReady.value = false
-                    _isListening.value = false
-                    _error.value = "Microphone permission required."
-                    destroyRecognizer()
-                    return
-                }
-
-                val needsRecreate = errorCode == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
+                if (errorCode == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
                     errorCode == SpeechRecognizer.ERROR_CLIENT ||
-                    errorCode == SpeechRecognizer.ERROR_AUDIO ||
-                    errorCode == ERROR_SERVER_DISCONNECTED
-                if (needsRecreate) {
-                    destroyRecognizer()
+                    errorCode == SpeechRecognizer.ERROR_AUDIO
+                ) {
+                    destroyGoogleRecognizer()
                 }
-
-                if (!_continuousMode.value) {
-                    _isReady.value = false
-                    _isListening.value = false
-                    _error.value = mapErrorCode(errorCode)
-                    return
-                }
-
-                _isListening.value = true
-                _isReady.value = true
-                when (errorCode) {
-                    SpeechRecognizer.ERROR_NO_MATCH,
-                    SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
-                        _error.value = null
-                        consecutiveErrors = 0
-                        returnToStandbyOrFallback(delayMs = STANDBY_COOLDOWN_MS)
-                    }
-                    SpeechRecognizer.ERROR_NETWORK,
-                    SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> {
-                        consecutiveErrors += 1
-                        _error.value = "Speech network issue — listening…"
-                        returnToStandbyOrFallback(delayMs = 800L)
-                    }
-                    else -> {
-                        consecutiveErrors += 1
-                        _error.value = null
-                        returnToStandbyOrFallback(delayMs = backoffMs(consecutiveErrors))
-                    }
-                }
+                _error.value = mapGoogleError(errorCode)
             }
 
             override fun onResults(results: Bundle?) {
-                mainHandler.removeCallbacks(watchdogRunnable)
-                recognizerActive = false
-                _micLevel.value = 0.04f
-                consecutiveErrors = 0
+                googleRecognizerActive = false
+                _isReady.value = false
+                _isListening.value = false
+                _micLevel.value = 0f
 
                 val candidates = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 val spoken = candidates
@@ -716,11 +636,10 @@ class SpeechInputController(
 
                 if (spoken.isNotEmpty()) {
                     _error.value = null
-                    deliverFinalText(spoken)
-                } else if (!_continuousMode.value) {
+                    onFinalResult(spoken)
+                } else {
                     _error.value = "Didn't catch that. Tap mic to try again."
                 }
-                finishOrContinueAfterUtterance(delayMs = STANDBY_COOLDOWN_MS)
             }
 
             override fun onPartialResults(partialResults: Bundle?) {
@@ -735,41 +654,27 @@ class SpeechInputController(
                 }
             }
 
-            override fun onEvent(eventType: Int, params: Bundle?) {
-            }
+            override fun onEvent(eventType: Int, params: Bundle?) {}
         }
     }
 
-    private fun deliverFinalText(text: String) {
-        mainHandler.post {
-            onFinalResult(text)
-        }
+    private fun hasMicPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
     }
 
-    private fun finishOrContinueAfterUtterance(delayMs: Long) {
-        if (_continuousMode.value && handsFreeProvider()) {
-            returnToStandbyOrFallback(delayMs = delayMs)
-        } else {
-            _continuousMode.value = false
-            _isReady.value = false
-            _isListening.value = false
-        }
-    }
-
-    private fun mapErrorCode(code: Int): String {
+    private fun mapGoogleError(code: Int): String {
         return when (code) {
             SpeechRecognizer.ERROR_NO_MATCH -> "Didn't catch that. Tap mic and speak clearly."
             SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech detected. Tap mic to try again."
             SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission required."
             SpeechRecognizer.ERROR_AUDIO -> "Audio input error. Close other mic apps and retry."
             SpeechRecognizer.ERROR_NETWORK,
-            SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Speech network error. Check internet."
+            SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Speech network error. Download On-Device Voice for offline use."
             SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Mic busy. Wait a second and tap again."
             SpeechRecognizer.ERROR_CLIENT -> "Voice session interrupted. Tap mic to retry."
-            ERROR_TOO_MANY_REQUESTS -> "Too many speech requests. Wait a moment."
-            ERROR_SERVER_DISCONNECTED -> "Speech service disconnected. Tap mic to retry."
-            ERROR_LANGUAGE_NOT_SUPPORTED,
-            ERROR_LANGUAGE_UNAVAILABLE -> "Selected voice language unavailable. Switched to default."
             else -> "Voice input failed (code $code)."
         }
     }
@@ -777,41 +682,17 @@ class SpeechInputController(
     internal data class FrameStats(val rms: Double, val maxAbs: Int)
 
     companion object {
-        private const val ERROR_TOO_MANY_REQUESTS = 10
-        private const val ERROR_SERVER_DISCONNECTED = 11
-        private const val ERROR_LANGUAGE_NOT_SUPPORTED = 12
-        private const val ERROR_LANGUAGE_UNAVAILABLE = 13
-
         private const val SAMPLE_RATE_HZ = 16_000
         private const val FRAME_SAMPLES = 320 // 20ms per frame at 16kHz
-        private const val CALIBRATION_FRAMES = 4 // 80ms fast ambient baseline
-        private const val REQUIRED_SPEECH_HITS = 2 // ~20-40ms trigger latency
-        private const val SPIKE_MULTIPLIER = 1.6
-        private const val INITIAL_NOISE_FLOOR = 85.0
-        private const val MIN_NOISE_FLOOR = 35.0
-        private const val MAX_NOISE_FLOOR = 320.0
-        private const val LEVEL_EMIT_INTERVAL_MS = 80L
-        private const val MAX_ZERO_FRAMES = 120 // ~2.4s pure digital zeros
-        private const val ZERO_STREAM_RETRY_MS = 1800L
-        private const val HAL_RELEASE_SETTLE_MS = 30L
-        private const val STANDBY_COOLDOWN_MS = 220L
-        private const val WATCHDOG_TIMEOUT_MS = 45000L
+        private const val LEVEL_EMIT_INTERVAL_MS = 70L
 
         internal fun analyzeFrame(samples: ShortArray, length: Int): FrameStats {
-            if (length <= 0) return FrameStats(0.0, 0)
-            var sumSq = 0.0
-            var maxAbs = 0
-            for (i in 0 until length) {
-                val s = samples[i].toInt()
-                val a = abs(s)
-                if (a > maxAbs) maxAbs = a
-                sumSq += s.toDouble() * s.toDouble()
-            }
-            return FrameStats(rms = sqrt(sumSq / length), maxAbs = maxAbs)
+            val stats = SpeechSegmenter.analyzePcmFrame(samples, length)
+            return FrameStats(rms = stats.rms, maxAbs = stats.maxAbs)
         }
 
         internal fun computeVadThreshold(noiseFloor: Double): Double {
-            return (noiseFloor * 2.15).coerceIn(190.0, 750.0)
+            return SpeechSegmenter.computeSpeechThreshold(noiseFloor)
         }
     }
 }

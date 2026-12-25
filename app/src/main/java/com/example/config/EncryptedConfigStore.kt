@@ -9,6 +9,8 @@ import com.example.model.AgentConfig
 import com.example.model.PerceptionMode
 import com.example.model.ProviderFormat
 import com.example.model.UserMemoryProfile
+import com.example.model.VoiceLanguageMode
+import com.example.model.VoiceModelTier
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import java.security.KeyStore
@@ -43,6 +45,12 @@ class EncryptedConfigStore(context: Context) {
         val storedSig = prefs.getString(KEY_VERIFIED_SIG, "").orEmpty()
         val memoryProfile = decodeMemoryProfile(decrypt(prefs.getString(KEY_MEMORY_PROFILE_ENC, null)))
         val spokenReplies = prefs.getBoolean(KEY_SPOKEN_REPLIES_ENABLED, true)
+        val tierName = prefs.getString(KEY_VOICE_MODEL_TIER, VoiceModelTier.WHISPER_BASE.name)
+        val voiceTier = VoiceModelTier.entries.firstOrNull { it.name == tierName }
+            ?: VoiceModelTier.WHISPER_BASE
+        val langName = prefs.getString(KEY_VOICE_LANGUAGE_MODE, VoiceLanguageMode.AUTO.name)
+        val voiceLang = VoiceLanguageMode.entries.firstOrNull { it.name == langName }
+            ?: VoiceLanguageMode.AUTO
         val migratedModel = if (storedModel.trim() == LEGACY_NVIDIA_MODEL) {
             CURRENT_NVIDIA_MODEL
         } else {
@@ -59,7 +67,9 @@ class EncryptedConfigStore(context: Context) {
             isVerified = wasVerified,
             lastVerifiedSignature = storedSig,
             memoryProfile = memoryProfile,
-            spokenRepliesEnabled = spokenReplies
+            spokenRepliesEnabled = spokenReplies,
+            voiceModelTier = voiceTier,
+            voiceLanguage = voiceLang
         )
         return if (migratedModel != storedModel) {
             val updated = if (wasVerified) {
@@ -96,6 +106,8 @@ class EncryptedConfigStore(context: Context) {
             .putString(KEY_VERIFIED_SIG, config.lastVerifiedSignature)
             .putString(KEY_MEMORY_PROFILE_ENC, encryptedMemory)
             .putBoolean(KEY_SPOKEN_REPLIES_ENABLED, config.spokenRepliesEnabled)
+            .putString(KEY_VOICE_MODEL_TIER, config.voiceModelTier.name)
+            .putString(KEY_VOICE_LANGUAGE_MODE, config.voiceLanguage.name)
             .apply()
     }
 
@@ -106,10 +118,6 @@ class EncryptedConfigStore(context: Context) {
             .distinctBy { it.lowercase() }
             .takeLast(UserMemoryProfile.MAX_FACTS)
         val payload = mapOf(
-            "fullName" to profile.fullName.trim(),
-            "email" to profile.email.trim(),
-            "phone" to profile.phone.trim(),
-            "address" to profile.address.trim(),
             "customInstructions" to profile.customInstructions.trim(),
             "rememberedFacts" to facts
         )
@@ -126,10 +134,6 @@ class EncryptedConfigStore(context: Context) {
                 ?.takeLast(UserMemoryProfile.MAX_FACTS)
                 .orEmpty()
             UserMemoryProfile(
-                fullName = map["fullName"]?.toString()?.trim().orEmpty(),
-                email = map["email"]?.toString()?.trim().orEmpty(),
-                phone = map["phone"]?.toString()?.trim().orEmpty(),
-                address = map["address"]?.toString()?.trim().orEmpty(),
                 customInstructions = map["customInstructions"]?.toString()?.trim().orEmpty(),
                 rememberedFacts = facts
             )
@@ -220,6 +224,8 @@ class EncryptedConfigStore(context: Context) {
         private const val KEY_VERIFIED_SIG = "verified_sig"
         private const val KEY_MEMORY_PROFILE_ENC = "memory_profile_enc"
         private const val KEY_SPOKEN_REPLIES_ENABLED = "spoken_replies_enabled"
+        private const val KEY_VOICE_MODEL_TIER = "voice_model_tier"
+        private const val KEY_VOICE_LANGUAGE_MODE = "voice_language_mode"
         private const val LEGACY_NVIDIA_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
         private const val CURRENT_NVIDIA_MODEL = "qwen/qwen4-35b-a3b"
     }

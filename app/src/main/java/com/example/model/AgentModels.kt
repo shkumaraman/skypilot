@@ -16,6 +16,53 @@ enum class AppTab {
     SETTINGS
 }
 
+enum class VoiceModelTier(
+    val id: String,
+    val label: String,
+    val subtitle: String,
+    val approxSizeMb: Int,
+    val encoderFileName: String,
+    val decoderFileName: String,
+    val tokensFileName: String,
+    val encoderUrl: String,
+    val decoderUrl: String,
+    val tokensUrl: String
+) {
+    WHISPER_BASE(
+        id = "whisper-base-int8",
+        label = "Balanced (~107 MB)",
+        subtitle = "Best Hinglish & accent accuracy (6GB+ RAM)",
+        approxSizeMb = 107,
+        encoderFileName = "base-encoder.int8.onnx",
+        decoderFileName = "base-decoder.int8.onnx",
+        tokensFileName = "base-tokens.txt",
+        encoderUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base/resolve/main/base-encoder.int8.onnx",
+        decoderUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base/resolve/main/base-decoder.int8.onnx",
+        tokensUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base/resolve/main/base-tokens.txt"
+    ),
+    WHISPER_TINY(
+        id = "whisper-tiny-int8",
+        label = "Turbo (~52 MB)",
+        subtitle = "Fastest sub-second response & lighter download",
+        approxSizeMb = 52,
+        encoderFileName = "tiny-encoder.int8.onnx",
+        decoderFileName = "tiny-decoder.int8.onnx",
+        tokensFileName = "tiny-tokens.txt",
+        encoderUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny/resolve/main/tiny-encoder.int8.onnx",
+        decoderUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny/resolve/main/tiny-decoder.int8.onnx",
+        tokensUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny/resolve/main/tiny-tokens.txt"
+    )
+}
+
+enum class VoiceLanguageMode(
+    val label: String,
+    val whisperCode: String
+) {
+    AUTO("Auto (EN / HI)", ""),
+    ENGLISH("English / Roman", "en"),
+    HINDI("Hindi", "hi")
+}
+
 data class EndpointPreset(
     val id: String,
     val label: String,
@@ -65,28 +112,15 @@ data class EndpointPreset(
 }
 
 data class UserMemoryProfile(
-    val fullName: String = "",
-    val email: String = "",
-    val phone: String = "",
-    val address: String = "",
     val customInstructions: String = "",
     val rememberedFacts: List<String> = emptyList()
 ) {
     fun hasAnyData(): Boolean {
-        return fullName.isNotBlank() ||
-            email.isNotBlank() ||
-            phone.isNotBlank() ||
-            address.isNotBlank() ||
-            customInstructions.isNotBlank() ||
-            rememberedFacts.isNotEmpty()
+        return customInstructions.isNotBlank() || rememberedFacts.isNotEmpty()
     }
 
     fun summaryCount(): Int {
         var count = rememberedFacts.size
-        if (fullName.isNotBlank()) count += 1
-        if (email.isNotBlank()) count += 1
-        if (phone.isNotBlank()) count += 1
-        if (address.isNotBlank()) count += 1
         if (customInstructions.isNotBlank()) count += 1
         return count
     }
@@ -107,7 +141,9 @@ data class AgentConfig(
     val isVerified: Boolean = false,
     val lastVerifiedSignature: String = "",
     val memoryProfile: UserMemoryProfile = UserMemoryProfile(),
-    val spokenRepliesEnabled: Boolean = true
+    val spokenRepliesEnabled: Boolean = true,
+    val voiceModelTier: VoiceModelTier = VoiceModelTier.WHISPER_BASE,
+    val voiceLanguage: VoiceLanguageMode = VoiceLanguageMode.AUTO
 ) {
     fun credentialSignature(): String {
         val digest = java.security.MessageDigest.getInstance("SHA-256")

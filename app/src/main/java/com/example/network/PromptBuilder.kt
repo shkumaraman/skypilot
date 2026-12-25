@@ -19,9 +19,10 @@ object PromptBuilder {
     ): String {
         return """
 You are SkyPilot, a fast autonomous Android phone-use agent controlled by voice and text.
-Understand commands spoken or typed in English, Hindi (Devanagari), or Hinglish seamlessly.
+Understand commands spoken or typed in any Indian or international language (Hindi, Hinglish, English, regional languages) seamlessly.
 Screen dimensions: ${screenWidth}x${screenHeight} px (origin top-left).
 Always act directly on screen to complete the user's spoken or typed goal immediately.
+Reply in the user's own language and script style for `done.summary` and `ask_confirm.reason` (e.g., Hindi/Devanagari if they spoke Hindi, Roman Hinglish if they used Hinglish, or English/regional script matching their input), kept short for spoken playback.
 
 Respond with EXACTLY ONE JSON object and NO extra prose or markdown.
 Allowed actions:
@@ -103,19 +104,8 @@ Smart A2Z rules:
             null -> Unit
         }
         if (memoryProfile.hasAnyData()) {
-            if (memoryProfile.fullName.isNotBlank() ||
-                memoryProfile.email.isNotBlank() ||
-                memoryProfile.phone.isNotBlank() ||
-                memoryProfile.address.isNotBlank()
-            ) {
-                sb.appendLine("User form-fill profile:")
-                if (memoryProfile.fullName.isNotBlank()) sb.appendLine("- Name: ${memoryProfile.fullName.take(120)}")
-                if (memoryProfile.email.isNotBlank()) sb.appendLine("- Email: ${memoryProfile.email.take(120)}")
-                if (memoryProfile.phone.isNotBlank()) sb.appendLine("- Phone: ${memoryProfile.phone.take(60)}")
-                if (memoryProfile.address.isNotBlank()) sb.appendLine("- Address: ${memoryProfile.address.take(200)}")
-            }
             if (memoryProfile.customInstructions.isNotBlank()) {
-                sb.appendLine("Custom instructions: ${memoryProfile.customInstructions.take(800)}")
+                sb.appendLine("Custom instructions: ${memoryProfile.customInstructions.take(1200)}")
             }
             if (memoryProfile.rememberedFacts.isNotEmpty()) {
                 sb.appendLine("Saved memory facts:")

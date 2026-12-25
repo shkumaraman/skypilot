@@ -135,6 +135,7 @@ class VoiceSpeaker(
 
     private fun speakInternal(text: String) {
         val engine = tts ?: return
+        applyBestLocaleForText(engine, text)
         mainHandler.removeCallbacks(tailCooldownRunnable)
         val id = "skypilot_tts_${utteranceSeq.getAndIncrement()}"
         activeUtteranceId = id
@@ -150,6 +151,28 @@ class VoiceSpeaker(
         } catch (_: Exception) {
             activeUtteranceId = null
             _isSpeaking.value = false
+        }
+    }
+
+    private fun applyBestLocaleForText(engine: TextToSpeech, text: String) {
+        try {
+            val primaryTag = detectSpeechLanguageTag(text)
+            val candidates = listOf(
+                Locale.forLanguageTag(primaryTag),
+                Locale.forLanguageTag("en-IN"),
+                Locale.getDefault(),
+                Locale.US
+            )
+            for (locale in candidates) {
+                val avail = engine.isLanguageAvailable(locale)
+                if (avail >= TextToSpeech.LANG_AVAILABLE) {
+                    if (engine.language != locale) {
+                        engine.language = locale
+                    }
+                    break
+                }
+            }
+        } catch (_: Exception) {
         }
     }
 
@@ -182,6 +205,44 @@ class VoiceSpeaker(
     companion object {
         private const val ECHO_TAIL_COOLDOWN_MS = 280L
         private const val MAX_SPEECH_LOCK_MS = 12_000L
+
+        internal fun detectSpeechLanguageTag(text: String): String {
+            var devanagari = 0
+            var bengali = 0
+            var gurmukhi = 0
+            var gujarati = 0
+            var odia = 0
+            var tamil = 0
+            var telugu = 0
+            var kannada = 0
+            var malayalam = 0
+            for (ch in text) {
+                when (ch.code) {
+                    in 0x0900..0x097F -> devanagari++
+                    in 0x0980..0x09FF -> bengali++
+                    in 0x0A00..0x0A7F -> gurmukhi++
+                    in 0x0A80..0x0AFF -> gujarati++
+                    in 0x0B00..0x0B7F -> odia++
+                    in 0x0B80..0x0BFF -> tamil++
+                    in 0x0C00..0x0C7F -> telugu++
+                    in 0x0C80..0x0CFF -> kannada++
+                    in 0x0D00..0x0D7F -> malayalam++
+                }
+            }
+            val counts = listOf(
+                "hi-IN" to devanagari,
+                "bn-IN" to bengali,
+                "pa-IN" to gurmukhi,
+                "gu-IN" to gujarati,
+                "or-IN" to odia,
+                "ta-IN" to tamil,
+                "te-IN" to telugu,
+                "kn-IN" to kannada,
+                "ml-IN" to malayalam
+            )
+            val best = counts.maxByOrNull { it.second }
+            return if (best != null && best.second > 0) best.first else "en-IN"
+        }
 
         internal fun sanitizeForSpeech(raw: String): String {
             val cleaned = raw

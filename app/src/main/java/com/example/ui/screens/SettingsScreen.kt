@@ -79,11 +79,14 @@ import com.example.model.AgentConfig
 import com.example.model.EndpointPreset
 import com.example.model.PerceptionMode
 import com.example.model.ProviderFormat
+import com.example.model.VoiceModelTier
 import com.example.ui.ConnectionTestUiState
 import com.example.ui.components.MemoryProfileSection
+import com.example.ui.components.OnDeviceVoiceSection
 import com.example.ui.components.SegmentedChoiceRow
 import com.example.ui.components.StudioSectionCard
 import com.example.ui.components.TelemetryPill
+import com.example.voice.VoiceModelDownloadState
 import com.example.ui.theme.AmberSoft
 import com.example.ui.theme.BrandBlue
 import com.example.ui.theme.BrandBlueSoft
@@ -101,6 +104,7 @@ import kotlin.math.roundToInt
 fun SettingsScreen(
     config: AgentConfig,
     testState: ConnectionTestUiState,
+    voiceModelState: VoiceModelDownloadState,
     onApplyPreset: (EndpointPreset) -> Unit,
     onFormatChange: (ProviderFormat) -> Unit,
     onBaseUrlChange: (String) -> Unit,
@@ -110,12 +114,11 @@ fun SettingsScreen(
     onMaxStepsChange: (Int) -> Unit,
     onHandsFreeMicChange: (Boolean) -> Unit,
     onSpokenRepliesChange: (Boolean) -> Unit,
-    onFullNameChange: (String) -> Unit,
-    onEmailChange: (String) -> Unit,
-    onPhoneChange: (String) -> Unit,
-    onAddressChange: (String) -> Unit,
+    onVoiceModelTierChange: (VoiceModelTier) -> Unit,
+    onDownloadVoiceModel: () -> Unit,
+    onCancelVoiceModelDownload: () -> Unit,
+    onDeleteVoiceModel: () -> Unit,
     onCustomInstructionsChange: (String) -> Unit,
-    onAddMemoryFact: (String) -> Unit,
     onRemoveMemoryFactAt: (Int) -> Unit,
     onClearMemoryFacts: () -> Unit,
     onTestAndSave: () -> Unit,
@@ -516,14 +519,20 @@ fun SettingsScreen(
                 }
 
                 item {
+                    OnDeviceVoiceSection(
+                        selectedTier = config.voiceModelTier,
+                        downloadState = voiceModelState,
+                        onTierSelected = onVoiceModelTierChange,
+                        onDownloadClick = onDownloadVoiceModel,
+                        onCancelDownload = onCancelVoiceModelDownload,
+                        onDeleteModel = onDeleteVoiceModel
+                    )
+                }
+
+                item {
                     MemoryProfileSection(
                         profile = config.memoryProfile,
-                        onFullNameChange = onFullNameChange,
-                        onEmailChange = onEmailChange,
-                        onPhoneChange = onPhoneChange,
-                        onAddressChange = onAddressChange,
                         onCustomInstructionsChange = onCustomInstructionsChange,
-                        onAddMemoryFact = onAddMemoryFact,
                         onRemoveMemoryFactAt = onRemoveMemoryFactAt,
                         onClearMemoryFacts = onClearMemoryFacts
                     )

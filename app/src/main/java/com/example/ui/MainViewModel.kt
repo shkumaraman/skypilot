@@ -21,7 +21,9 @@ import com.example.model.PermissionSnapshot
 import com.example.model.ProviderFormat
 import com.example.model.StepLogEntry
 import com.example.model.UserMemoryProfile
+import com.example.model.VoiceModelTier
 import com.example.network.TestConnectionResult
+import com.example.voice.VoiceModelDownloadState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,9 +41,6 @@ data class ConnectionTestUiState(
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as SkyPilotApp
-
-    private val _showSplash = MutableStateFlow(true)
-    val showSplash: StateFlow<Boolean> = _showSplash.asStateFlow()
 
     private val _selectedTab = MutableStateFlow(AppTab.CONSOLE)
     val selectedTab: StateFlow<AppTab> = _selectedTab.asStateFlow()
@@ -69,6 +68,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val isListening: StateFlow<Boolean> = app.speechController.isListening
     val isMicReady: StateFlow<Boolean> = app.speechController.isReady
     val isSpeakingTts: StateFlow<Boolean> = app.voiceSpeaker.isSpeaking
+    val usingOnDeviceStt: StateFlow<Boolean> = app.speechController.usingOnDeviceStt
+    val voiceModelState: StateFlow<VoiceModelDownloadState> = app.voiceModelManager.state
     val micLevel: StateFlow<Float> = app.speechController.micLevel
     val partialSpeech: StateFlow<String> = app.speechController.partialText
     val speechError: StateFlow<String?> = app.speechController.error
@@ -100,10 +101,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _permissions.update { it.copy(mediaProjectionReady = capturing) }
             }
         }
-    }
-
-    fun dismissSplash() {
-        _showSplash.value = false
     }
 
     fun selectTab(tab: AppTab) {
@@ -195,21 +192,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         app.updateStoredConfig(updated)
     }
 
-    fun updateFullName(name: String) = updateMemoryField { it.copy(fullName = name) }
+    fun updateVoiceModelTier(tier: VoiceModelTier) {
+        _draftConfig.update { it.copy(voiceModelTier = tier) }
+        val updated = app.configState.value.copy(voiceModelTier = tier)
+        app.updateStoredConfig(updated)
+    }
 
-    fun updateEmail(email: String) = updateMemoryField { it.copy(email = email) }
+    fun downloadOnDeviceVoiceModel() {
+        app.voiceModelManager.startDownload(app.configState.value.voiceModelTier)
+    }
 
-    fun updatePhone(phone: String) = updateMemoryField { it.copy(phone = phone) }
+    fun cancelVoiceModelDownload() {
+        app.voiceModelManager.cancelDownload()
+    }
 
-    fun updateAddress(address: String) = updateMemoryField { it.copy(address = address) }
+    fun deleteOnDeviceVoiceModel() {
+        app.voiceModelManager.deleteModel(app.configState.value.voiceModelTier)
+    }
 
     fun updateCustomInstructions(instructions: String) =
         updateMemoryField { it.copy(customInstructions = instructions) }
-
-    fun addMemoryFact(fact: String) {
-        memorySaveJob?.cancel()
-        app.addRememberedFact(fact)
-    }
 
     fun removeMemoryFactAt(index: Int) {
         memorySaveJob?.cancel()
