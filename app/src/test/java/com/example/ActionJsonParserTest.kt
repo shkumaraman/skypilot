@@ -254,9 +254,9 @@ class ActionJsonParserTest {
         assertEquals(0.06f, clampedHigh, 0.0001f)
         assertEquals(0.005f, clampedLow, 0.0001f)
 
-        // Yield mic during external media/video or phone calls, but not solely for our own TTS
+        // Whisper + AudioRecord stays ON during video/music and only yields during active phone/VoIP calls
         assertTrue(
-            com.example.voice.SpeechInputController.shouldYieldMicForMedia(
+            !com.example.voice.SpeechInputController.shouldYieldMicForMedia(
                 isTtsSpeaking = false,
                 isMusicActive = true,
                 isInCallMode = false

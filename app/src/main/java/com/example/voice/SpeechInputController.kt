@@ -4,12 +4,11 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
-import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
-import android.os.Build
+import android.media.audiofx.NoiseSuppressor
 import android.os.Handler
 import android.os.Looper
 import androidx.core.content.ContextCompat
@@ -33,7 +32,8 @@ import kotlin.math.sqrt
  *
  * - Zero Google SpeechRecognizer dependency and zero system beep sounds.
  * - Keeps a 350ms pre-roll ring buffer so the first syllable is never clipped.
- * - Automatically releases the mic when external video/music/calls play, and resumes ~3.5s after they end.
+ * - Stays continuously active during videos, music, and other media without stealing audio focus;
+ *   only yields the mic during active phone/VoIP calls and resumes ~3.5s after they end.
  */
 class SpeechInputController(
     private val context: Context,
@@ -62,8 +62,6 @@ class SpeechInputController(
     private var resumeContinuousAfterManual = false
     @Volatile
     private var lastMediaActiveAtMs = 0L
-    @Volatile
-    private var playbackCallbackRegistered = false
 
     private val _continuousMode = MutableStateFlow(false)
     val continuousMode: StateFlow<Boolean> = _continuousMode.asStateFlow()
@@ -92,31 +90,6 @@ class SpeechInputController(
         val wasManualOverride: Boolean,
         val restoreContinuous: Boolean
     )
-
-    private val audioPlaybackCallback: AudioManager.AudioPlaybackCallback? =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            object : AudioManager.AudioPlaybackCallback() {
-                override fun onPlaybackConfigChanged(configs: MutableList<android.media.AudioPlaybackConfiguration>?) {
-                    if (!_continuousMode.value || manualOverrideDuringMedia) return
-                    val hasMediaUsage = configs?.any { cfg ->
-                        val usage = cfg.audioAttributes?.usage
-                        usage == AudioAttributes.USAGE_MEDIA ||
-                            usage == AudioAttributes.USAGE_GAME ||
-                            usage == AudioAttributes.USAGE_VOICE_COMMUNICATION
-                    } == true
-                    if (isExternalMediaActive() || (isRecordingActive && hasMediaUsage && !isEchoBlockedProvider())) {
-                        lastMediaActiveAtMs = System.currentTimeMillis()
-                        mainHandler.post {
-                            if (_continuousMode.value && !manualOverrideDuringMedia && !isEchoBlockedProvider()) {
-                                enterPausedForMediaState()
-                            }
-                        }
-                    }
-                }
-            }
-        } else {
-            null
-        }
 
     fun toggleListening() {
         mainHandler.post {
@@ -220,7 +193,6 @@ class SpeechInputController(
         _error.value = null
 
         if (continuous) {
-            registerPlaybackCallbackIfNeeded()
             startMediaMonitor()
             if (isExternalMediaActive()) {
                 lastMediaActiveAtMs = System.currentTimeMillis()
@@ -228,7 +200,6 @@ class SpeechInputController(
                 return
             }
         } else {
-            unregisterPlaybackCallback()
             stopMediaMonitor()
         }
 
@@ -278,7 +249,6 @@ class SpeechInputController(
         manualOverrideDuringMedia = false
         resumeContinuousAfterManual = false
         lastMediaActiveAtMs = 0L
-        unregisterPlaybackCallback()
         stopMediaMonitor()
         stopCaptureOnly()
         decodeJob?.cancel()
@@ -339,7 +309,6 @@ class SpeechInputController(
                         resumeContinuousAfterManual = false
                         if (restore) {
                             _continuousMode.value = true
-                            registerPlaybackCallbackIfNeeded()
                             if (isExternalMediaActive()) {
                                 lastMediaActiveAtMs = System.currentTimeMillis()
                                 enterPausedForMediaState()
@@ -400,7 +369,17 @@ class SpeechInputController(
                 return@launch
             }
 
+            var noiseSuppressor: NoiseSuppressor? = null
             try {
+                noiseSuppressor = try {
+                    if (NoiseSuppressor.isAvailable()) {
+                        NoiseSuppressor.create(record.audioSessionId)?.apply { enabled = true }
+                    } else {
+                        null
+                    }
+                } catch (_: Throwable) {
+                    null
+                }
                 record.startRecording()
                 mainScope.launch {
                     if (isRecordingActive) {
@@ -548,6 +527,10 @@ class SpeechInputController(
                 }
             } finally {
                 try {
+                    noiseSuppressor?.release()
+                } catch (_: Throwable) {
+                }
+                try {
                     record.stop()
                 } catch (_: Exception) {
                 }
@@ -617,28 +600,6 @@ class SpeechInputController(
         )
     }
 
-    private fun registerPlaybackCallbackIfNeeded() {
-        if (playbackCallbackRegistered) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioPlaybackCallback != null) {
-            try {
-                audioManager?.registerAudioPlaybackCallback(audioPlaybackCallback, mainHandler)
-                playbackCallbackRegistered = true
-            } catch (_: Exception) {
-            }
-        }
-    }
-
-    private fun unregisterPlaybackCallback() {
-        if (!playbackCallbackRegistered) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioPlaybackCallback != null) {
-            try {
-                audioManager?.unregisterAudioPlaybackCallback(audioPlaybackCallback)
-            } catch (_: Exception) {
-            }
-        }
-        playbackCallbackRegistered = false
-    }
-
     private fun hasMicPermission(): Boolean {
         return ContextCompat.checkSelfPermission(
             context,
@@ -679,9 +640,9 @@ class SpeechInputController(
             isMusicActive: Boolean,
             isInCallMode: Boolean
         ): Boolean {
-            if (isInCallMode) return true
-            if (isTtsSpeaking) return false
-            return isMusicActive
+            // AudioRecord + Whisper Small does not steal audio focus or beep,
+            // so keep listening during videos/music and only yield for phone/VoIP calls.
+            return isInCallMode
         }
 
         internal fun computeMediaResumeWaitMs(
