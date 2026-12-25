@@ -1,13 +1,16 @@
 package com.example.agent
 
 import com.example.accessibility.SkyPilotAccessibilityService
+import com.example.accessibility.UiTreeExtractor
 import com.example.capture.ScreenCaptureService
+import com.example.device.CanvasDrawingHelper
 import com.example.device.ContactsAndCallHelper
 import com.example.device.DeviceControlHelper
 import com.example.model.ActionHistoryEntry
 import com.example.model.AgentAction
 import com.example.model.AgentConfig
 import com.example.model.AgentPhase
+import com.example.model.CanvasBounds
 import com.example.model.OverlayVisual
 import com.example.model.PerceptionMode
 import com.example.model.StepLogEntry
@@ -98,6 +101,28 @@ class AgentLoopController(
 
         loopJob = scope.launch {
             runLoop(config)
+        }
+    }
+
+    fun runDirectUtility(goal: String, badge: String, runner: () -> String) {
+        val trimmed = goal.trim()
+        if (trimmed.isEmpty()) return
+        stopInternal(resetPhase = false, hideOrb = false)
+        currentGoal = trimmed
+        _activeGoal.value = trimmed
+        pendingBargeIn = null
+        resetRepeatTracker = true
+        history.clear()
+        _currentStep.value = 1
+        appendLog(0, "GOAL", trimmed, StepStatus.OK)
+        val outcome = runner()
+        val failed = outcome.startsWith("Failed")
+        appendLog(1, badge, outcome, if (failed) StepStatus.ERROR else StepStatus.OK)
+        if (failed) {
+            setPhase(AgentPhase.Error(outcome), 1, 1)
+        } else {
+            val spokenOutcome = outcome.replaceFirstChar { it.uppercaseChar() }
+            setPhase(AgentPhase.Completed(spokenOutcome), 1, 1)
         }
     }
 
@@ -213,13 +238,21 @@ class AgentLoopController(
 
                 val (screenW, screenH) = service.getScreenSize()
                 val (fgPkg, nodes) = service.captureScreenState()
+                val canvasBounds = UiTreeExtractor.inferCanvasBounds(nodes, screenW, screenH)
                 val fingerprint = buildScreenFingerprint(fgPkg, nodes)
                 val screenChanged = previousFingerprint?.let { it != fingerprint }
                 previousFingerprint = fingerprint
 
                 if (screenChanged == false && lastExecutedAction != null && recoveryHint == null) {
                     if (lastExecutedAction is AgentAction.Tap || lastExecutedAction is AgentAction.TapText || lastExecutedAction is AgentAction.Scroll) {
-                        recoveryHint = "Screen did not change after ${lastExecutedAction.actionName}. Try tap_text, scroll_find, or a different control — or return done if already finished."
+                        val navHint = PromptBuilder.summarizeNavigationAffordances(nodes)
+                        recoveryHint = buildString {
+                            append("Screen did not change after ${lastExecutedAction.actionName}. ")
+                            append("Explore like a human: try Search, scroll_find(down/up), switch tabs/menu, or tap Back before giving up.")
+                            if (!navHint.isNullOrBlank()) {
+                                append(" Available here -> $navHint")
+                            }
+                        }
                     }
                 }
 
@@ -254,7 +287,8 @@ class AgentLoopController(
                     screenChanged = screenChanged,
                     memoryProfile = liveConfig.memoryProfile,
                     recoveryHint = recoveryHint,
-                    installedAppsHint = installedAppsHint
+                    installedAppsHint = installedAppsHint,
+                    canvasBounds = canvasBounds
                 )
                 recoveryHint = null
 
@@ -295,7 +329,7 @@ class AgentLoopController(
                     continue
                 }
 
-                val parsed = ActionJsonParser.parse(rawResponse, screenW, screenH)
+                val parsed = ActionJsonParser.parse(rawResponse, screenW, screenH, canvasBounds)
                 val action = when (parsed) {
                     is ParseResult.Success -> parsed.action
                     is ParseResult.Failure -> {
@@ -365,7 +399,7 @@ class AgentLoopController(
                         val outcome = when (action) {
                             is AgentAction.CallContact -> executeCallWithConfirm(service, action, step, maxSteps)
                             is AgentAction.ReplyNotification -> executeReplyWithConfirm(service, action, step, maxSteps)
-                            else -> executeAction(service, action)
+                            else -> executeAction(service, action, canvasBounds)
                         }
                         lastExecutedAction = action
                         lastExecutedOutcome = outcome
@@ -373,6 +407,16 @@ class AgentLoopController(
                         val detail = action.reason.ifBlank { action.compactSignature() }
                         appendLog(step, action.actionName.uppercase(), "$detail · $outcome", status, latency)
                         recordHistory(step, action.compactSignature(), outcome)
+                        if (action is AgentAction.ScrollFind && outcome.startsWith("Failed")) {
+                            val navHint = PromptBuilder.summarizeNavigationAffordances(service.extractUiTree())
+                            recoveryHint = buildString {
+                                append("scroll_find did not find '${action.query}'. ")
+                                append("Try a Search bar/icon, switch a visible tab/menu, or press Back and look in another section.")
+                                if (!navHint.isNullOrBlank()) {
+                                    append(" Visible navigation -> $navHint")
+                                }
+                            }
+                        }
                         interruptibleDelay(settleDelayMs(action))
                     }
                 }
@@ -417,7 +461,10 @@ class AgentLoopController(
             is AgentAction.SetClipboard,
             is AgentAction.ShareText,
             is AgentAction.RememberFact,
-            is AgentAction.ForgetFact -> true
+            is AgentAction.ForgetFact,
+            is AgentAction.DrawPath,
+            is AgentAction.DrawShape,
+            is AgentAction.DrawText -> true
             else -> false
         }
     }
@@ -435,6 +482,8 @@ class AgentLoopController(
                 a.target.equals(b.target, ignoreCase = true)
             a is AgentAction.TapText && b is AgentAction.TapText ->
                 a.query.equals(b.query, ignoreCase = true)
+            a is AgentAction.ScrollFind && b is AgentAction.ScrollFind ->
+                a.query.equals(b.query, ignoreCase = true) && a.direction == b.direction
             a is AgentAction.OpenUrl && b is AgentAction.OpenUrl ->
                 a.url.equals(b.url, ignoreCase = true)
             a is AgentAction.OpenSettings && b is AgentAction.OpenSettings ->
@@ -562,7 +611,8 @@ class AgentLoopController(
 
     private suspend fun executeAction(
         service: SkyPilotAccessibilityService,
-        action: AgentAction
+        action: AgentAction,
+        canvasBounds: CanvasBounds
     ): String {
         return when (action) {
             is AgentAction.Tap -> {
@@ -638,13 +688,70 @@ class AgentLoopController(
                 }
             }
             is AgentAction.DrawPath -> {
+                val strokes = action.strokes.ifEmpty {
+                    if (action.points.size >= 2) listOf(action.points) else emptyList()
+                }
+                if (strokes.isEmpty()) return "Failed draw path: empty points"
                 overlayManager.showVisual(
                     OverlayVisual.DrawTrail(
                         id = idSeq.getAndIncrement(),
-                        points = action.points
+                        points = strokes.first(),
+                        strokes = strokes,
+                        durationMs = (strokes.size * 500L).coerceIn(1400L, 4200L)
                     )
                 )
-                if (service.drawPath(action.points, action.durationMs)) "drew ${action.points.size} pts" else "Failed draw path"
+                val singleDuration = if (strokes.size == 1) action.durationMs else 0L
+                if (service.drawStrokes(strokes, singleDuration)) {
+                    "drew ${strokes.size} stroke(s)"
+                } else {
+                    "Failed draw path"
+                }
+            }
+            is AgentAction.DrawShape -> {
+                val strokes = CanvasDrawingHelper.buildShapeStrokes(
+                    rawShape = action.shape,
+                    bounds = canvasBounds,
+                    cx = action.cx,
+                    cy = action.cy,
+                    size = action.size
+                )
+                if (strokes.isEmpty()) return "Failed draw shape: invalid bounds"
+                overlayManager.showVisual(
+                    OverlayVisual.DrawTrail(
+                        id = idSeq.getAndIncrement(),
+                        points = strokes.first(),
+                        strokes = strokes,
+                        durationMs = (strokes.size * 360L).coerceIn(1600L, 4500L)
+                    )
+                )
+                if (service.drawStrokes(strokes)) {
+                    "drew ${action.shape} (${strokes.size} stroke(s))"
+                } else {
+                    "Failed draw ${action.shape}"
+                }
+            }
+            is AgentAction.DrawText -> {
+                val strokes = CanvasDrawingHelper.buildTextStrokes(
+                    rawText = action.text,
+                    bounds = canvasBounds,
+                    cx = action.cx,
+                    cy = action.cy,
+                    fontSize = action.fontSize
+                )
+                if (strokes.isEmpty()) return "Failed draw text: no drawable characters"
+                overlayManager.showVisual(
+                    OverlayVisual.DrawTrail(
+                        id = idSeq.getAndIncrement(),
+                        points = strokes.first(),
+                        strokes = strokes,
+                        durationMs = (strokes.size * 240L).coerceIn(1800L, 5000L)
+                    )
+                )
+                if (service.drawStrokes(strokes)) {
+                    "wrote '${action.text}' (${strokes.size} stroke(s))"
+                } else {
+                    "Failed draw text"
+                }
             }
             is AgentAction.TypeText -> {
                 if (service.typeText(action.text)) {

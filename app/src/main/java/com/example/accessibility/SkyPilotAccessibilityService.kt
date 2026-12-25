@@ -40,12 +40,10 @@ import kotlin.coroutines.resume
 
 class SkyPilotAccessibilityService : AccessibilityService() {
 
-    @Volatile
-    private var torchEnabled: Boolean = false
     private var torchCallbackRegistered: Boolean = false
     private val torchCallback = object : CameraManager.TorchCallback() {
         override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
-            torchEnabled = enabled
+            DeviceControlHelper.updateObservedTorchState(enabled)
         }
     }
 
@@ -233,15 +231,47 @@ class SkyPilotAccessibilityService : AccessibilityService() {
     }
 
     suspend fun drawPath(points: List<ScreenPoint>, durationMs: Long = 700L): Boolean {
-        if (points.size < 2) return false
-        val path = Path().apply {
-            moveTo(points.first().x.toFloat(), points.first().y.toFloat())
-            for (i in 1 until points.size) {
-                lineTo(points[i].x.toFloat(), points[i].y.toFloat())
+        return drawStrokes(listOf(points), durationMs)
+    }
+
+    suspend fun drawStrokes(
+        strokes: List<List<ScreenPoint>>,
+        strokeDurationMs: Long = 0L
+    ): Boolean {
+        val cleanStrokes = com.example.device.CanvasDrawingHelper.normalizeStrokeList(strokes)
+        if (cleanStrokes.isEmpty()) return false
+
+        var succeededCount = 0
+        val useExplicitSingleDuration = cleanStrokes.size == 1 && strokeDurationMs > 0L
+
+        for ((idx, pts) in cleanStrokes.withIndex()) {
+            var totalLenPx = 0.0
+            val path = Path().apply {
+                moveTo(pts.first().x.toFloat(), pts.first().y.toFloat())
+                for (i in 1 until pts.size) {
+                    val prev = pts[i - 1]
+                    val cur = pts[i]
+                    totalLenPx += kotlin.math.hypot(
+                        (cur.x - prev.x).toDouble(),
+                        (cur.y - prev.y).toDouble()
+                    )
+                    lineTo(cur.x.toFloat(), cur.y.toFloat())
+                }
+            }
+            val duration = if (useExplicitSingleDuration) {
+                strokeDurationMs.coerceIn(180L, 2500L)
+            } else {
+                (140L + (totalLenPx * 0.65).toLong()).coerceIn(160L, 1800L)
+            }
+            val stroke = GestureDescription.StrokeDescription(path, 0L, duration)
+            if (dispatchGestureAsync(GestureDescription.Builder().addStroke(stroke).build())) {
+                succeededCount += 1
+            }
+            if (idx < cleanStrokes.lastIndex) {
+                delay(75L)
             }
         }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceIn(200L, 2500L))
-        return dispatchGestureAsync(GestureDescription.Builder().addStroke(stroke).build())
+        return succeededCount > 0
     }
 
     suspend fun scroll(direction: ScrollDirection): Boolean {
@@ -301,25 +331,66 @@ class SkyPilotAccessibilityService : AccessibilityService() {
             return "found '$label' at (${hit.x},${hit.y})"
         }
 
-        var prevSig = initialNodes.take(12).joinToString("|") { "${it.text}:${it.x},${it.y}" }
-        val limit = maxScrolls.coerceIn(1, 10)
+        fun viewportSig(nodes: List<ScreenNode>): String {
+            return nodes.take(24).joinToString("|") {
+                "${it.text.take(24)}:${it.contentDescription.take(20)}:${it.x},${it.y}"
+            }
+        }
+
+        var prevSig = viewportSig(initialNodes)
+        val limit = maxScrolls.coerceIn(2, 10)
+        var totalScrolls = 0
+        var primaryMoved = false
+        var hitBoundary = false
+
         for (i in 1..limit) {
             if (!scroll(direction)) {
                 return "Failed scroll on step $i"
             }
-            delay(440L)
+            totalScrolls += 1
+            delay(430L)
             val afterNodes = extractUiTree()
             findMatchInNodes(afterNodes, needle)?.let { hit ->
                 val label = hit.text.ifBlank { hit.contentDescription.ifBlank { needle } }
-                return "found '$label' at (${hit.x},${hit.y}) after $i scroll(s)"
+                return "found '$label' at (${hit.x},${hit.y}) after $totalScrolls scroll(s)"
             }
-            val nextSig = afterNodes.take(12).joinToString("|") { "${it.text}:${it.x},${it.y}" }
+            val nextSig = viewportSig(afterNodes)
             if (nextSig == prevSig) {
-                return "Failed: reached end of list without finding '$needle'"
+                hitBoundary = true
+                break
             }
+            primaryMoved = true
             prevSig = nextSig
         }
-        return "Failed: '$needle' not visible after $limit scrolls"
+
+        // Human-like fallback: if scrolling down didn't find it (e.g. list started mid-page or at bottom), check upward too.
+        val reverseDir = when (direction) {
+            ScrollDirection.DOWN -> ScrollDirection.UP
+            ScrollDirection.UP -> ScrollDirection.DOWN
+            else -> null
+        }
+        if (reverseDir != null && (hitBoundary || primaryMoved)) {
+            val reverseChecks = if (primaryMoved) 4 else 3
+            for (r in 1..reverseChecks) {
+                if (!scroll(reverseDir)) break
+                totalScrolls += 1
+                delay(430L)
+                val revNodes = extractUiTree()
+                findMatchInNodes(revNodes, needle)?.let { hit ->
+                    val label = hit.text.ifBlank { hit.contentDescription.ifBlank { needle } }
+                    return "found '$label' at (${hit.x},${hit.y}) after scanning ${reverseDir.wireName} ($totalScrolls total scrolls)"
+                }
+                val revSig = viewportSig(revNodes)
+                if (revSig == prevSig) break
+                prevSig = revSig
+            }
+        }
+
+        return if (!primaryMoved && hitBoundary) {
+            "Failed: screen could not scroll for '$needle' — try Search bar/icon, switch tabs, or go Back"
+        } else {
+            "Failed: '$needle' not visible after $totalScrolls scroll(s) — try Search bar/icon, switch tabs, or go Back"
+        }
     }
 
     suspend fun closeCurrent(mode: String = "auto"): String {
@@ -820,29 +891,7 @@ class SkyPilotAccessibilityService : AccessibilityService() {
 
     fun toggleTorch(mode: String): String {
         registerTorchCallbackIfPossible()
-        return try {
-            val cm = getSystemService(CameraManager::class.java)
-                ?: return "Failed: CameraManager unavailable"
-            val camId = cm.cameraIdList.firstOrNull { id ->
-                val chars = cm.getCameraCharacteristics(id)
-                val hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
-                val facing = chars.get(CameraCharacteristics.LENS_FACING)
-                hasFlash && facing == CameraCharacteristics.LENS_FACING_BACK
-            } ?: cm.cameraIdList.firstOrNull { id ->
-                cm.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
-            } ?: return "Failed: no flashlight hardware"
-
-            val desired = when (mode.trim().lowercase()) {
-                "on" -> true
-                "off" -> false
-                else -> !torchEnabled
-            }
-            cm.setTorchMode(camId, desired)
-            torchEnabled = desired
-            if (desired) "flashlight on" else "flashlight off"
-        } catch (_: Exception) {
-            "Failed toggling flashlight"
-        }
+        return DeviceControlHelper.toggleTorch(this, mode)
     }
 
     fun mediaControl(command: String): String {
@@ -887,6 +936,7 @@ class SkyPilotAccessibilityService : AccessibilityService() {
     private fun findMatchInNodes(nodes: List<ScreenNode>, needle: String): ScreenNode? {
         val q = needle.trim().lowercase()
         if (q.isEmpty()) return null
+        val qTokens = q.split(Regex("\\s+")).filter { it.length >= 2 }
         fun score(node: ScreenNode): Int {
             val fields = listOf(node.text, node.contentDescription, node.hint)
             var best = 0
@@ -897,6 +947,7 @@ class SkyPilotAccessibilityService : AccessibilityService() {
                     f == q -> 100
                     f.startsWith(q) -> 80
                     f.contains(q) -> 60
+                    qTokens.size >= 2 && qTokens.all { tok -> f.contains(tok) } -> 50
                     else -> 0
                 }
                 if (s > best) best = s

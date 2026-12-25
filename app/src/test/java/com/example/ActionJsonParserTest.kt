@@ -150,8 +150,8 @@ class ActionJsonParserTest {
             client.buildOpenAiUrl("https://api.openai.com/v1/")
         )
         assertEquals(
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
-            client.buildGeminiUrl("https://generativelanguage.googleapis.com/v1beta/", "gemini-2.5-flash")
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+            client.buildGeminiUrl("https://generativelanguage.googleapis.com/v1beta/", "gemini-3.5-flash-lite")
         )
     }
 
@@ -499,5 +499,190 @@ class ActionJsonParserTest {
         val res = client.requestAction(cfg, "sys", "usr", null)
         assertTrue(res is com.example.network.AiResponse.Success)
         assertEquals(2, attempts)
+    }
+
+    @Test
+    fun updatesGeminiPresetAndMusicVadAndExplorationAndDirectTorch() {
+        val gemini = com.example.model.EndpointPreset.ALL.first { it.id == "gemini" }
+        val openRouter = com.example.model.EndpointPreset.ALL.first { it.id == "openrouter" }
+        assertEquals("gemini-3.5-flash-lite", gemini.modelName)
+        assertEquals("google/gemini-3.5-flash-lite", openRouter.modelName)
+
+        val quietThresh = com.example.voice.SpeechSegmenter.computeSpeechThreshold(95.0, isMusicActive = false)
+        val musicThresh = com.example.voice.SpeechSegmenter.computeSpeechThreshold(95.0, isMusicActive = true)
+        assertTrue(musicThresh > quietThresh)
+        assertTrue(musicThresh >= 360.0)
+
+        val nodes = listOf(
+            com.example.model.ScreenNode(
+                index = 0,
+                text = "",
+                contentDescription = "Search",
+                resourceId = "com.app:id/search_btn",
+                className = "android.widget.ImageButton",
+                clickable = true,
+                editable = false,
+                x = 920,
+                y = 140
+            ),
+            com.example.model.ScreenNode(
+                index = 1,
+                text = "Shorts",
+                contentDescription = "Shorts",
+                resourceId = "com.app:id/tab_shorts",
+                className = "android.widget.TabWidget",
+                clickable = true,
+                editable = false,
+                x = 320,
+                y = 2280,
+                selected = false
+            ),
+            com.example.model.ScreenNode(
+                index = 2,
+                text = "",
+                contentDescription = "",
+                resourceId = "com.app:id/feed_list",
+                className = "androidx.recyclerview.widget.RecyclerView",
+                clickable = false,
+                editable = false,
+                x = 540,
+                y = 1200,
+                scrollable = true
+            )
+        )
+        val nav = PromptBuilder.summarizeNavigationAffordances(nodes)
+        assertNotNull(nav)
+        assertTrue(nav!!.contains("Search='Search'@(920,140)"))
+        assertTrue(nav.contains("Shorts"))
+        assertTrue(nav.contains("ScrollableContainers=1"))
+
+        assertEquals("on", SkyPilotApp.matchDirectTorchMode("flash jala do"))
+        assertEquals("off", SkyPilotApp.matchDirectTorchMode("flashlight band karo"))
+        assertEquals("toggle", SkyPilotApp.matchDirectTorchMode("torch"))
+        assertNull(SkyPilotApp.matchDirectTorchMode("flash off karke youtube kholo"))
+    }
+
+    @Test
+    fun parsesDrawingShapesTextMultiStrokeAndInfersSafeCanvasAxis() {
+        val bounds = com.example.model.CanvasBounds(left = 80, top = 260, right = 1000, bottom = 1900, detectedBy = "canvas_view")
+
+        val shapeRes = (ActionJsonParser.parse(
+            """{"action":"draw_shape","shape":"house","reason":"Draw house"}""",
+            1080,
+            2400,
+            bounds
+        ) as ParseResult.Success).action as AgentAction.DrawShape
+        assertEquals("house", shapeRes.shape)
+
+        val textRes = (ActionJsonParser.parse(
+            """{"action":"draw_text","text":"AMAN 2026","reason":"Write name"}""",
+            1080,
+            2400,
+            bounds
+        ) as ParseResult.Success).action as AgentAction.DrawText
+        assertEquals("AMAN 2026", textRes.text)
+
+        val normMulti = (ActionJsonParser.parse(
+            """{"action":"draw_path","strokes":[[{"x":0,"y":0},{"x":1000,"y":1000}],[{"x":500,"y":0},{"x":500,"y":1000}]],"coord_space":"normalized"}""",
+            1080,
+            2400,
+            bounds
+        ) as ParseResult.Success).action as AgentAction.DrawPath
+        assertEquals(2, normMulti.strokes.size)
+        assertEquals(80, normMulti.strokes[0][0].x)
+        assertEquals(260, normMulti.strokes[0][0].y)
+        assertEquals(1000, normMulti.strokes[0][1].x)
+        assertEquals(1900, normMulti.strokes[0][1].y)
+
+        val houseStrokes = com.example.device.CanvasDrawingHelper.buildShapeStrokes("house", bounds)
+        assertTrue(houseStrokes.size >= 4)
+        houseStrokes.flatten().forEach { pt ->
+            assertTrue(pt.x in bounds.left..bounds.right)
+            assertTrue(pt.y in bounds.top..bounds.bottom)
+        }
+
+        val textStrokes = com.example.device.CanvasDrawingHelper.buildTextStrokes("HELLO AMAN!", bounds)
+        assertTrue(textStrokes.size >= 10)
+        textStrokes.flatten().forEach { pt ->
+            assertTrue(pt.x in bounds.left..bounds.right)
+            assertTrue(pt.y in bounds.top..bounds.bottom)
+        }
+
+        val hindiTextStrokes = com.example.device.CanvasDrawingHelper.buildTextStrokes("राम Café!", bounds)
+        assertTrue(hindiTextStrokes.size >= 8)
+        hindiTextStrokes.flatten().forEach { pt ->
+            assertTrue(pt.x in bounds.left..bounds.right)
+            assertTrue(pt.y in bounds.top..bounds.bottom)
+        }
+
+        val uiNodes = listOf(
+            com.example.model.ScreenNode(
+                index = 0,
+                text = "Brush",
+                contentDescription = "Brush",
+                resourceId = "com.paint:id/toolbar_brush",
+                className = "android.widget.ImageButton",
+                clickable = true,
+                editable = false,
+                x = 180,
+                y = 140,
+                left = 120,
+                top = 90,
+                right = 240,
+                bottom = 200
+            ),
+            com.example.model.ScreenNode(
+                index = 1,
+                text = "",
+                contentDescription = "",
+                resourceId = "com.paint:id/drawing_canvas",
+                className = "android.view.SurfaceView",
+                clickable = false,
+                editable = false,
+                x = 540,
+                y = 1150,
+                hint = "canvas_surface",
+                left = 0,
+                top = 180,
+                right = 1080,
+                bottom = 2100
+            ),
+            com.example.model.ScreenNode(
+                index = 2,
+                text = "Color",
+                contentDescription = "Palette",
+                resourceId = "com.paint:id/bottom_palette",
+                className = "android.widget.LinearLayout",
+                clickable = true,
+                editable = false,
+                x = 540,
+                y = 2150,
+                left = 80,
+                top = 2020,
+                right = 1000,
+                bottom = 2280
+            )
+        )
+        val inferred = com.example.accessibility.UiTreeExtractor.inferCanvasBounds(uiNodes, 1080, 2400)
+        assertEquals("canvas_view", inferred.detectedBy)
+        assertTrue(inferred.top >= 220)
+        assertTrue(inferred.bottom <= 2000)
+        assertTrue(inferred.left >= 48)
+        assertTrue(inferred.right <= 1032)
+
+        val prompt = PromptBuilder.buildUserPrompt(
+            goal = "Draw a house and write Aman",
+            latestBargeIn = null,
+            stepNumber = 1,
+            maxSteps = 20,
+            foregroundPackage = "com.sketch.app",
+            history = emptyList(),
+            nodes = uiNodes,
+            hasImageFrame = false,
+            canvasBounds = inferred
+        )
+        assertTrue(prompt.contains("Canvas axis & safe bounds"))
+        assertTrue(prompt.contains("DRAWING ACTIVE"))
+        assertTrue(PromptBuilder.buildSystemPrompt(1080, 2400).contains("draw_text"))
     }
 }

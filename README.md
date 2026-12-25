@@ -119,8 +119,8 @@ Strict single-object JSON parsing (with markdown code-fence stripping and `[0..s
 | Preset | Format | Base URL | Default Model |
 | :--- | :--- | :--- | :--- |
 | **OpenAI** | OpenAI-Compatible | `https://api.openai.com/v1` | `gpt-4o` |
-| **OpenRouter** | OpenAI-Compatible | `https://openrouter.ai/api/v1` | `google/gemini-2.5-flash` |
-| **Gemini** | Gemini Native | `https://generativelanguage.googleapis.com/v1beta` | `gemini-2.5-flash` |
+| **OpenRouter** | OpenAI-Compatible | `https://openrouter.ai/api/v1` | `google/gemini-3.5-flash-lite` |
+| **Gemini** | Gemini Native | `https://generativelanguage.googleapis.com/v1beta` | `gemini-3.5-flash-lite` |
 | **NVIDIA** | OpenAI-Compatible | `https://integrate.api.nvidia.com/v1` | `qwen/qwen4-35b-a3b` |
 | **Local** | OpenAI-Compatible | `http://10.0.2.2:11434/v1` | `llama3.2-vision` |
 

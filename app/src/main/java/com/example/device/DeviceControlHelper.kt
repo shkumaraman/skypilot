@@ -166,6 +166,74 @@ object DeviceControlHelper {
         }
     }
 
+    @Volatile
+    private var torchEnabled: Boolean = false
+
+    @Volatile
+    private var appTorchCallbackRegistered: Boolean = false
+
+    fun ensureTorchCallbackRegistered(context: Context) {
+        if (appTorchCallbackRegistered) return
+        try {
+            val cm = context.applicationContext.getSystemService(android.hardware.camera2.CameraManager::class.java)
+                ?: return
+            cm.registerTorchCallback(
+                object : android.hardware.camera2.CameraManager.TorchCallback() {
+                    override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+                        torchEnabled = enabled
+                    }
+                },
+                android.os.Handler(android.os.Looper.getMainLooper())
+            )
+            appTorchCallbackRegistered = true
+        } catch (_: Exception) {
+        }
+    }
+
+    fun toggleTorch(context: Context, mode: String): String {
+        val appCtx = context.applicationContext
+        ensureTorchCallbackRegistered(appCtx)
+        return try {
+            val cm = appCtx.getSystemService(android.hardware.camera2.CameraManager::class.java)
+                ?: return "Failed: CameraManager unavailable"
+            val camId = cm.cameraIdList.firstOrNull { id ->
+                val chars = cm.getCameraCharacteristics(id)
+                val hasFlash = chars.get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                val facing = chars.get(android.hardware.camera2.CameraCharacteristics.LENS_FACING)
+                hasFlash && facing == android.hardware.camera2.CameraCharacteristics.LENS_FACING_BACK
+            } ?: cm.cameraIdList.firstOrNull { id ->
+                cm.getCameraCharacteristics(id)
+                    .get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            } ?: return "Failed: no flashlight hardware"
+
+            val desired = when (mode.trim().lowercase()) {
+                "on" -> true
+                "off" -> false
+                else -> !torchEnabled
+            }
+            cm.setTorchMode(camId, desired)
+            torchEnabled = desired
+            if (desired) "flashlight on" else "flashlight off"
+        } catch (e: android.hardware.camera2.CameraAccessException) {
+            when (e.reason) {
+                android.hardware.camera2.CameraAccessException.CAMERA_IN_USE,
+                android.hardware.camera2.CameraAccessException.MAX_CAMERAS_IN_USE ->
+                    "Failed: flashlight busy while camera is in use"
+                android.hardware.camera2.CameraAccessException.CAMERA_DISABLED ->
+                    "Failed: camera flash disabled by device policy"
+                else -> "Failed: flashlight unavailable (${e.reason})"
+            }
+        } catch (_: SecurityException) {
+            "Failed: flashlight permission blocked by system"
+        } catch (_: Exception) {
+            "Failed toggling flashlight"
+        }
+    }
+
+    fun updateObservedTorchState(enabled: Boolean) {
+        torchEnabled = enabled
+    }
+
     fun getInstalledApps(context: Context, forceRefresh: Boolean = false): List<InstalledAppEntry> {
         val now = System.currentTimeMillis()
         if (!forceRefresh && cachedApps.isNotEmpty() && now - cachedAtMs < CACHE_TTL_MS) {

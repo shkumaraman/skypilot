@@ -279,11 +279,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun submitCommandOrLaunchOrb(onLaunchedToBackground: () -> Unit) {
         val text = _commandInput.value.trim()
         if (text.isNotEmpty()) {
-            if (phase.value.isActive) {
-                app.agentController.submitBargeIn(text)
-            } else {
-                app.agentController.start(text)
-            }
+            app.submitCommand(text, emitSpokenEvent = false)
             _commandInput.value = ""
             return
         }

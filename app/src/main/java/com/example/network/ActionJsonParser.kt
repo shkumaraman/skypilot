@@ -1,7 +1,9 @@
 package com.example.network
 
+import com.example.device.CanvasDrawingHelper
 import com.example.model.AgentAction
 import com.example.model.AnnotationShape
+import com.example.model.CanvasBounds
 import com.example.model.ScreenPoint
 import com.example.model.ScrollDirection
 import com.squareup.moshi.Moshi
@@ -19,9 +21,20 @@ object ActionJsonParser {
         Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
     )
 
-    fun parse(rawText: String, screenWidth: Int, screenHeight: Int): ParseResult {
+    fun parse(
+        rawText: String,
+        screenWidth: Int,
+        screenHeight: Int,
+        canvasBounds: CanvasBounds? = null
+    ): ParseResult {
         val maxW = screenWidth.coerceAtLeast(1)
         val maxH = screenHeight.coerceAtLeast(1)
+        val effectiveBounds = canvasBounds ?: CanvasBounds(
+            left = maxOf(48, (maxW * 0.07f).toInt()),
+            top = (maxH * 0.16f).toInt(),
+            right = (maxW - maxOf(48, (maxW * 0.07f).toInt())).coerceAtLeast(maxOf(49, (maxW * 0.07f).toInt() + 1)),
+            bottom = (maxH * 0.82f).toInt().coerceAtLeast((maxH * 0.16f).toInt() + 1)
+        )
         val jsonObject = extractJsonObject(rawText)
             ?: return ParseResult.Failure("No JSON object found in model response.")
         val map = try {
@@ -103,29 +116,102 @@ object ActionJsonParser {
                 )
             }
             "draw_path" -> {
-                val rawPoints = map["points"] as? List<*>
-                    ?: return ParseResult.Failure("draw_path requires 'points' array.")
-                val points = rawPoints.mapNotNull { entry ->
-                    when (entry) {
-                        is Map<*, *> -> {
-                            val px = readInt(entry["x"]) ?: return@mapNotNull null
-                            val py = readInt(entry["y"]) ?: return@mapNotNull null
-                            ScreenPoint(px.coerceIn(0, maxW), py.coerceIn(0, maxH))
+                val rawCoordSpace = (map["coord_space"] ?: map["axis"])?.toString()?.trim()?.lowercase().orEmpty()
+                val isNormalized = (map["normalized"] as? Boolean == true) ||
+                    rawCoordSpace in setOf("normalized", "norm", "canvas", "0_1000")
+                val limitMaxX = if (isNormalized) 1000 else maxW
+                val limitMaxY = if (isNormalized) 1000 else maxH
+
+                fun parsePointList(list: List<*>): List<ScreenPoint> {
+                    return list.mapNotNull { entry ->
+                        when (entry) {
+                            is Map<*, *> -> {
+                                val px = readInt(entry["x"]) ?: return@mapNotNull null
+                                val py = readInt(entry["y"]) ?: return@mapNotNull null
+                                ScreenPoint(px.coerceIn(0, limitMaxX), py.coerceIn(0, limitMaxY))
+                            }
+                            is List<*> -> {
+                                if (entry.size < 2) return@mapNotNull null
+                                val px = readInt(entry[0]) ?: return@mapNotNull null
+                                val py = readInt(entry[1]) ?: return@mapNotNull null
+                                ScreenPoint(px.coerceIn(0, limitMaxX), py.coerceIn(0, limitMaxY))
+                            }
+                            else -> null
                         }
-                        is List<*> -> {
-                            if (entry.size < 2) return@mapNotNull null
-                            val px = readInt(entry[0]) ?: return@mapNotNull null
-                            val py = readInt(entry[1]) ?: return@mapNotNull null
-                            ScreenPoint(px.coerceIn(0, maxW), py.coerceIn(0, maxH))
-                        }
-                        else -> null
+                    }.take(80)
+                }
+
+                val parsedRawStrokes: List<List<ScreenPoint>> = when (val rawStrokes = map["strokes"]) {
+                    is List<*> -> rawStrokes.mapNotNull { sub ->
+                        val sublist = sub as? List<*> ?: return@mapNotNull null
+                        val pts = parsePointList(sublist)
+                        if (pts.size >= 2) pts else null
+                    }.take(32)
+                    else -> {
+                        val rawPoints = map["points"] as? List<*>
+                            ?: return ParseResult.Failure("draw_path requires 'points' or 'strokes' array.")
+                        val pts = parsePointList(rawPoints)
+                        if (pts.size >= 2) listOf(pts) else emptyList()
                     }
-                }.take(60)
-                if (points.size < 2) {
-                    return ParseResult.Failure("draw_path requires at least 2 valid points.")
+                }
+
+                val finalStrokes = if (isNormalized) {
+                    CanvasDrawingHelper.mapNormalizedStrokesToBounds(parsedRawStrokes, effectiveBounds)
+                } else {
+                    CanvasDrawingHelper.normalizeStrokeList(parsedRawStrokes)
+                }
+
+                if (finalStrokes.isEmpty()) {
+                    return ParseResult.Failure("draw_path requires at least 1 stroke with 2+ valid points.")
                 }
                 val durationMs = (readInt(map["duration_ms"]) ?: 700).toLong().coerceIn(200L, 2500L)
-                ParseResult.Success(AgentAction.DrawPath(points, durationMs, reason))
+                ParseResult.Success(
+                    AgentAction.DrawPath(
+                        points = finalStrokes.first(),
+                        durationMs = durationMs,
+                        reason = reason,
+                        strokes = finalStrokes
+                    )
+                )
+            }
+            "draw_shape", "sketch_shape" -> {
+                val shape = (map["shape"] ?: map["name"] ?: map["kind"])?.toString()?.trim().orEmpty()
+                if (shape.isEmpty()) {
+                    ParseResult.Failure("draw_shape requires 'shape'.")
+                } else {
+                    val cx = (readInt(map["cx"]) ?: readInt(map["x"]))?.coerceIn(0, maxW)
+                    val cy = (readInt(map["cy"]) ?: readInt(map["y"]))?.coerceIn(0, maxH)
+                    val size = (readInt(map["size"]) ?: readInt(map["radius"])?.times(2))
+                        ?.coerceIn(48, minOf(maxW, maxH))
+                    ParseResult.Success(
+                        AgentAction.DrawShape(
+                            shape = shape.take(40),
+                            cx = cx,
+                            cy = cy,
+                            size = size,
+                            reason = reason
+                        )
+                    )
+                }
+            }
+            "draw_text", "write_canvas", "write_text", "draw_letters" -> {
+                val text = (map["text"] ?: map["content"] ?: map["words"] ?: map["word"])?.toString()?.trim().orEmpty()
+                if (text.isEmpty()) {
+                    ParseResult.Failure("draw_text requires 'text'.")
+                } else {
+                    val cx = (readInt(map["cx"]) ?: readInt(map["x"]))?.coerceIn(0, maxW)
+                    val cy = (readInt(map["cy"]) ?: readInt(map["y"]))?.coerceIn(0, maxH)
+                    val fontSize = (readInt(map["font_size"]) ?: readInt(map["size"]))?.coerceIn(40, (maxH * 0.45f).toInt().coerceAtLeast(60))
+                    ParseResult.Success(
+                        AgentAction.DrawText(
+                            text = text.take(80),
+                            cx = cx,
+                            cy = cy,
+                            fontSize = fontSize,
+                            reason = reason
+                        )
+                    )
+                }
             }
             "type" -> {
                 val text = map["text"]?.toString()

@@ -172,20 +172,32 @@ class OverlayAnnotationView(context: Context) : View(context) {
     }
 
     private fun drawFreehandTrail(canvas: Canvas, visual: OverlayVisual.DrawTrail, progress: Float) {
-        if (visual.points.size < 2) return
-        val alpha = ((1f - progress) * 255).toInt().coerceIn(0, 255)
-        val drawCount = ((visual.points.size * (progress * 2f)).toInt()).coerceIn(2, visual.points.size)
-        val path = Path().apply {
-            moveTo(visual.points[0].x.toFloat(), visual.points[0].y.toFloat())
-            for (i in 1 until drawCount) {
-                lineTo(visual.points[i].x.toFloat(), visual.points[i].y.toFloat())
-            }
+        val strokes = visual.strokes.ifEmpty {
+            if (visual.points.size >= 2) listOf(visual.points) else emptyList()
         }
+        if (strokes.isEmpty()) return
+        val alpha = ((1f - progress) * 255).toInt().coerceIn(0, 255)
+        val totalSegments = strokes.sumOf { (it.size - 1).coerceAtLeast(0) }.coerceAtLeast(1)
+        var segmentsBudget = ((totalSegments * (progress * 2.2f)).toInt()).coerceIn(1, totalSegments)
+
         swipePaint.shader = null
         swipePaint.color = AMBER
-        swipePaint.strokeWidth = 4.5f * density
+        swipePaint.strokeWidth = 4.2f * density
         swipePaint.alpha = alpha
-        canvas.drawPath(path, swipePaint)
+
+        for (strokePts in strokes) {
+            if (strokePts.size < 2 || segmentsBudget <= 0) continue
+            val segsHere = strokePts.size - 1
+            val drawSegs = segsHere.coerceAtMost(segmentsBudget)
+            val path = Path().apply {
+                moveTo(strokePts[0].x.toFloat(), strokePts[0].y.toFloat())
+                for (i in 1..drawSegs) {
+                    lineTo(strokePts[i].x.toFloat(), strokePts[i].y.toFloat())
+                }
+            }
+            canvas.drawPath(path, swipePaint)
+            segmentsBudget -= drawSegs
+        }
     }
 
     private fun drawSwipeTrail(canvas: Canvas, visual: OverlayVisual.SwipeTrail, progress: Float) {
@@ -194,6 +206,7 @@ class OverlayAnnotationView(context: Context) : View(context) {
         val curX = visual.x1 + (visual.x2 - visual.x1) * drawProgress
         val curY = visual.y1 + (visual.y2 - visual.y1) * drawProgress
 
+        swipePaint.strokeWidth = 5f * density
         swipePaint.shader = LinearGradient(
             visual.x1,
             visual.y1,

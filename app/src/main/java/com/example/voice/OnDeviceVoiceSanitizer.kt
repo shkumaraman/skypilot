@@ -59,7 +59,8 @@ internal class SpeechSegmenter(
     private val preRollFrames: Int = 18,
     private val speechConfirmFrames: Int = 4,
     private val silenceEndFrames: Int = 31,
-    private val maxSpeechFrames: Int = 700
+    private val maxSpeechFrames: Int = 700,
+    private val isMusicPlayingProvider: () -> Boolean = { false }
 ) {
     private val preRoll = ArrayDeque<ShortArray>(preRollFrames + 1)
     private val capturedFrames = ArrayList<ShortArray>(128)
@@ -98,6 +99,8 @@ internal class SpeechSegmenter(
         if (length <= 0) return null
         echoResetPending = false
 
+        val musicActive = isMusicPlayingProvider()
+        val maxFloor = if (musicActive) MAX_MUSIC_NOISE_FLOOR else MAX_NOISE_FLOOR
         val frame = if (length == samples.size) samples.copyOf() else samples.copyOfRange(0, length)
         val stats = analyzePcmFrame(frame, frame.size)
         if (stats.maxAbs == 0) {
@@ -116,23 +119,24 @@ internal class SpeechSegmenter(
 
         if (calibratedFrames < CALIBRATION_FRAMES) {
             noiseFloor = if (calibratedFrames == 0) {
-                stats.rms.coerceIn(MIN_NOISE_FLOOR, MAX_NOISE_FLOOR)
+                stats.rms.coerceIn(MIN_NOISE_FLOOR, maxFloor)
             } else {
-                ((noiseFloor * 0.72) + (stats.rms * 0.28)).coerceIn(MIN_NOISE_FLOOR, MAX_NOISE_FLOOR)
+                ((noiseFloor * 0.72) + (stats.rms * 0.28)).coerceIn(MIN_NOISE_FLOOR, maxFloor)
             }
             calibratedFrames += 1
             appendPreRoll(frame)
             return null
         }
 
-        val threshold = computeSpeechThreshold(noiseFloor)
+        val threshold = computeSpeechThreshold(noiseFloor, musicActive)
         val isVoiceLike = stats.rms >= threshold && stats.zcr in MIN_SPEECH_ZCR..MAX_SPEECH_ZCR
+        val neededConfirm = if (musicActive) speechConfirmFrames + 2 else speechConfirmFrames
 
         if (!speaking) {
             appendPreRoll(frame)
             if (isVoiceLike) {
                 speechHitStreak += 1
-                if (speechHitStreak >= speechConfirmFrames) {
+                if (speechHitStreak >= neededConfirm) {
                     speaking = true
                     trailingSilenceFrames = 0
                     capturedFrames.clear()
@@ -143,7 +147,7 @@ internal class SpeechSegmenter(
                 speechHitStreak = (speechHitStreak - 1).coerceAtLeast(0)
                 if (stats.rms < threshold) {
                     noiseFloor = ((noiseFloor * 0.96) + (stats.rms * 0.04))
-                        .coerceIn(MIN_NOISE_FLOOR, MAX_NOISE_FLOOR)
+                        .coerceIn(MIN_NOISE_FLOOR, maxFloor)
                 }
             }
             return null
@@ -209,6 +213,7 @@ internal class SpeechSegmenter(
         private const val INITIAL_NOISE_FLOOR = 95.0
         private const val MIN_NOISE_FLOOR = 35.0
         private const val MAX_NOISE_FLOOR = 360.0
+        private const val MAX_MUSIC_NOISE_FLOOR = 540.0
         private const val SUSTAIN_RATIO = 0.72
         private const val MIN_SPEECH_ZCR = 0.015
         private const val MAX_SPEECH_ZCR = 0.52
@@ -234,8 +239,12 @@ internal class SpeechSegmenter(
             return PcmFrameStats(rms = sqrt(sumSq / length), maxAbs = maxAbs, zcr = zcr)
         }
 
-        internal fun computeSpeechThreshold(noiseFloor: Double): Double {
-            return (noiseFloor * 2.45).coerceIn(220.0, 880.0)
+        internal fun computeSpeechThreshold(noiseFloor: Double, isMusicActive: Boolean = false): Double {
+            return if (isMusicActive) {
+                (noiseFloor * 2.9).coerceIn(360.0, 1180.0)
+            } else {
+                (noiseFloor * 2.45).coerceIn(220.0, 880.0)
+            }
         }
     }
 }

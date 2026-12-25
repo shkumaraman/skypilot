@@ -3,6 +3,7 @@ package com.example.accessibility
 import android.graphics.Rect
 import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
+import com.example.model.CanvasBounds
 import com.example.model.ScreenNode
 
 internal fun AccessibilityNodeInfo.safeRecycle() {
@@ -16,6 +17,21 @@ object UiTreeExtractor {
 
     private const val MAX_NODES = 110
     private const val MAX_DEPTH = 30
+
+    private val CANVAS_KEYWORDS = listOf(
+        "surfaceview",
+        "glsurfaceview",
+        "textureview",
+        "canvas",
+        "draw",
+        "paint",
+        "sketch",
+        "ink",
+        "doodle",
+        "whiteboard",
+        "scribble",
+        "drawing"
+    )
 
     fun extract(
         root: AccessibilityNodeInfo?,
@@ -59,13 +75,24 @@ object UiTreeExtractor {
             val selected = node.isSelected
             val checked = if (node.isCheckable) node.isChecked else null
             val enabled = node.isEnabled
-            val meaningful = clickable || editable || scrollable ||
+
+            val isCanvasSurface = isOnScreen &&
+                rect.width() >= (screenWidth * 0.42f).toInt() &&
+                rect.height() >= (screenHeight * 0.28f).toInt() &&
+                matchesCanvasView(cls, resId)
+
+            val meaningful = clickable || editable || scrollable || isCanvasSurface ||
                 text.isNotEmpty() || desc.isNotEmpty() || hint.isNotEmpty()
 
             if (isOnScreen && meaningful) {
                 val cx = rect.centerX().coerceIn(0, screenWidth)
                 val cy = rect.centerY().coerceIn(0, screenHeight)
-                val key = "$text|$desc|$hint|$clickable|$editable|$scrollable|${cx / 12}|${cy / 12}"
+                val effectiveHint = if (isCanvasSurface && hint.isEmpty() && text.isEmpty() && desc.isEmpty()) {
+                    "canvas_surface"
+                } else {
+                    hint
+                }
+                val key = "$text|$desc|$effectiveHint|$clickable|$editable|$scrollable|${cx / 12}|${cy / 12}"
                 if (seenKeys.add(key)) {
                     results.add(
                         ScreenNode(
@@ -82,7 +109,11 @@ object UiTreeExtractor {
                             selected = selected,
                             checked = checked,
                             enabled = enabled,
-                            hint = hint
+                            hint = effectiveHint,
+                            left = rect.left.coerceIn(0, screenWidth),
+                            top = rect.top.coerceIn(0, screenHeight),
+                            right = rect.right.coerceIn(0, screenWidth),
+                            bottom = rect.bottom.coerceIn(0, screenHeight)
                         )
                     )
                 }
@@ -104,5 +135,81 @@ object UiTreeExtractor {
 
         traverse(root, 0)
         return results
+    }
+
+    fun inferCanvasBounds(
+        nodes: List<ScreenNode>,
+        screenWidth: Int,
+        screenHeight: Int
+    ): CanvasBounds {
+        val w = screenWidth.coerceAtLeast(1)
+        val h = screenHeight.coerceAtLeast(1)
+        val edgeMarginX = maxOf(48, (w * 0.07f).toInt())
+        val defaultTop = (h * 0.16f).toInt()
+        val defaultBottom = (h * 0.82f).toInt()
+
+        val explicitCanvas = nodes.filter { n ->
+            val nw = n.right - n.left
+            val nh = n.bottom - n.top
+            nw >= (w * 0.40f).toInt() &&
+                nh >= (h * 0.25f).toInt() &&
+                (n.hint == "canvas_surface" || matchesCanvasView(n.className, n.resourceId))
+        }.maxByOrNull { (it.right - it.left).toLong() * (it.bottom - it.top).toLong() }
+
+        val topChromeBottom = nodes.asSequence()
+            .filter { n ->
+                n !== explicitCanvas &&
+                    !n.scrollable &&
+                    (n.clickable || n.text.isNotEmpty() || n.contentDescription.isNotEmpty()) &&
+                    n.y in 1..(h * 0.30f).toInt() &&
+                    (n.bottom - n.top) < (h * 0.22f).toInt()
+            }
+            .map { maxOf(it.bottom, it.y + 26) }
+            .filter { it <= (h * 0.36f).toInt() }
+            .maxOrNull()
+
+        val bottomChromeTop = nodes.asSequence()
+            .filter { n ->
+                n !== explicitCanvas &&
+                    !n.scrollable &&
+                    (n.clickable || n.text.isNotEmpty() || n.contentDescription.isNotEmpty()) &&
+                    n.y in (h * 0.68f).toInt() until h &&
+                    (n.bottom - n.top) < (h * 0.22f).toInt()
+            }
+            .map { minOf(it.top, it.y - 26) }
+            .filter { it >= (h * 0.62f).toInt() }
+            .minOrNull()
+
+        val padY = maxOf(24, (h * 0.02f).toInt())
+        val minLeft = explicitCanvas?.left?.coerceAtLeast(edgeMarginX) ?: edgeMarginX
+        val maxRight = explicitCanvas?.right?.coerceAtMost(w - edgeMarginX) ?: (w - edgeMarginX)
+        val rawTop = maxOf(explicitCanvas?.top ?: 0, topChromeBottom ?: defaultTop) + padY
+        val rawBottom = minOf(explicitCanvas?.bottom ?: h, bottomChromeTop ?: defaultBottom) - padY
+
+        val safeWidth = maxRight - minLeft
+        val safeHeight = rawBottom - rawTop
+
+        return if (safeWidth >= (w * 0.40f).toInt() && safeHeight >= (h * 0.24f).toInt()) {
+            CanvasBounds(
+                left = minLeft,
+                top = rawTop,
+                right = maxRight,
+                bottom = rawBottom,
+                detectedBy = if (explicitCanvas != null) "canvas_view" else "safe_area"
+            )
+        } else {
+            CanvasBounds(
+                left = edgeMarginX,
+                top = defaultTop,
+                right = (w - edgeMarginX).coerceAtLeast(edgeMarginX + 1),
+                bottom = defaultBottom.coerceAtLeast(defaultTop + 1),
+                detectedBy = "fallback"
+            )
+        }
+    }
+
+    private fun matchesCanvasView(className: String, resourceId: String): Boolean {
+        val combined = "$className $resourceId".lowercase()
+        return CANVAS_KEYWORDS.any { combined.contains(it) }
     }
 }

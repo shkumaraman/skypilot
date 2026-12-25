@@ -81,14 +81,14 @@ data class EndpointPreset(
                 label = "OpenRouter",
                 format = ProviderFormat.OPENAI_COMPATIBLE,
                 baseUrl = "https://openrouter.ai/api/v1",
-                modelName = "google/gemini-2.5-flash"
+                modelName = "google/gemini-3.5-flash-lite"
             ),
             EndpointPreset(
                 id = "gemini",
                 label = "Gemini",
                 format = ProviderFormat.GEMINI_NATIVE,
                 baseUrl = "https://generativelanguage.googleapis.com/v1beta",
-                modelName = "gemini-2.5-flash"
+                modelName = "gemini-3.5-flash-lite"
             ),
             EndpointPreset(
                 id = "nvidia",
@@ -178,13 +178,30 @@ data class ScreenNode(
     val selected: Boolean = false,
     val checked: Boolean? = null,
     val enabled: Boolean = true,
-    val hint: String = ""
+    val hint: String = "",
+    val left: Int = x,
+    val top: Int = y,
+    val right: Int = x,
+    val bottom: Int = y
 )
 
 data class ScreenPoint(
     val x: Int,
     val y: Int
 )
+
+data class CanvasBounds(
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int,
+    val detectedBy: String = "safe_area"
+) {
+    val width: Int get() = (right - left).coerceAtLeast(1)
+    val height: Int get() = (bottom - top).coerceAtLeast(1)
+    val centerX: Int get() = (left + right) / 2
+    val centerY: Int get() = (top + bottom) / 2
+}
 
 enum class ScrollDirection(val wireName: String) {
     UP("up"),
@@ -273,9 +290,30 @@ sealed class AgentAction {
     data class DrawPath(
         val points: List<ScreenPoint>,
         val durationMs: Long = 700L,
-        override val reason: String = ""
+        override val reason: String = "",
+        val strokes: List<List<ScreenPoint>> = if (points.size >= 2) listOf(points) else emptyList()
     ) : AgentAction() {
         override val actionName: String = "draw_path"
+    }
+
+    data class DrawShape(
+        val shape: String,
+        val cx: Int? = null,
+        val cy: Int? = null,
+        val size: Int? = null,
+        override val reason: String = ""
+    ) : AgentAction() {
+        override val actionName: String = "draw_shape"
+    }
+
+    data class DrawText(
+        val text: String,
+        val cx: Int? = null,
+        val cy: Int? = null,
+        val fontSize: Int? = null,
+        override val reason: String = ""
+    ) : AgentAction() {
+        override val actionName: String = "draw_text"
     }
 
     data class TypeText(val text: String, override val reason: String = "") : AgentAction() {
@@ -531,7 +569,9 @@ sealed class AgentAction {
             is Swipe -> "swipe($x1,$y1->$x2,$y2)"
             is Drag -> "drag($x1,$y1->$x2,$y2)"
             is PinchZoom -> "pinch_zoom($x,$y,${if (zoomIn) "in" else "out"})"
-            is DrawPath -> "draw_path(${points.size}pts)"
+            is DrawPath -> if (strokes.size > 1) "draw_path(${strokes.size}strokes)" else "draw_path(${points.size}pts)"
+            is DrawShape -> "draw_shape($shape@${cx ?: "auto"},${cy ?: "auto"})"
+            is DrawText -> "draw_text(\"${text.take(24)}\")"
             is TypeText -> "type(\"${text.take(24)}\")"
             is Scroll -> "scroll(${direction.wireName})"
             is Back -> "back()"
@@ -642,8 +682,9 @@ sealed class OverlayVisual {
     data class DrawTrail(
         override val id: Long,
         val points: List<ScreenPoint>,
+        val strokes: List<List<ScreenPoint>> = if (points.size >= 2) listOf(points) else emptyList(),
         override val createdAtMs: Long = System.currentTimeMillis(),
-        override val durationMs: Long = 1400L
+        override val durationMs: Long = 1600L
     ) : OverlayVisual()
 
     data class SwipeTrail(

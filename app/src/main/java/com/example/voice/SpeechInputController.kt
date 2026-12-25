@@ -5,9 +5,15 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -21,8 +27,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.abs
-import kotlin.math.sqrt
 
 class SpeechInputController(
     private val context: Context,
@@ -37,6 +41,12 @@ class SpeechInputController(
         Thread(r, "SkyPilot-OnDeviceASR").apply { isDaemon = true }
     }
     private val onDeviceEngine = SherpaOnDeviceEngine()
+    private val audioManager: AudioManager? =
+        context.getSystemService(AudioManager::class.java)
+    private val duckLock = Any()
+    private var duckFocusHeld = false
+    private var activeFocusRequest: AudioFocusRequest? = null
+    private val legacyFocusListener = AudioManager.OnAudioFocusChangeListener { }
 
     private var googleRecognizer: SpeechRecognizer? = null
 
@@ -283,8 +293,8 @@ class SpeechInputController(
 
     @SuppressLint("MissingPermission")
     private fun runPersistentAudioLoop(sessionId: Long) {
-        val record = createAudioRecord()
-        if (record == null) {
+        val managed = createManagedAudioRecord()
+        if (managed == null) {
             captureActive.set(false)
             mainHandler.post {
                 if (activeSessionId == sessionId) {
@@ -298,8 +308,13 @@ class SpeechInputController(
             return
         }
 
+        val record = managed.record
         audioRecordInUse.set(true)
-        val segmenter = SpeechSegmenter(sampleRateHz = SAMPLE_RATE_HZ, frameSamples = FRAME_SAMPLES)
+        val segmenter = SpeechSegmenter(
+            sampleRateHz = SAMPLE_RATE_HZ,
+            frameSamples = FRAME_SAMPLES,
+            isMusicPlayingProvider = { isMusicActiveSafe() }
+        )
         var readFailed = false
         var wasSpeechActive = false
 
@@ -323,6 +338,7 @@ class SpeechInputController(
                         segmenter.onEchoBlockedFrame()
                         if (wasSpeechActive) {
                             wasSpeechActive = false
+                            abandonSpeechDuckFocus()
                             mainHandler.post {
                                 if (activeSessionId == sessionId) _partialText.value = ""
                             }
@@ -337,6 +353,13 @@ class SpeechInputController(
 
                     if (speakingNow != wasSpeechActive) {
                         wasSpeechActive = speakingNow
+                        if (speakingNow) {
+                            if (isMusicActiveSafe()) {
+                                acquireSpeechDuckFocus()
+                            }
+                        } else if (completedUtterance == null) {
+                            abandonSpeechDuckFocus()
+                        }
                         mainHandler.post {
                             if (activeSessionId == sessionId && captureActive.get()) {
                                 _partialText.value = if (speakingNow) "Hearing you…" else ""
@@ -351,6 +374,7 @@ class SpeechInputController(
                     }
 
                     if (completedUtterance != null) {
+                        abandonSpeechDuckFocus()
                         val stayContinuous = _continuousMode.value && handsFreeProvider()
                         dispatchTranscription(sessionId, completedUtterance, stopAfter = !stayContinuous)
                         if (!stayContinuous) {
@@ -368,16 +392,8 @@ class SpeechInputController(
         } catch (_: Exception) {
             readFailed = true
         } finally {
-            try {
-                if (record.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
-                    record.stop()
-                }
-            } catch (_: Exception) {
-            }
-            try {
-                record.release()
-            } catch (_: Exception) {
-            }
+            abandonSpeechDuckFocus()
+            managed.release()
             captureActive.set(false)
             audioRecordInUse.set(false)
         }
@@ -440,8 +456,37 @@ class SpeechInputController(
         }
     }
 
+    private class ManagedAudioRecord(
+        val record: AudioRecord,
+        private val aec: AcousticEchoCanceler?,
+        private val ns: NoiseSuppressor?
+    ) {
+        fun release() {
+            try {
+                ns?.enabled = false
+                ns?.release()
+            } catch (_: Exception) {
+            }
+            try {
+                aec?.enabled = false
+                aec?.release()
+            } catch (_: Exception) {
+            }
+            try {
+                if (record.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                    record.stop()
+                }
+            } catch (_: Exception) {
+            }
+            try {
+                record.release()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     @SuppressLint("MissingPermission")
-    private fun createAudioRecord(): AudioRecord? {
+    private fun createManagedAudioRecord(): ManagedAudioRecord? {
         val minBuf = AudioRecord.getMinBufferSize(
             SAMPLE_RATE_HZ,
             AudioFormat.CHANNEL_IN_MONO,
@@ -449,10 +494,19 @@ class SpeechInputController(
         )
         if (minBuf <= 0) return null
         val bufferSize = maxOf(minBuf, FRAME_SAMPLES * 2 * 6)
-        val sources = intArrayOf(
-            MediaRecorder.AudioSource.VOICE_RECOGNITION,
-            MediaRecorder.AudioSource.MIC
-        )
+        val sources = if (isMusicActiveSafe()) {
+            intArrayOf(
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.MIC
+            )
+        } else {
+            intArrayOf(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                MediaRecorder.AudioSource.MIC
+            )
+        }
         for (source in sources) {
             try {
                 val candidate = AudioRecord(
@@ -463,13 +517,94 @@ class SpeechInputController(
                     bufferSize
                 )
                 if (candidate.state == AudioRecord.STATE_INITIALIZED) {
-                    return candidate
+                    val sessionId = candidate.audioSessionId
+                    val aec = try {
+                        if (AcousticEchoCanceler.isAvailable()) {
+                            AcousticEchoCanceler.create(sessionId)?.apply { enabled = true }
+                        } else null
+                    } catch (_: Throwable) {
+                        null
+                    }
+                    val ns = try {
+                        if (NoiseSuppressor.isAvailable()) {
+                            NoiseSuppressor.create(sessionId)?.apply { enabled = true }
+                        } else null
+                    } catch (_: Throwable) {
+                        null
+                    }
+                    return ManagedAudioRecord(candidate, aec, ns)
                 }
                 candidate.release()
             } catch (_: Exception) {
             }
         }
         return null
+    }
+
+    private fun isMusicActiveSafe(): Boolean {
+        return try {
+            audioManager?.isMusicActive == true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun acquireSpeechDuckFocus() {
+        val manager = audioManager ?: return
+        synchronized(duckLock) {
+            if (duckFocusHeld) return
+            try {
+                val granted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                        .setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build()
+                        )
+                        .setWillPauseWhenDucked(false)
+                        .setAcceptsDelayedFocusGain(false)
+                        .setOnAudioFocusChangeListener(legacyFocusListener)
+                        .build()
+                    activeFocusRequest = req
+                    manager.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+                } else {
+                    @Suppress("DEPRECATION")
+                    manager.requestAudioFocus(
+                        legacyFocusListener,
+                        AudioManager.STREAM_MUSIC,
+                        AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+                    ) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+                }
+                duckFocusHeld = granted
+                if (!granted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    activeFocusRequest = null
+                }
+            } catch (_: Exception) {
+                duckFocusHeld = false
+                activeFocusRequest = null
+            }
+        }
+    }
+
+    private fun abandonSpeechDuckFocus() {
+        val manager = audioManager ?: return
+        synchronized(duckLock) {
+            val req = activeFocusRequest
+            val hadFocus = duckFocusHeld || req != null
+            duckFocusHeld = false
+            activeFocusRequest = null
+            if (!hadFocus) return
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && req != null) {
+                    manager.abandonAudioFocusRequest(req)
+                } else {
+                    @Suppress("DEPRECATION")
+                    manager.abandonAudioFocus(legacyFocusListener)
+                }
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private fun stopListeningInternal() {
@@ -483,6 +618,7 @@ class SpeechInputController(
         _partialText.value = ""
         lastPartialText = ""
         googleRecognizerActive = false
+        abandonSpeechDuckFocus()
         try {
             googleRecognizer?.cancel()
         } catch (_: Exception) {
@@ -529,12 +665,16 @@ class SpeechInputController(
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
         }
         try {
+            if (isMusicActiveSafe()) {
+                acquireSpeechDuckFocus()
+            }
             googleRecognizerActive = true
             _isListening.value = true
             _isReady.value = false
             rec.startListening(intent)
         } catch (e: Exception) {
             googleRecognizerActive = false
+            abandonSpeechDuckFocus()
             _isListening.value = false
             _isReady.value = false
             _micLevel.value = 0f
@@ -592,6 +732,7 @@ class SpeechInputController(
             override fun onError(errorCode: Int) {
                 if (!googleRecognizerActive) return
                 googleRecognizerActive = false
+                abandonSpeechDuckFocus()
                 _isReady.value = false
                 _isListening.value = false
                 _micLevel.value = 0f
@@ -620,6 +761,7 @@ class SpeechInputController(
 
             override fun onResults(results: Bundle?) {
                 googleRecognizerActive = false
+                abandonSpeechDuckFocus()
                 _isReady.value = false
                 _isListening.value = false
                 _micLevel.value = 0f

@@ -1,6 +1,7 @@
 package com.example.network
 
 import com.example.model.ActionHistoryEntry
+import com.example.model.CanvasBounds
 import com.example.model.ScreenNode
 import com.example.model.UserMemoryProfile
 import com.squareup.moshi.Moshi
@@ -32,7 +33,9 @@ Allowed actions:
 - {"action":"swipe","x1":540,"y1":1500,"x2":540,"y2":500,"reason":"..."}
 - {"action":"drag","x1":200,"y1":1400,"x2":800,"y2":1400,"hold_ms":350,"reason":"Adjust slider or crop"}
 - {"action":"pinch_zoom","x":540,"y":1100,"direction":"in","span":380,"reason":"Zoom photo or map"} (in|out)
-- {"action":"draw_path","points":[{"x":240,"y":800},{"x":780,"y":800},{"x":510,"y":1300}],"duration_ms":800,"reason":"Sketch on canvas"}
+- {"action":"draw_shape","shape":"house","reason":"Draw crisp multi-stroke shape inside safe canvas"} (circle|square|rectangle|triangle|star|heart|smiley|house|sun|flower|tree|stick_figure|car|arrow|spiral|cloud|moon|kite|checkmark|scene)
+- {"action":"draw_text","text":"HELLO AMAN","reason":"Write readable vector strokes on drawing canvas"}
+- {"action":"draw_path","strokes":[[{"x":250,"y":300},{"x":750,"y":300}],[{"x":500,"y":300},{"x":500,"y":750}]],"coord_space":"normalized","reason":"Custom multi-stroke path (0..1000 inside Safe draw box)"}
 - {"action":"type","text":"hello","reason":"..."}
 - {"action":"clear_text","reason":"Clear input box"}
 - {"action":"select_all","reason":"Select all text in field"}
@@ -85,15 +88,25 @@ Smart A2Z rules:
 3. CONTACTS, CALLING & MESSAGING: Use `call_contact` directly when the user asks to call someone by contact name or phone number (the app automatically handles contact lookup and quick confirmation before dialing — do NOT waste a separate `ask_confirm` step before `call_contact`). You can also pass contact names directly to `send_sms` and `open_whatsapp`. Use `toggle_speaker` when asked to put call audio on speaker.
 4. NOTIFICATIONS & QUICK REPLY: When asked about incoming messages/notifications ("koi message aaya kya?", "WhatsApp padho", "notification kya hai"), call `read_notifications` first, then summarize the result in `done`. Use `reply_notification` to reply directly without opening the app, and `dismiss_notification` to clear alerts.
 5. DEVICE CONTROLS & APPS: Check `Installed apps` hints when launching apps by nickname or local wording. Use `lock_screen`, `set_brightness`, `set_dnd`, `toggle_torch`, `media_control`, `tap_text`, and `scroll_find` instead of slow manual menus.
-6. SCREEN READING & Q&A: If the user asks what is on screen ("screen pe kya likha hai", "read this", "yeh message padho", "summarize"), read the UI tree/image directly and return `done` with a short spoken answer in their language without tapping unnecessarily.
-7. NEVER repeat an action that already succeeded just to verify it. If Recent actions shows an action succeeded (`=> ok` / `=> calling ...` / `=> closed ...`), treat it as DONE unless a subsequent step is needed.
-8. MEMORY & FORM-FILL: Automatically use any provided User Profile, Custom Instructions, and Saved Memory Facts when filling forms, writing messages, or choosing preferences. If the user asks you to remember or forget something, call remember or forget once, then return done.
-9. Pick coordinates strictly from the UI tree or attached frame inside [0..$screenWidth, 0..$screenHeight].
-10. Text editing: use type to write text, clear_text to erase a field, select_all + copy_selection to copy, paste to insert clipboard text, and press_enter to submit.
-11. Reels/Shorts/Maps/Drawing: double_tap to like, swipe to navigate, pinch_zoom (in/out) to zoom, draw_path to sketch, drag for sliders/crops.
-12. Review Recent actions and Recovery hints carefully to avoid repeating identical or failed actions.
-13. If a barge-in instruction is present, prioritize it immediately over older plans.
-14. Keep reason/label concise (under 10 words).
+6. OFF-SCREEN SEARCH & HUMAN EXPLORATION (CRITICAL): Never give up or return `done` saying an item/button/setting is missing just because it is not on the first screen! Act like a real human:
+   - First look for a Search bar or Search icon on screen (`Navigation affordances` lists them with coordinates) — tap Search, `type` short keywords, and `press_enter` or pick the suggestion.
+   - If there is no search field or you are inside a list/settings/feed, call `scroll_find` (`direction:"down"`, `max_scrolls:6`) first; if needed, try `scroll_find` `"up"` or `scroll`.
+   - If still not found, check sibling tabs, chips, navigation drawer, or More menu items (`Navigation affordances`), switch tab, and search again before concluding unavailable.
+7. SCREEN READING & Q&A: If the user asks what is on screen ("screen pe kya likha hai", "read this", "yeh message padho", "summarize"), read the UI tree/image directly and return `done` with a short spoken answer in their language without tapping unnecessarily.
+8. NEVER repeat an action that already succeeded just to verify it. If Recent actions shows an action succeeded (`=> ok` / `=> calling ...` / `=> closed ...` / `=> drew ...` / `=> wrote ...`), treat it as DONE unless another distinct step is needed.
+9. MEMORY & FORM-FILL: Automatically use any provided User Profile, Custom Instructions, and Saved Memory Facts when filling forms, writing messages, or choosing preferences. If the user asks you to remember or forget something, call remember or forget once, then return done.
+10. Pick coordinates strictly from the UI tree or attached frame inside [0..$screenWidth, 0..$screenHeight] (+X increases left->right, +Y increases top->bottom).
+11. Text editing: use type to write inside editable text boxes, clear_text to erase a field, select_all + copy_selection to copy, paste to insert clipboard text, and press_enter to submit.
+12. CANVAS DRAWING & HANDWRITING (CRITICAL):
+    - In any drawing, sketch, paint, or whiteboard app, ALWAYS read `Canvas axis & safe bounds` in the user prompt (+X goes left->right, +Y goes top->bottom) and keep strokes inside `Safe draw box` to avoid hitting toolbars or system edge-back gestures.
+    - NEVER use UI `type` to write on a drawing canvas (canvases have no EditText) — use `draw_text` with Roman/ASCII letters/numbers (e.g. `{"action":"draw_text","text":"AMAN"}`; transliterate Hindi words into Roman script) to hand-write clean vector letters with automatic pen-up spacing!
+    - For recognizable drawings ("kuchh bana de", "ghar banao", "dil/smiley/flower/star/sun/tree/car/stick_figure"), use `draw_shape` (optional `cx`,`cy`,`size` in pixels if placing multiple objects on the same canvas).
+    - For custom curves/drawings, use `draw_path` with separated `"strokes":[[...],[...]]` (pen lifts between arrays) and `"coord_space":"normalized"` (0..1000 mapped cleanly inside `Safe draw box`) or exact pixel coordinates inside `Safe draw box`.
+    - Canvas strokes change pixels visually without changing UI tree nodes — once your requested drawing/writing step succeeds, return `done` immediately!
+13. Reels/Shorts/Maps: double_tap to like, swipe to navigate, pinch_zoom (in/out) to zoom, drag for sliders/crops.
+14. Review Recent actions and Recovery hints carefully to avoid repeating identical or failed actions.
+15. If a barge-in instruction is present, prioritize it immediately over older plans.
+16. Keep reason/label concise (under 10 words).
         """.trimIndent()
     }
 
@@ -109,7 +122,8 @@ Smart A2Z rules:
         screenChanged: Boolean? = null,
         memoryProfile: UserMemoryProfile = UserMemoryProfile(),
         recoveryHint: String? = null,
-        installedAppsHint: String = ""
+        installedAppsHint: String = "",
+        canvasBounds: CanvasBounds? = null
     ): String {
         val sb = StringBuilder()
         sb.appendLine("Goal: $goal")
@@ -117,6 +131,15 @@ Smart A2Z rules:
             sb.appendLine("URGENT BARGE-IN UPDATE: $latestBargeIn")
         }
         sb.appendLine("Step: $stepNumber/$maxSteps | App: $foregroundPackage")
+        if (canvasBounds != null) {
+            val isDrawCtx = isLikelyDrawingContext(goal, foregroundPackage, nodes, canvasBounds)
+            sb.appendLine(
+                "Canvas axis & safe bounds: +X=left->right (${canvasBounds.left}..${canvasBounds.right}), " +
+                    "+Y=top->bottom (${canvasBounds.top}..${canvasBounds.bottom}) | " +
+                    "Safe draw box: ${canvasBounds.width}x${canvasBounds.height}px, center=(${canvasBounds.centerX},${canvasBounds.centerY})" +
+                    if (isDrawCtx) " [DRAWING ACTIVE: use draw_shape / draw_text / draw_path strokes inside Safe draw box]" else ""
+            )
+        }
         when (screenChanged) {
             true -> sb.appendLine("Screen state: CHANGED since previous step (check if goal is now complete).")
             false -> sb.appendLine("Screen state: UNCHANGED since previous step.")
@@ -124,6 +147,10 @@ Smart A2Z rules:
         }
         if (installedAppsHint.isNotBlank()) {
             sb.appendLine("Installed apps (sample matching): $installedAppsHint")
+        }
+        val affordances = summarizeNavigationAffordances(nodes)
+        if (!affordances.isNullOrBlank()) {
+            sb.appendLine("Navigation affordances: $affordances")
         }
         if (!recoveryHint.isNullOrBlank()) {
             sb.appendLine("RECOVERY HINT: $recoveryHint")
@@ -157,6 +184,88 @@ Smart A2Z rules:
         sb.appendLine("UI tree nodes JSON:")
         sb.append(encodeNodes(nodes))
         return sb.toString()
+    }
+
+    internal fun summarizeNavigationAffordances(nodes: List<ScreenNode>): String? {
+        if (nodes.isEmpty()) return null
+        val searchCandidates = mutableListOf<String>()
+        val tabCandidates = mutableListOf<String>()
+        var scrollableCount = 0
+
+        for (n in nodes) {
+            if (n.scrollable) scrollableCount += 1
+            val label = n.text.ifBlank { n.contentDescription }.ifBlank { n.hint }.trim()
+            val resLower = n.resourceId.substringAfterLast('/').lowercase()
+            val clsLower = n.className.substringAfterLast('.').lowercase()
+            val combinedLower = "$label $resLower".lowercase()
+
+            val isSearch = (n.clickable || n.editable) && (
+                combinedLower.contains("search") ||
+                    combinedLower.contains("find") ||
+                    combinedLower.contains("khoj")
+                )
+            if (isSearch && searchCandidates.size < 3) {
+                val display = label.ifEmpty { "Search" }.take(24)
+                searchCandidates.add("'$display'@(${n.x},${n.y})")
+                continue
+            }
+
+            val isTabOrMenu = (n.clickable || n.selected) && (
+                resLower.contains("tab") ||
+                    resLower.contains("chip") ||
+                    resLower.contains("navigation_bar") ||
+                    resLower.contains("bottom") ||
+                    clsLower.contains("tab") ||
+                    combinedLower.contains("more options") ||
+                    combinedLower.contains("menu")
+                )
+            if (isTabOrMenu && label.isNotBlank() && tabCandidates.size < 5) {
+                val tag = if (n.selected) "[active] " else ""
+                tabCandidates.add("$tag'${label.take(20)}'@(${n.x},${n.y})")
+            }
+        }
+
+        val parts = buildList {
+            if (searchCandidates.isNotEmpty()) {
+                add("Search=${searchCandidates.joinToString(", ")}")
+            }
+            if (tabCandidates.isNotEmpty()) {
+                add("Tabs/Menu=${tabCandidates.joinToString(", ")}")
+            }
+            if (scrollableCount > 0) {
+                add("ScrollableContainers=$scrollableCount")
+            }
+        }
+        return parts.takeIf { it.isNotEmpty() }?.joinToString(" | ")
+    }
+
+    internal fun isLikelyDrawingContext(
+        goal: String,
+        foregroundPackage: String,
+        nodes: List<ScreenNode>,
+        canvasBounds: CanvasBounds?
+    ): Boolean {
+        if (canvasBounds?.detectedBy == "canvas_view") return true
+        val goalLower = goal.lowercase()
+        val drawGoalHints = listOf(
+            "draw", "sketch", "paint", "doodle", "canvas", "banao", "bana de", "banado",
+            "likh", "likho", "write on", "circle", "heart", "smiley", "house", "ghar",
+            "star", "flower", "sun", "tree", "dil", "signature", "sign"
+        )
+        if (drawGoalHints.any { goalLower.contains(it) }) return true
+
+        val pkgLower = foregroundPackage.lowercase()
+        val drawPkgHints = listOf(
+            "paint", "draw", "sketch", "canvas", "whiteboard", "doodle",
+            "ibis", "medibang", "krita", "flipaclip", "notes", "keep"
+        )
+        if (drawPkgHints.any { pkgLower.contains(it) }) return true
+
+        val drawNodeKeywords = listOf("brush", "eraser", "undo", "redo", "palette", "pen", "pencil", "canvas")
+        return nodes.any { n ->
+            val combined = "${n.text} ${n.contentDescription} ${n.resourceId}".lowercase()
+            drawNodeKeywords.any { combined.contains(it) }
+        }
     }
 
     fun encodeNodes(nodes: List<ScreenNode>): String {
