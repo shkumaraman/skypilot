@@ -312,26 +312,35 @@ object DeviceControlHelper {
         return best?.second
     }
 
-    fun buildPromptAppsHint(context: Context, goal: String, maxEntries: Int = 22): String {
+    fun buildPromptAppsHint(context: Context, goal: String, maxEntries: Int = 8): String {
         val apps = getInstalledApps(context)
         if (apps.isEmpty()) return ""
+        return rankMatchingApps(apps, goal, maxEntries)
+            .joinToString(", ") { "${it.label}=${it.packageName}" }
+    }
+
+    internal fun rankMatchingApps(
+        apps: List<InstalledAppEntry>,
+        goal: String,
+        maxEntries: Int = 8
+    ): List<InstalledAppEntry> {
         val goalLower = goal.lowercase()
         val goalWords = goalLower.split(Regex("[^a-z0-9]+")).filter { it.length >= 2 }
+        if (goalWords.isEmpty()) return emptyList()
 
-        val ranked = apps.sortedByDescending { entry ->
+        return apps.mapNotNull { entry ->
             val l = entry.label.lowercase()
             var score = 0
-            if (goalLower.contains(l)) score += 100
+            if (l.isNotEmpty() && goalLower.contains(l)) score += 100
             for (w in goalWords) {
                 if (l.contains(w)) score += 30
                 val aliasHits = COMMON_ALIASES[w]
                 if (aliasHits != null && aliasHits.any { l.contains(it) }) score += 50
             }
-            score
-        }
-
-        val picked = ranked.take(maxEntries)
-        return picked.joinToString(", ") { "${it.label}=${it.packageName}" }
+            if (score > 0) entry to score else null
+        }.sortedByDescending { it.second }
+            .take(maxEntries)
+            .map { it.first }
     }
 
     fun resolveAppLabelForPackage(context: Context, pkg: String): String {

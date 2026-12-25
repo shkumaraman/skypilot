@@ -143,8 +143,13 @@ class ScreenCaptureService : Service() {
                     null
                 } ?: return@setOnImageAvailableListener
                 try {
-                    if (now - lastCaptureMs >= THROTTLE_MS) {
+                    val throttleMs = if (isEncodingEnabled) THROTTLE_MS else IDLE_THROTTLE_MS
+                    val shouldEncode = _latestFrameBase64.value == null ||
+                        forceNextFrame ||
+                        now - lastCaptureMs >= throttleMs
+                    if (shouldEncode) {
                         lastCaptureMs = now
+                        forceNextFrame = false
                         encodeFrame(image)?.let { _latestFrameBase64.value = it }
                     }
                 } catch (_: Exception) {
@@ -208,7 +213,7 @@ class ScreenCaptureService : Service() {
             val exactBitmap = Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888)
             exactBitmap.copyPixelsFromBuffer(java.nio.ByteBuffer.wrap(packed))
             val out = ByteArrayOutputStream()
-            exactBitmap.compress(Bitmap.CompressFormat.JPEG, 60, out)
+            exactBitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
             exactBitmap.recycle()
             return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
         }
@@ -220,7 +225,7 @@ class ScreenCaptureService : Service() {
             paddedBitmap
         }
         val out = ByteArrayOutputStream()
-        cropped.compress(Bitmap.CompressFormat.JPEG, 60, out)
+        cropped.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
         cropped.recycle()
         return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }
@@ -320,7 +325,15 @@ class ScreenCaptureService : Service() {
         private const val EXTRA_RESULT_DATA = "result_data"
         private const val ACTION_STOP = "com.ska.skypilot.capture.STOP"
         private const val MAX_FRAME_EDGE = 720
-        private const val THROTTLE_MS = 850L
+        private const val JPEG_QUALITY = 78
+        private const val THROTTLE_MS = 1000L
+        private const val IDLE_THROTTLE_MS = 5000L
+
+        @Volatile
+        private var isEncodingEnabled = false
+
+        @Volatile
+        private var forceNextFrame = false
 
         private val _isCapturing = MutableStateFlow(false)
         val isCapturing: StateFlow<Boolean> = _isCapturing.asStateFlow()
@@ -330,6 +343,21 @@ class ScreenCaptureService : Service() {
 
         private val _lastError = MutableStateFlow<String?>(null)
         val lastError: StateFlow<String?> = _lastError.asStateFlow()
+
+        fun setAgentActive(active: Boolean) {
+            isEncodingEnabled = active
+            if (active) {
+                forceNextFrame = true
+            } else {
+                forceNextFrame = false
+            }
+        }
+
+        fun requestFreshFrame() {
+            if (_isCapturing.value) {
+                forceNextFrame = true
+            }
+        }
 
         fun start(context: Context, resultCode: Int, data: Intent) {
             val intent = Intent(context, ScreenCaptureService::class.java).apply {

@@ -14,93 +14,110 @@ import kotlin.math.abs
 
 object PromptBuilder {
 
-    private const val MAX_MEMORY_CHARS = 4000
+    private const val MAX_MEMORY_CHARS = 3200
+    private const val MAX_PROMPT_HISTORY = 10
+    private const val MAX_ENCODED_NODES = 85
+    private const val SPARSE_TREE_NODE_THRESHOLD = 8
+
+    private val VISION_KEYWORDS = listOf(
+        "photo", "pic", "picture", "image", "img", "screenshot", "screen",
+        "dekh", "dekho", "dikh", "dikha", "color", "colour", "rang",
+        "icon", "logo", "map", "draw", "sketch", "paint", "doodle", "design",
+        "chart", "graph", "diagram", "meme", "thumbnail", "poster", "banner",
+        "gallery", "camera", "selfie", "edit", "crop", "filter", "blur", "zoom",
+        "video", "reel", "qr", "barcode", "captcha", "padh", "read", "describe",
+        "summarize", "summary", "kaisa", "kaisi", "kya hai", "kya likha",
+        "look", "see", "watch", "visual", "face", "handwriting", "sign",
+        "फोटो", "तस्वीर", "स्क्रीन", "देख", "दिख", "रंग", "चित्र", "ड्रॉ", "पढ़", "नक्शा"
+    )
+
+    private val VISUAL_PACKAGE_HINTS = listOf(
+        "camera", "gallery", "photos", "snapseed", "picsart", "lightroom",
+        "canva", "sketch", "paint", "draw", "doodle", "ibispaint", "krita",
+        "maps", "earth", "lens", "scanner", "pdf", "youtube", "instagram",
+        "snapchat", "pinterest", "tiktok", "game", "unity", "roblox", "pubg"
+    )
+
+    private val USEFUL_CLASSES = setOf(
+        "EditText", "AutoCompleteTextView", "Button", "ImageButton", "ImageView",
+        "CheckBox", "RadioButton", "Switch", "SwitchCompat", "ToggleButton",
+        "SeekBar", "Slider", "ProgressBar", "Spinner", "WebView",
+        "SurfaceView", "GLSurfaceView", "TextureView", "TabLayout", "RecyclerView",
+        "ScrollView", "HorizontalScrollView", "NestedScrollView", "ViewPager", "ViewPager2"
+    )
+
     private val moshi = Moshi.Builder().build()
     private val nodeListAdapter = moshi.adapter<List<Map<String, Any>>>(
         Types.newParameterizedType(List::class.java, Map::class.java)
     )
+
+    fun goalNeedsVision(goal: String): Boolean {
+        val lower = goal.lowercase(Locale.ROOT)
+        return VISION_KEYWORDS.any { lower.contains(it) }
+    }
+
+    fun isVisualApp(packageName: String): Boolean {
+        val lower = packageName.lowercase(Locale.ROOT)
+        if (lower.isBlank()) return false
+        return VISUAL_PACKAGE_HINTS.any { lower.contains(it) }
+    }
+
+    fun shouldAttachScreenshot(
+        goal: String,
+        foregroundPackage: String,
+        nodes: List<ScreenNode>,
+        canvasBounds: CanvasBounds?,
+        screenChanged: Boolean?,
+        lastActionName: String?,
+        requestedVisual: Boolean = false
+    ): Boolean {
+        if (requestedVisual) return true
+        if (canvasBounds != null) return true
+        if (nodes.size < SPARSE_TREE_NODE_THRESHOLD) return true
+        if (screenChanged == false && lastActionName != null) return true
+        if (goalNeedsVision(goal)) return true
+        if (isVisualApp(foregroundPackage)) return true
+        return false
+    }
 
     fun buildSystemPrompt(
         screenWidth: Int,
         screenHeight: Int
     ): String {
         return """
-You are SkyPilot, an autonomous Android phone-use agent controlled by voice and text.
-Understand commands in any Indian or international language (Hindi, Hinglish, English, regional languages) directly.
-Screen dimensions: ${screenWidth}x${screenHeight} px (origin top-left, +X left->right, +Y top->bottom).
-Reply in the user's own language and script style for `done.summary`, `ask_user.question`, and `ask_confirm.reason`, kept short for spoken playback.
+You are SkyPilot, an Android voice/text phone-use agent. Screen: ${screenWidth}x${screenHeight}px (+X right, +Y down). Understand any language (Hindi/Hinglish/English/regional). Reply in the user's own language & script for `done.summary`, `ask_user.question`, and `ask_confirm.reason` (short for speech).
+Output EXACTLY ONE JSON object (no markdown/prose). Optional `"reason"` (<10 words) allowed on any action.
 
-Respond with EXACTLY ONE JSON object and NO extra prose or markdown.
-Allowed actions:
-- {"action":"tap","x":540,"y":960,"reason":"..."}
-- {"action":"double_tap","x":540,"y":960,"reason":"..."}
-- {"action":"long_press","x":540,"y":960,"reason":"..."}
-- {"action":"swipe","x1":540,"y1":1500,"x2":540,"y2":500,"reason":"..."}
-- {"action":"drag","x1":200,"y1":1400,"x2":800,"y2":1400,"hold_ms":350,"reason":"..."}
-- {"action":"pinch_zoom","x":540,"y":1100,"direction":"in","span":380,"reason":"..."} (in|out)
-- {"action":"draw_path","strokes":[[{"x":200,"y":400},{"x":500,"y":300},{"x":800,"y":400}]],"coord_space":"normalized","reason":"..."} (multi-stroke freehand drawing; pen lifts between inner arrays; normalized 0..1000 maps inside Safe draw box, or omit coord_space for raw screen px)
-- {"action":"draw_text","text":"...","reason":"..."} (optional cx,cy,font_size; renders the EXACT text string onto a drawing canvas with vector strokes and preserves newlines)
-- {"action":"type","text":"...","reason":"..."}
-- {"action":"clear_text","reason":"..."}
-- {"action":"select_all","reason":"..."}
-- {"action":"copy_selection","reason":"..."}
-- {"action":"paste","reason":"..."}
-- {"action":"press_enter","reason":"..."}
-- {"action":"scroll","direction":"down","reason":"..."} (up|down|left|right)
-- {"action":"back","reason":"..."}
-- {"action":"home","reason":"..."}
-- {"action":"recents","reason":"..."}
-- {"action":"close_current","mode":"auto","reason":"..."} (auto|popup|app|all)
-- {"action":"tap_text","query":"Send","reason":"..."}
-- {"action":"scroll_find","query":"Bluetooth","direction":"down","max_scrolls":6,"reason":"..."}
-- {"action":"open_app","name_or_package":"Settings","reason":"..."}
-- {"action":"call_contact","target":"Aman","reason":"..."} (app confirms with user before dialing)
-- {"action":"dial_number","target":"+919876543210","reason":"..."}
-- {"action":"toggle_speaker","mode":"toggle","reason":"..."} (on|off|toggle)
-- {"action":"send_sms","phone":"+919876543210 or Aman","message":"...","reason":"..."}
-- {"action":"open_whatsapp","target":"Aman or +919876543210","message":"...","reason":"..."}
-- {"action":"read_notifications","query":"","reason":"..."}
-- {"action":"reply_notification","target":"Aman or WhatsApp","message":"...","reason":"..."}
-- {"action":"dismiss_notification","target":"all","reason":"..."}
-- {"action":"set_alarm","hour":7,"minute":30,"label":"...","reason":"..."}
-- {"action":"set_timer","seconds":300,"label":"...","reason":"..."}
-- {"action":"toggle_torch","mode":"toggle","reason":"..."} (on|off|toggle)
-- {"action":"media_control","command":"play_pause","reason":"..."} (play_pause|next|previous|stop)
-- {"action":"open_camera","mode":"photo","reason":"..."} (photo|video|selfie)
-- {"action":"lock_screen","reason":"..."}
-- {"action":"set_brightness","level":70,"delta":"","auto":false,"reason":"..."} (device screen backlight only: level 0-100, delta up/down, or auto:true)
-- {"action":"set_dnd","mode":"on","reason":"..."} (on|off|priority|alarms|toggle)
-- {"action":"open_url","url":"https://example.com","reason":"..."}
-- {"action":"web_search","query":"...","reason":"..."}
-- {"action":"open_settings","section":"wifi","reason":"..."} (wifi|bluetooth|display|sound|battery|apps|storage|accessibility|main)
-- {"action":"clipboard_set","text":"...","reason":"..."}
-- {"action":"share_text","text":"...","reason":"..."}
-- {"action":"volume","direction":"up","reason":"..."} (up|down|mute)
-- {"action":"notifications","reason":"..."}
-- {"action":"quick_settings","reason":"..."}
-- {"action":"take_screenshot","reason":"..."}
-- {"action":"wait","ms":1200,"reason":"..."}
-- {"action":"annotate","x":540,"y":960,"label":"Here","shape":"circle","reason":"..."}
-- {"action":"remember","fact":"...","reason":"..."}
-- {"action":"forget","query":"...","reason":"..."}
-- {"action":"ask_user","question":"...","reason":"..."} (ask the user a short clarifying question when a request is ambiguous, missing details, or needs their choice; wait for their spoken/typed answer and continue the same task)
-- {"action":"ask_confirm","reason":"..."}
-- {"action":"done","summary":"..."}
+Actions:
+tap{x,y} | double_tap{x,y} | long_press{x,y}
+swipe{x1,y1,x2,y2} | drag{x1,y1,x2,y2,hold_ms} | pinch_zoom{x,y,direction:in|out,span}
+draw_path{strokes:[[{x,y},...]],coord_space:"normalized"} (0..1000 inside Safe draw box, omit for raw px; pen lifts per inner array)
+draw_text{text,cx?,cy?,font_size?} (vector strokes on canvas, keeps newlines)
+type{text} | clear_text | select_all | copy_selection | paste | press_enter
+scroll{direction:up|down|left|right} | scroll_find{query,direction,max_scrolls} | tap_text{query}
+back | home | recents | close_current{mode:auto|popup|app|all} | open_app{name_or_package}
+call_contact{target} (confirms before dial) | dial_number{target} | toggle_speaker{mode:on|off|toggle}
+send_sms{phone,message} | open_whatsapp{target,message}
+read_notifications{query} | reply_notification{target,message} | dismiss_notification{target}
+set_alarm{hour,minute,label} | set_timer{seconds,label} | toggle_torch{mode:on|off|toggle}
+media_control{command:play_pause|next|previous|stop} | open_camera{mode:photo|video|selfie} | lock_screen
+set_brightness{level:0-100,delta:up|down,auto:bool} (backlight only) | set_dnd{mode:on|off|priority|alarms|toggle}
+open_url{url} | web_search{query} | open_settings{section:wifi|bluetooth|display|sound|battery|apps|storage|accessibility|main}
+clipboard_set{text} | share_text{text} | volume{direction:up|down|mute}
+notifications | quick_settings | take_screenshot (requests live visual frame next step) | wait{ms}
+annotate{x,y,label,shape:circle|arrow|box} | remember{fact} | forget{query}
+{"action":"ask_user","question":"..."} | ask_confirm{reason} | done{summary}
 
-Reasoning guidelines:
-1. Plan multi-step requests carefully like a thoughtful human; do not return `done` until every part of the user's request is actually finished on screen.
-2. Whenever a request is ambiguous, missing important details (which contact, which photo, what exact text/option, or unclear intent), or you are unsure what the user wants, use `ask_user` to ask one clear, short question instead of guessing blindly.
-3. When writing sequences, counting, tables, or alphabets (e.g. 1 to 100 counting, A to Z, multiplication tables), write out every actual item in full (`"1, 2, 3, ..., 100"` in `type`, or newline-separated rows in `draw_text`) — NEVER write shorthand labels like `"1 to 100"`.
-4. For drawings/sketches on a canvas app: draw the actual requested subject yourself with `draw_path` (`coord_space:"normalized"`, coordinates 0..1000 inside Safe draw box). Use separate arrays inside `strokes` for distinct parts (body contour, head, neck, ears, eyes, tail, limbs, details) so the pen lifts cleanly between strokes. You can layer multiple `draw_path` steps for richer detail. Use `draw_text` only when writing text/numbers on a canvas (no EditText).
-5. Never give up if a control or setting is off-screen: inspect the UI tree for search icons/bars, tabs, menus, or scrollable containers (`scroll:true`), and use `scroll_find`, `scroll`, search, or tab switches like a human.
-6. For device settings vs in-app editing: `set_brightness` changes the phone backlight; inside a photo editor, use the app's own Crop/Adjust/Brightness UI sliders (`tap` + `drag` using node bounds `b:[l,t,r,b]`).
-7. Pronouns like "ise", "yeh", "this app", "this popup" refer to the active `App:` or visible dialog/sheet — use `close_current` appropriately when asked to close/dismiss.
-8. For reading/summarizing what is on screen or answering questions directly from visible text/image, return `done` with the answer.
-9. Do not repeat an already-succeeded action needlessly. Use `Recent actions` (including your previous `reason` notes) to continue smoothly.
-10. Use `Custom instructions` and `Saved memory` whenever relevant. Call `remember`/`forget` when asked to save or delete a note.
-11. Keep `reason` concise (under 10 words) describing what this step accomplishes.
-12. If the user asks for the current date, day, time, or relative times (today, tomorrow, in 5 minutes), use `Current local time` directly and return `done` immediately without opening Clock/Calendar unless they asked to open the app.
-13. If an `URGENT BARGE-IN UPDATE` is present, switch to that instruction immediately.
+Rules:
+1. Prefer direct 1-step tools (open_app/set_alarm/set_timer/toggle_torch/open_settings/set_brightness/set_dnd/volume/media_control/web_search/open_url/open_whatsapp/send_sms/call_contact/close_current) over manual menu navigation. Return `done` as soon as every part of the goal is finished.
+2. If ambiguous or missing details (contact/photo/text/choice), call `ask_user` with one short question instead of guessing.
+3. For sequences/counting/tables/alphabets, output every item in full—never shorthand like "1 to 100".
+4. For canvas drawings, use `draw_path` (`coord_space:"normalized"`) with separate stroke arrays per body part/detail; use `draw_text` only for canvas text.
+5. For off-screen controls, use `scroll_find`, `scroll`, search, or tabs. Inside photo editors, drag on-screen sliders via node bounds `b:[l,t,r,b]`.
+6. "ise"/"yeh"/"this app"/"this popup" refers to active `App:` or visible sheet—use `close_current`.
+7. For reading/summarizing screen or date/time queries, answer directly via `done` using `Current local time` (don't open Clock/Calendar unless asked).
+8. Don't repeat succeeded actions; use `Recent actions`, `Custom instructions`, `Saved memory`, and follow `URGENT BARGE-IN UPDATE` immediately.
+9. Format example: {"action":"tap","x":540,"y":960,"reason":"Tap send"}
         """.trimIndent()
     }
 
@@ -133,31 +150,31 @@ Reasoning guidelines:
         sb.appendLine("Step: $stepNumber/$maxSteps | App: $foregroundPackage")
         if (canvasBounds != null) {
             sb.appendLine(
-                "Safe draw box (for normalized draw_path 0..1000 & draw_text): " +
+                "Safe draw box (normalized 0..1000 & draw_text): " +
                     "x=${canvasBounds.left}..${canvasBounds.right}, y=${canvasBounds.top}..${canvasBounds.bottom} " +
-                    "(${canvasBounds.width}x${canvasBounds.height}px, center=${canvasBounds.centerX},${canvasBounds.centerY}, source=${canvasBounds.detectedBy})"
+                    "(${canvasBounds.width}x${canvasBounds.height}px)"
             )
         }
         when (screenChanged) {
-            true -> sb.appendLine("Screen state: CHANGED since previous step.")
-            false -> sb.appendLine("Screen state: UNCHANGED since previous step.")
+            true -> sb.appendLine("Screen: CHANGED")
+            false -> sb.appendLine("Screen: UNCHANGED")
             null -> Unit
         }
         if (installedAppsHint.isNotBlank()) {
-            sb.appendLine("Installed apps matching goal: $installedAppsHint")
+            sb.appendLine("Matching apps: $installedAppsHint")
         }
         if (!recoveryHint.isNullOrBlank()) {
-            sb.appendLine("RECOVERY HINT: $recoveryHint")
+            sb.appendLine("RECOVERY: $recoveryHint")
         }
         if (memoryProfile.hasAnyData()) {
             if (memoryProfile.customInstructions.isNotBlank()) {
-                sb.appendLine("Custom instructions: ${memoryProfile.customInstructions.take(1500)}")
+                sb.appendLine("Custom instructions: ${memoryProfile.customInstructions.take(1200)}")
             }
             if (memoryProfile.rememberedFacts.isNotEmpty()) {
                 val included = selectFactsWithinBudget(memoryProfile.rememberedFacts, MAX_MEMORY_CHARS)
                 sb.appendLine("Saved memory (${included.size}/${memoryProfile.rememberedFacts.size}):")
                 included.forEach { fact ->
-                    sb.appendLine("- ${fact.take(240)}")
+                    sb.appendLine("- ${fact.take(200)}")
                 }
             }
         }
@@ -167,17 +184,17 @@ Reasoning guidelines:
         }
         sb.appendLine("Recent actions:")
         if (history.isEmpty()) {
-            sb.appendLine("- (none yet)")
+            sb.appendLine("- (none)")
         } else {
-            history.takeLast(25).forEach { entry ->
-                val noteSuffix = if (entry.note.isNotBlank()) " [${entry.note.take(48)}]" else ""
+            history.takeLast(MAX_PROMPT_HISTORY).forEach { entry ->
+                val noteSuffix = if (entry.note.isNotBlank()) " [${entry.note.take(40)}]" else ""
                 sb.appendLine("- #${entry.stepNumber} ${entry.signature}$noteSuffix => ${entry.outcome}")
             }
         }
         if (hasImageFrame) {
-            sb.appendLine("A live screenshot JPEG frame is attached for visual context.")
+            sb.appendLine("Live screenshot attached.")
         }
-        sb.appendLine("UI tree nodes JSON:")
+        sb.appendLine("UI JSON:")
         sb.append(encodeNodes(nodes))
         return sb.toString()
     }
@@ -215,14 +232,32 @@ Reasoning guidelines:
     }
 
     fun encodeNodes(nodes: List<ScreenNode>): String {
-        val compact = nodes.take(110).map { node ->
+        val selected = if (nodes.size > MAX_ENCODED_NODES) {
+            nodes.sortedByDescending { node ->
+                var score = 0
+                if (node.editable) score += 100
+                if (node.hint == "canvas_surface") score += 90
+                if (node.clickable) score += 60
+                if (node.scrollable) score += 50
+                if (node.text.isNotEmpty()) score += 40
+                if (node.contentDescription.isNotEmpty()) score += 30
+                if (node.hint.isNotEmpty()) score += 20
+                if (!node.enabled) score -= 10
+                score
+            }.take(MAX_ENCODED_NODES).sortedBy { it.index }
+        } else {
+            nodes
+        }
+
+        val compact = selected.map { node ->
+            val shortCls = node.className.substringAfterLast('.')
             buildMap<String, Any> {
                 put("i", node.index)
-                if (node.text.isNotEmpty()) put("t", node.text.take(64))
-                if (node.contentDescription.isNotEmpty()) put("d", node.contentDescription.take(64))
-                if (node.hint.isNotEmpty()) put("h", node.hint.take(40))
+                if (node.text.isNotEmpty()) put("t", node.text.take(56))
+                if (node.contentDescription.isNotEmpty()) put("d", node.contentDescription.take(56))
+                if (node.hint.isNotEmpty()) put("h", node.hint.take(36))
                 if (node.resourceId.isNotEmpty()) put("r", node.resourceId.substringAfterLast('/'))
-                if (node.className.isNotEmpty()) put("c", node.className.substringAfterLast('.'))
+                if (shortCls in USEFUL_CLASSES) put("c", shortCls)
                 if (node.clickable) put("click", true)
                 if (node.editable) put("edit", true)
                 if (node.scrollable) put("scroll", true)

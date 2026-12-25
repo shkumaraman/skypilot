@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
@@ -74,7 +75,24 @@ class SpeechInputController(
             object : AudioManager.AudioPlaybackCallback() {
                 override fun onPlaybackConfigChanged(configs: MutableList<android.media.AudioPlaybackConfiguration>?) {
                     mainHandler.removeCallbacks(mediaStateCheckRunnable)
-                    mainHandler.postDelayed(mediaStateCheckRunnable, MEDIA_CALLBACK_DEBOUNCE_MS)
+                    val hasMediaUsage = configs?.any { cfg ->
+                        val usage = cfg.audioAttributes?.usage
+                        usage == AudioAttributes.USAGE_MEDIA ||
+                            usage == AudioAttributes.USAGE_GAME ||
+                            usage == AudioAttributes.USAGE_VOICE_COMMUNICATION
+                    } == true
+                    if (isExternalMediaActive()) {
+                        mainHandler.post(mediaStateCheckRunnable)
+                    } else if (recognizerActive && hasMediaUsage && !isEchoBlockedProvider()) {
+                        lastMediaActiveAtMs = System.currentTimeMillis()
+                        mainHandler.post {
+                            if (_continuousMode.value && !manualOverrideDuringMedia && !isEchoBlockedProvider()) {
+                                enterPausedForMediaState()
+                            }
+                        }
+                    } else {
+                        mainHandler.postDelayed(mediaStateCheckRunnable, MEDIA_CALLBACK_DEBOUNCE_MS)
+                    }
                 }
             }
         } else {
@@ -335,6 +353,8 @@ class SpeechInputController(
             } catch (_: Exception) {
             }
         }
+        // Destroy recognizer so Google Speech Service fully releases AudioFocus immediately.
+        destroyRecognizer()
         mainHandler.removeCallbacks(unmuteRunnable)
         restoreRecognizerStreams()
         _isPausedForMedia.value = true
@@ -343,6 +363,8 @@ class SpeechInputController(
         _micLevel.value = 0f
         _partialText.value = ""
         lastPartialText = ""
+        consecutiveSilenceCount = 0
+        consecutiveFatalErrors = 0
         _error.value = null
         if (_continuousMode.value) {
             scheduleRestart(MEDIA_CHECK_POLL_MS)
@@ -846,7 +868,13 @@ class SpeechInputController(
         val am = audioManager ?: return
         mainHandler.removeCallbacks(unmuteRunnable)
         try {
-            if (!isMusicActiveSafe() && !isEchoBlockedProvider() && !mutedMusic) {
+            val allowMuteMusic = shouldMuteMusicStream(
+                isMusicActive = isMusicActiveSafe(),
+                isTtsSpeaking = isEchoBlockedProvider(),
+                nowMs = System.currentTimeMillis(),
+                lastMediaActiveAtMs = lastMediaActiveAtMs
+            )
+            if (allowMuteMusic && !mutedMusic) {
                 if (!isStreamMutedSafe(am, AudioManager.STREAM_MUSIC)) {
                     am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
                     mutedMusic = true
@@ -986,14 +1014,27 @@ class SpeechInputController(
         private const val POST_RESULT_RESTART_MS = 650L
         private const val TTS_WAIT_POLL_MS = 450L
         private const val MEDIA_CALLBACK_DEBOUNCE_MS = 180L
-        private const val MEDIA_CHECK_POLL_MS = 1800L
-        private const val MEDIA_RESUME_DEBOUNCE_MS = 1500L
+        private const val MEDIA_CHECK_POLL_MS = 2000L
+        private const val MEDIA_RESUME_DEBOUNCE_MS = 3_500L
+        private const val MUSIC_MUTE_COOLDOWN_MS = 3_000L
         private const val FATAL_ERROR_RETRY_MS = 1400L
         private const val NETWORK_ERROR_RETRY_MS = 2500L
-        private const val UNMUTE_AFTER_READY_MS = 380L
+        private const val UNMUTE_AFTER_READY_MS = 500L
         private const val UNMUTE_AFTER_STOP_MS = 260L
         private const val UNMUTE_FALLBACK_MS = 1600L
         private const val MAX_CONSECUTIVE_FATAL_ERRORS = 3
+
+        internal fun shouldMuteMusicStream(
+            isMusicActive: Boolean,
+            isTtsSpeaking: Boolean,
+            nowMs: Long,
+            lastMediaActiveAtMs: Long,
+            cooldownMs: Long = MUSIC_MUTE_COOLDOWN_MS
+        ): Boolean {
+            if (isMusicActive || isTtsSpeaking) return false
+            if (lastMediaActiveAtMs > 0L && (nowMs - lastMediaActiveAtMs) < cooldownMs) return false
+            return true
+        }
 
         internal fun shouldUseOnDeviceSegmented(
             sdkInt: Int,

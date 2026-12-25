@@ -305,6 +305,45 @@ class ActionJsonParserTest {
                 settleMs = 1500L
             )
         )
+        // Default resume settle window (3.5s) skips short buffering while resuming promptly after media ends
+        assertTrue(
+            com.example.voice.SpeechInputController.computeMediaResumeWaitMs(
+                nowMs = 4000L,
+                lastMediaActiveAtMs = 2000L
+            ) > 0L
+        )
+        assertEquals(
+            0L,
+            com.example.voice.SpeechInputController.computeMediaResumeWaitMs(
+                nowMs = 6000L,
+                lastMediaActiveAtMs = 2000L
+            )
+        )
+        // Never mute STREAM_MUSIC while media is active or within 3s cooldown; mute silently once auto-resuming
+        assertTrue(
+            !com.example.voice.SpeechInputController.shouldMuteMusicStream(
+                isMusicActive = true,
+                isTtsSpeaking = false,
+                nowMs = 50_000L,
+                lastMediaActiveAtMs = 0L
+            )
+        )
+        assertTrue(
+            !com.example.voice.SpeechInputController.shouldMuteMusicStream(
+                isMusicActive = false,
+                isTtsSpeaking = false,
+                nowMs = 4_000L,
+                lastMediaActiveAtMs = 2_000L
+            )
+        )
+        assertTrue(
+            com.example.voice.SpeechInputController.shouldMuteMusicStream(
+                isMusicActive = false,
+                isTtsSpeaking = false,
+                nowMs = 6_000L,
+                lastMediaActiveAtMs = 2_000L
+            )
+        )
 
         // Android 13+ on-device segmented session selection and missing-pack fallback
         assertTrue(
@@ -941,5 +980,175 @@ class ActionJsonParserTest {
         val openAiRes = openAiFallbackClient.requestAction(openAiCfg, "sys", "usr", null)
         assertTrue(openAiRes is com.example.network.AiResponse.Success)
         assertEquals(2, openAiCalls)
+    }
+
+    @Test
+    fun smartOptimizationCutsTokensWithoutLosingQuality() {
+        val richTextNodes = (0..12).map { i ->
+            com.example.model.ScreenNode(
+                index = i,
+                text = "Item $i",
+                contentDescription = "",
+                resourceId = "",
+                className = if (i == 0) "android.widget.EditText" else "android.widget.TextView",
+                clickable = i % 2 == 0,
+                editable = i == 0,
+                x = 200,
+                y = 100 + i * 80
+            )
+        }
+
+        // Routine text/settings screen with rich UI tree skips screenshot
+        assertTrue(
+            !PromptBuilder.shouldAttachScreenshot(
+                goal = "Turn on Wi-Fi",
+                foregroundPackage = "com.android.settings",
+                nodes = richTextNodes,
+                canvasBounds = null,
+                screenChanged = true,
+                lastActionName = "open_settings"
+            )
+        )
+
+        // Vision-heavy Hinglish/English goals, sparse UI trees, canvas, stuck screen, visual apps, or explicit request attach screenshot
+        assertTrue(
+            PromptBuilder.shouldAttachScreenshot(
+                goal = "Is photo me kya hai dekho",
+                foregroundPackage = "com.android.settings",
+                nodes = richTextNodes,
+                canvasBounds = null,
+                screenChanged = true,
+                lastActionName = null
+            )
+        )
+        assertTrue(
+            PromptBuilder.shouldAttachScreenshot(
+                goal = "Open chat",
+                foregroundPackage = "com.whatsapp",
+                nodes = richTextNodes.take(3),
+                canvasBounds = null,
+                screenChanged = true,
+                lastActionName = null
+            )
+        )
+        assertTrue(
+            PromptBuilder.shouldAttachScreenshot(
+                goal = "Click next",
+                foregroundPackage = "com.android.settings",
+                nodes = richTextNodes,
+                canvasBounds = null,
+                screenChanged = false,
+                lastActionName = "tap"
+            )
+        )
+        assertTrue(
+            PromptBuilder.shouldAttachScreenshot(
+                goal = "Next step",
+                foregroundPackage = "com.google.android.apps.photos",
+                nodes = richTextNodes,
+                canvasBounds = null,
+                screenChanged = true,
+                lastActionName = null
+            )
+        )
+        assertTrue(
+            PromptBuilder.shouldAttachScreenshot(
+                goal = "Turn on Wi-Fi",
+                foregroundPackage = "com.android.settings",
+                nodes = richTextNodes,
+                canvasBounds = null,
+                screenChanged = true,
+                lastActionName = "take_screenshot",
+                requestedVisual = true
+            )
+        )
+
+        // System prompt stays compact while preserving core actions
+        val sysPrompt = PromptBuilder.buildSystemPrompt(1080, 2400)
+        assertTrue("Expected compact system prompt, got ${sysPrompt.length} chars", sysPrompt.length < 3600)
+        assertTrue(sysPrompt.contains("take_screenshot"))
+        assertTrue(sysPrompt.contains("Prefer direct 1-step tools"))
+
+        // encodeNodes keeps useful EditText class and strips generic TextView noise
+        val encoded = PromptBuilder.encodeNodes(richTextNodes)
+        assertTrue(encoded.contains("\"c\":\"EditText\""))
+        assertTrue(!encoded.contains("\"c\":\"TextView\""))
+
+        // OpenAI-compatible image body keeps consistent standard quality (no detail:low downgrade)
+        val client = ByokAiClient()
+        val imgBody = client.buildOpenAiBody("gpt-4o", "sys", "usr", "YWJj", 1024, true)
+        assertTrue(imgBody.contains("data:image/jpeg;base64,YWJj"))
+        assertTrue(!imgBody.contains("\"detail\":\"low\""))
+
+        // rankMatchingApps only includes real matches
+        val apps = listOf(
+            com.example.device.InstalledAppEntry("Settings", "com.android.settings"),
+            com.example.device.InstalledAppEntry("YouTube", "com.google.android.youtube"),
+            com.example.device.InstalledAppEntry("Calculator", "com.android.calculator2")
+        )
+        val matched = com.example.device.DeviceControlHelper.rankMatchingApps(apps, "YouTube kholo")
+        assertEquals(1, matched.size)
+        assertEquals("com.google.android.youtube", matched.first().packageName)
+        assertTrue(com.example.device.DeviceControlHelper.rankMatchingApps(apps, "Turn on torch").isEmpty())
+    }
+
+    @Test
+    fun localCommandRouterHandlesIndianLanguagesAndSafetyGuards() {
+        val router = com.example.agent.LocalCommandRouter
+
+        // Torch / Flashlight across languages
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Torch("on"), router.match("torch on"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Torch("on"), router.match("flash light chalu karo"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Torch("off"), router.match("टॉर्च बंद करो"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Torch("on"), router.match("ফ্ল্যাশ জ্বালাও"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Torch("off"), router.match("టార్చ్ ఆఫ్"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Torch("on"), router.match("ٹارچ آن"))
+
+        // Volume across languages
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Volume("up"), router.match("volume up"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Volume("up"), router.match("awaz badhao"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Volume("down"), router.match("आवाज कम करो"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Volume("mute"), router.match("म्यूट"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Volume("up"), router.match("ভলিউম বাড়াও"))
+
+        // Brightness, DND, Speaker
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Brightness(level = 70), router.match("brightness 70%"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Brightness(auto = true), router.match("auto brightness"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Brightness(delta = "down"), router.match("ब्राइटनेस कम"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Dnd("on"), router.match("dnd on"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Speaker("on"), router.match("स्पीकर ऑन"))
+
+        // Time / Date / Navigation / Media / Camera / Settings / OpenApp
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.CurrentTime, router.match("abhi kitne baje hain?"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.CurrentDate, router.match("aaj ki date kya hai"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Screenshot, router.match("स्क्रीनशॉट लो"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Home, router.match("होम स्क्रीन"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Media("next"), router.match("agla gaana"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.Camera("selfie"), router.match("selfie camera"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.SettingsSection("wifi"), router.match("wifi settings"))
+        assertEquals(com.example.agent.LocalCommandRouter.LocalCommand.OpenApp("youtube"), router.match("YouTube kholo"))
+
+        // Safety guards: multi-step, negated, and explanatory questions MUST fall back to AI
+        assertNull(router.match("torch on karo aur camera kholo"))
+        assertNull(router.match("torch mat jalao"))
+        assertNull(router.match("torch kaise on karte hain?"))
+        assertNull(router.match("open whatsapp and send hi to Rahul"))
+
+        // Multilingual stop / pause / resume / confirm
+        assertTrue("रुको" in router.STOP_PHRASES)
+        assertTrue("বন্ধ করো" in router.STOP_PHRASES)
+        assertTrue("நிறுத்து" in router.STOP_PHRASES)
+        assertTrue("ఆపు" in router.STOP_PHRASES)
+        assertTrue("थांबा" in router.STOP_PHRASES)
+        assertTrue("رکو" in router.STOP_PHRASES)
+        assertTrue("पॉज़" in router.PAUSE_PHRASES)
+        assertTrue("जारी रखो" in router.RESUME_PHRASES)
+        assertEquals(true, router.matchesConfirmDecision("হ্যাঁ"))
+        assertEquals(true, router.matchesConfirmDecision("ஆம்"))
+        assertEquals(true, router.matchesConfirmDecision("అవును"))
+        assertEquals(true, router.matchesConfirmDecision("ਹਾਂ"))
+        assertEquals(false, router.matchesConfirmDecision("వద్దు"))
+        assertEquals(false, router.matchesConfirmDecision("نہیں"))
+        assertEquals(false, router.matchesConfirmDecision("வேண்டாம்"))
     }
 }

@@ -1,10 +1,17 @@
 package com.example
 
 import android.app.Application
+import android.content.Intent
+import android.media.AudioManager
+import android.provider.MediaStore
+import android.provider.Settings
+import android.view.KeyEvent
 import com.example.accessibility.SkyPilotAccessibilityService
 import com.example.agent.AgentLoopController
+import com.example.agent.LocalCommandRouter
 import com.example.capture.ScreenCaptureService
 import com.example.config.EncryptedConfigStore
+import com.example.device.ContactsAndCallHelper
 import com.example.device.DeviceControlHelper
 import com.example.model.AgentConfig
 import com.example.model.AgentPhase
@@ -397,7 +404,7 @@ class SkyPilotApp : Application() {
         voiceSpeaker.stop()
         val cleaned = rawInput.trim()
         if (cleaned.isEmpty()) return
-        val normalized = cleaned.lowercase().trimEnd('.', '!', '?', ',', '।')
+        val normalized = LocalCommandRouter.normalize(cleaned)
         val currentPhase = agentController.phase.value
         if (currentPhase is AgentPhase.AwaitingConfirm) {
             matchesConfirmDecision(normalized)?.let { approved ->
@@ -407,15 +414,15 @@ class SkyPilotApp : Application() {
         }
         if (currentPhase.isActive) {
             when (normalized) {
-                in STOP_PHRASES -> {
+                in LocalCommandRouter.STOP_PHRASES -> {
                     stopAll()
                     return
                 }
-                in PAUSE_PHRASES -> {
+                in LocalCommandRouter.PAUSE_PHRASES -> {
                     pauseAgentAndMic()
                     return
                 }
-                in RESUME_PHRASES -> {
+                in LocalCommandRouter.RESUME_PHRASES -> {
                     resumeAgentAndMic()
                     return
                 }
@@ -436,12 +443,193 @@ class SkyPilotApp : Application() {
         }
         lastVoiceText = normalized
         lastVoiceAtMs = now
+
+        // Try zero-token local execution first when idle
+        if (!currentPhase.isActive) {
+            val localCmd = LocalCommandRouter.match(cleaned)
+            if (localCmd != null && executeLocalCommand(localCmd, cleaned)) {
+                if (emitSpokenEvent) _spokenCommandEvents.tryEmit(cleaned to true)
+                return
+            }
+        }
+
         val canRunNow = _configState.value.isReadyToRun() && SkyPilotAccessibilityService.instance != null
         if (emitSpokenEvent) _spokenCommandEvents.tryEmit(cleaned to canRunNow)
         if (agentController.phase.value.isActive) {
             agentController.submitBargeIn(cleaned)
         } else {
             agentController.start(cleaned)
+        }
+    }
+
+    private fun executeLocalCommand(
+        cmd: LocalCommandRouter.LocalCommand,
+        rawGoal: String
+    ): Boolean {
+        val service = SkyPilotAccessibilityService.instance
+        val result = when (cmd) {
+            is LocalCommandRouter.LocalCommand.Torch -> {
+                val msg = service?.toggleTorch(cmd.mode) ?: DeviceControlHelper.toggleTorch(this, cmd.mode)
+                if (msg.startsWith("Failed")) null else "TORCH" to msg
+            }
+            is LocalCommandRouter.LocalCommand.Volume -> {
+                val ok = service?.adjustVolume(cmd.direction) ?: adjustVolumeDirect(cmd.direction)
+                if (ok) "VOLUME" to "Volume ${cmd.direction}" else null
+            }
+            is LocalCommandRouter.LocalCommand.Brightness -> {
+                val msg = service?.setBrightness(cmd.level, cmd.delta, cmd.auto)
+                    ?: DeviceControlHelper.setBrightness(this, cmd.level, cmd.delta, cmd.auto)
+                if (msg.startsWith("Failed")) null else "BRIGHTNESS" to msg
+            }
+            is LocalCommandRouter.LocalCommand.Dnd -> {
+                val msg = service?.setDnd(cmd.mode) ?: DeviceControlHelper.setDnd(this, cmd.mode)
+                if (msg.startsWith("Failed")) null else "DND" to msg
+            }
+            is LocalCommandRouter.LocalCommand.Speaker -> {
+                val msg = service?.toggleSpeakerphone(cmd.mode)
+                    ?: ContactsAndCallHelper.toggleSpeakerphone(this, cmd.mode)
+                if (msg.startsWith("Failed")) null else "SPEAKER" to msg
+            }
+            is LocalCommandRouter.LocalCommand.Media -> {
+                val msg = service?.mediaControl(cmd.command) ?: dispatchMediaKeyDirect(cmd.command)
+                if (msg.startsWith("Failed")) null else "MEDIA" to msg
+            }
+            is LocalCommandRouter.LocalCommand.Camera -> {
+                val msg = service?.openCamera(cmd.mode) ?: openCameraDirect(cmd.mode)
+                if (msg.startsWith("Failed")) null else "CAMERA" to msg
+            }
+            is LocalCommandRouter.LocalCommand.SettingsSection -> {
+                val ok = service?.openSettings(cmd.section) ?: openSettingsDirect(cmd.section)
+                if (ok) "SETTINGS" to "Opened ${cmd.section} settings" else null
+            }
+            is LocalCommandRouter.LocalCommand.OpenApp -> {
+                val match = DeviceControlHelper.findBestApp(this, cmd.target) ?: return false
+                val ok = service?.openApp(match.packageName) ?: launchPackageDirect(match.packageName)
+                if (ok) "OPEN_APP" to "Opened ${match.label}" else null
+            }
+            is LocalCommandRouter.LocalCommand.Screenshot -> {
+                if (service?.takeScreenshotAction() == true) "SCREENSHOT" to "Screenshot taken" else null
+            }
+            is LocalCommandRouter.LocalCommand.LockScreen -> {
+                val msg = service?.lockScreen() ?: return false
+                if (msg.startsWith("Failed")) null else "LOCK" to msg
+            }
+            is LocalCommandRouter.LocalCommand.Back -> {
+                if (service?.pressBack() == true) "BACK" to "Went back" else null
+            }
+            is LocalCommandRouter.LocalCommand.Home -> {
+                if (service?.pressHome() == true) "HOME" to "Home screen" else null
+            }
+            is LocalCommandRouter.LocalCommand.Recents -> {
+                if (service?.pressRecents() == true) "RECENTS" to "Opened recents" else null
+            }
+            is LocalCommandRouter.LocalCommand.Notifications -> {
+                if (service?.openNotifications() == true) "NOTIF" to "Opened notifications" else null
+            }
+            is LocalCommandRouter.LocalCommand.QuickSettings -> {
+                if (service?.openQuickSettings() == true) "QUICK" to "Opened quick settings" else null
+            }
+            is LocalCommandRouter.LocalCommand.CurrentTime -> {
+                "TIME" to "Time is ${LocalCommandRouter.formatCurrentTime()}"
+            }
+            is LocalCommandRouter.LocalCommand.CurrentDate -> {
+                "DATE" to "Today is ${LocalCommandRouter.formatCurrentDate()}"
+            }
+        }
+        val (badge, detail) = result ?: return false
+
+        agentController.recordLocalCompletion(
+            goal = rawGoal,
+            badge = badge,
+            detail = detail,
+            summary = detail
+        )
+        return true
+    }
+
+    private fun adjustVolumeDirect(direction: String): Boolean {
+        return try {
+            val audio = getSystemService(AudioManager::class.java) ?: return false
+            val flag = when (direction) {
+                "up" -> AudioManager.ADJUST_RAISE
+                "down" -> AudioManager.ADJUST_LOWER
+                "mute" -> AudioManager.ADJUST_MUTE
+                else -> return false
+            }
+            audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, flag, AudioManager.FLAG_SHOW_UI)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun dispatchMediaKeyDirect(command: String): String {
+        val keyCode = when (command) {
+            "play_pause" -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+            "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
+            "previous" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+            "stop" -> KeyEvent.KEYCODE_MEDIA_STOP
+            else -> return "Failed: unknown media command"
+        }
+        return try {
+            val audio = getSystemService(AudioManager::class.java) ?: return "Failed: AudioManager unavailable"
+            audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+            audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+            "Media $command"
+        } catch (_: Exception) {
+            "Failed media control"
+        }
+    }
+
+    private fun openCameraDirect(mode: String): String {
+        return try {
+            val action = if (mode == "video") {
+                MediaStore.INTENT_ACTION_VIDEO_CAMERA
+            } else {
+                MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA
+            }
+            val intent = Intent(action).apply {
+                if (mode == "selfie") {
+                    putExtra("android.intent.extras.CAMERA_FACING", 1)
+                    putExtra("android.intent.extras.LENS_FACING_FRONT", 1)
+                }
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            "Opened $mode camera"
+        } catch (_: Exception) {
+            "Failed opening camera"
+        }
+    }
+
+    private fun openSettingsDirect(section: String): Boolean {
+        val action = when (section) {
+            "wifi" -> Settings.ACTION_WIFI_SETTINGS
+            "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
+            "display" -> Settings.ACTION_DISPLAY_SETTINGS
+            "sound" -> Settings.ACTION_SOUND_SETTINGS
+            "battery" -> Settings.ACTION_BATTERY_SAVER_SETTINGS
+            "apps" -> Settings.ACTION_APPLICATION_SETTINGS
+            "storage" -> Settings.ACTION_INTERNAL_STORAGE_SETTINGS
+            "accessibility" -> Settings.ACTION_ACCESSIBILITY_SETTINGS
+            else -> Settings.ACTION_SETTINGS
+        }
+        return try {
+            startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun launchPackageDirect(packageName: String): Boolean {
+        return try {
+            val intent = packageManager.getLaunchIntentForPackage(packageName) ?: return false
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -464,39 +652,8 @@ class SkyPilotApp : Application() {
     )
 
     companion object {
-        private val STOP_PHRASES = setOf("stop", "ruko", "ruk", "band karo", "cancel", "bas", "ruk ja", "stop it", "chup")
-        private val PAUSE_PHRASES = setOf("pause", "wait", "thodi der ruko", "hold on")
-        private val RESUME_PHRASES = setOf("resume", "continue", "chalu karo", "aage badho")
-        private val CONFIRM_APPROVE_PHRASES = setOf(
-            "yes", "yeah", "yep", "ok", "okay", "sure", "approve", "confirm", "go ahead",
-            "haan", "ha", "han", "ji", "theek hai", "thik hai", "kar do", "kardo",
-            "call karo", "laga do", "bhej do", "reply karo",
-            "हां", "हाँ", "जी", "ठीक है", "कर दो"
-        )
-        private val CONFIRM_CANCEL_PHRASES = setOf(
-            "no", "nope", "nah", "nahi", "nahin", "mat karo", "rehne do", "dont", "don't",
-            "नहीं", "मत करो", "रहने दो"
-        )
-        private val CONFIRM_APPROVE_TOKENS = setOf(
-            "yes", "yeah", "yep", "ok", "okay", "sure", "approve", "confirm",
-            "haan", "ha", "han", "ji", "theek", "thik", "kardo",
-            "हां", "हाँ", "जी", "ठीक"
-        )
-        private val CONFIRM_CANCEL_TOKENS = setOf(
-            "no", "nope", "nah", "nahi", "nahin", "cancel", "stop", "ruko", "ruk", "mat", "dont", "don't",
-            "नहीं", "मत", "रुक", "रुको"
-        )
-
         fun matchesConfirmDecision(rawNormalized: String): Boolean? {
-            val cleaned = rawNormalized.trim().lowercase().trimEnd('.', '!', '?', ',', '।')
-            if (cleaned.isEmpty()) return null
-            if (cleaned in CONFIRM_CANCEL_PHRASES || cleaned in STOP_PHRASES) return false
-            if (cleaned in CONFIRM_APPROVE_PHRASES) return true
-            val words = cleaned.split(Regex("[\\s,]+")).filter { it.isNotBlank() }
-            if (words.isEmpty() || words.size > 4) return null
-            if (words.any { it in CONFIRM_CANCEL_TOKENS }) return false
-            if (words.any { it in CONFIRM_APPROVE_TOKENS }) return true
-            return null
+            return LocalCommandRouter.matchesConfirmDecision(rawNormalized)
         }
     }
 }

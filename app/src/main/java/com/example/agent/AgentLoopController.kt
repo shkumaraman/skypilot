@@ -174,6 +174,14 @@ class AgentLoopController(
         stopInternal(resetPhase = true, hideOrb = hideOrb)
     }
 
+    fun recordLocalCompletion(goal: String, badge: String, detail: String, summary: String) {
+        _activeGoal.value = goal
+        _currentStep.value = 1
+        appendLog(0, "GOAL", goal, StepStatus.OK)
+        appendLog(1, badge, "$detail (0 tokens)", StepStatus.OK, latencyMs = 0L)
+        setPhase(AgentPhase.Completed(summary), 1, 1)
+    }
+
     fun clearLogs() {
         _logs.value = emptyList()
     }
@@ -213,6 +221,8 @@ class AgentLoopController(
         var consecutiveRepeats = 0
         var recoveryHint: String? = null
         var latestUserAnswer: String? = null
+        var requestedVisualNextStep = false
+        ScreenCaptureService.setAgentActive(true)
         try {
             for (step in 1..maxSteps) {
                 waitIfPaused()
@@ -222,6 +232,7 @@ class AgentLoopController(
                     lastExecutedOutcome = ""
                     consecutiveRepeats = 0
                     recoveryHint = null
+                    requestedVisualNextStep = false
                 }
                 _currentStep.value = step
                 val service = SkyPilotAccessibilityService.instance
@@ -246,10 +257,26 @@ class AgentLoopController(
                     }
                 }
 
+                val needVision = PromptBuilder.shouldAttachScreenshot(
+                    goal = currentGoal,
+                    foregroundPackage = fgPkg,
+                    nodes = nodes,
+                    canvasBounds = canvasBounds,
+                    screenChanged = screenChanged,
+                    lastActionName = lastExecutedAction?.actionName,
+                    requestedVisual = requestedVisualNextStep
+                )
+                requestedVisualNextStep = false
+
                 val frame = if (ScreenCaptureService.isCapturing.value) {
-                    ScreenCaptureService.latestFrameBase64.value
-                } else if (liveConfig.perceptionMode == PerceptionMode.LIVE_FRAME) {
-                    if (!loggedMissingFrame) {
+                    if (needVision) {
+                        ScreenCaptureService.requestFreshFrame()
+                        ScreenCaptureService.latestFrameBase64.value
+                    } else {
+                        null
+                    }
+                } else if (liveConfig.perceptionMode == PerceptionMode.LIVE_FRAME || needVision) {
+                    if (!loggedMissingFrame && liveConfig.perceptionMode == PerceptionMode.LIVE_FRAME) {
                         loggedMissingFrame = true
                         appendLog(step, "INFO", "Screen Cast is off; using UI Tree", StepStatus.SKIPPED)
                     }
@@ -409,6 +436,10 @@ class AgentLoopController(
                         }
                         lastExecutedAction = action
                         lastExecutedOutcome = outcome
+                        if (action is AgentAction.TakeScreenshot) {
+                            requestedVisualNextStep = true
+                            ScreenCaptureService.requestFreshFrame()
+                        }
                         val status = if (outcome.startsWith("Failed")) StepStatus.ERROR else StepStatus.OK
                         val detail = action.reason.ifBlank { action.compactSignature() }
                         appendLog(step, action.actionName.uppercase(), "$detail · $outcome", status, latency)
@@ -428,6 +459,8 @@ class AgentLoopController(
         } catch (_: CancellationException) {
         } catch (e: Exception) {
             finishWithError(e.message ?: "Unexpected agent error.", _currentStep.value, maxSteps)
+        } finally {
+            ScreenCaptureService.setAgentActive(false)
         }
     }
 
@@ -845,6 +878,6 @@ class AgentLoopController(
     }
 
     companion object {
-        private const val MAX_HISTORY = 25
+        private const val MAX_HISTORY = 12
     }
 }
