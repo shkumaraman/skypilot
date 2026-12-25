@@ -113,6 +113,7 @@ fun SettingsScreen(
     onMaxStepsChange: (Int) -> Unit,
     onHandsFreeMicChange: (Boolean) -> Unit,
     onSpokenRepliesChange: (Boolean) -> Unit,
+    onFastThinkingChange: (Boolean) -> Unit,
     onVoiceModelTierChange: (VoiceModelTier) -> Unit,
     onDownloadVoiceModel: () -> Unit,
     onCancelVoiceModelDownload: () -> Unit,
@@ -405,7 +406,7 @@ fun SettingsScreen(
                             value = config.maxSteps.toFloat(),
                             onValueChange = { onMaxStepsChange(it.roundToInt()) },
                             valueRange = AgentConfig.MIN_MAX_STEPS.toFloat()..AgentConfig.MAX_MAX_STEPS.toFloat(),
-                            steps = 8,
+                            steps = 10,
                             colors = SliderDefaults.colors(
                                 thumbColor = BrandBlue,
                                 activeTrackColor = BrandBlue,
@@ -477,6 +478,39 @@ fun SettingsScreen(
                                     checkedTrackColor = BrandBlue
                                 ),
                                 modifier = Modifier.testTag("spoken_replies_switch")
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.settings_fast_thinking_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = InkPrimary
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_fast_thinking_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = config.fastThinkingEnabled,
+                                onCheckedChange = onFastThinkingChange,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = PureWhite,
+                                    checkedTrackColor = BrandBlue
+                                ),
+                                modifier = Modifier.testTag("fast_thinking_switch")
                             )
                         }
                     }

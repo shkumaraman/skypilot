@@ -51,6 +51,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.model.AgentPhase
 import com.example.model.AppTab
 import com.example.ui.screens.ConsoleScreen
 import com.example.ui.screens.SettingsScreen
@@ -263,7 +264,9 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
                             onCommandChange = viewModel::updateCommandInput,
                             onQuickPrompt = viewModel::applyQuickPrompt,
                             onStartOrSubmit = {
-                                if (commandInput.isNotBlank()) {
+                                if (phase is AgentPhase.AwaitingAnswer) {
+                                    viewModel.resolveAnswer(commandInput)
+                                } else if (commandInput.isNotBlank()) {
                                     viewModel.submitCommandOrLaunchOrb {}
                                 } else if (!permissions.overlayEnabled) {
                                     viewModel.selectTab(AppTab.SETUP)
@@ -288,6 +291,7 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
                             onStop = viewModel::stopAgent,
                             onConfirmApprove = { viewModel.resolveConfirm(true) },
                             onConfirmCancel = { viewModel.resolveConfirm(false) },
+                            onQuestionCancel = viewModel::cancelQuestion,
                             onClearLogs = viewModel::clearLogs,
                             onOpenSetup = { viewModel.selectTab(AppTab.SETUP) },
                             onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) }
@@ -336,6 +340,7 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
                             onMaxStepsChange = viewModel::updateMaxSteps,
                             onHandsFreeMicChange = viewModel::updateHandsFreeMic,
                             onSpokenRepliesChange = viewModel::updateSpokenRepliesEnabled,
+                            onFastThinkingChange = viewModel::updateFastThinkingEnabled,
                             onVoiceModelTierChange = viewModel::updateVoiceModelTier,
                             onDownloadVoiceModel = viewModel::downloadOnDeviceVoiceModel,
                             onCancelVoiceModelDownload = viewModel::cancelVoiceModelDownload,

@@ -140,7 +140,8 @@ data class AgentConfig(
     val memoryProfile: UserMemoryProfile = UserMemoryProfile(),
     val spokenRepliesEnabled: Boolean = true,
     val voiceModelTier: VoiceModelTier = VoiceModelTier.WHISPER_BASE,
-    val voiceLanguage: VoiceLanguageMode = VoiceLanguageMode.AUTO
+    val voiceLanguage: VoiceLanguageMode = VoiceLanguageMode.AUTO,
+    val fastThinkingEnabled: Boolean = true
 ) {
     fun credentialSignature(): String {
         val digest = java.security.MessageDigest.getInstance("SHA-256")
@@ -158,9 +159,9 @@ data class AgentConfig(
     }
 
     companion object {
-        const val DEFAULT_MAX_STEPS = 20
+        const val DEFAULT_MAX_STEPS = 25
         const val MIN_MAX_STEPS = 5
-        const val MAX_MAX_STEPS = 50
+        const val MAX_MAX_STEPS = 60
     }
 }
 
@@ -542,6 +543,13 @@ sealed class AgentAction {
         override val actionName: String = "forget"
     }
 
+    data class AskUser(
+        val question: String,
+        override val reason: String = question
+    ) : AgentAction() {
+        override val actionName: String = "ask_user"
+    }
+
     data class AskConfirm(override val reason: String) : AgentAction() {
         override val actionName: String = "ask_confirm"
     }
@@ -609,6 +617,7 @@ sealed class AgentAction {
             is Annotate -> "annotate($x,$y,${shape.wireName},\"${label.take(20)}\")"
             is RememberFact -> "remember(\"${fact.take(24)}\")"
             is ForgetFact -> "forget(\"${query.take(24)}\")"
+            is AskUser -> "ask_user(\"${question.take(24)}\")"
             is AskConfirm -> "ask_confirm(\"${reason.take(24)}\")"
             is Done -> "done(\"${summary.take(24)}\")"
         }
@@ -709,11 +718,12 @@ sealed class AgentPhase {
     data class Acting(val step: Int, val label: String) : AgentPhase()
     data object Paused : AgentPhase()
     data class AwaitingConfirm(val reason: String, val step: Int) : AgentPhase()
+    data class AwaitingAnswer(val question: String, val step: Int) : AgentPhase()
     data class Completed(val summary: String) : AgentPhase()
     data class Error(val message: String) : AgentPhase()
 
     val isActive: Boolean
-        get() = this is Thinking || this is Acting || this is Paused || this is AwaitingConfirm
+        get() = this is Thinking || this is Acting || this is Paused || this is AwaitingConfirm || this is AwaitingAnswer
 }
 
 data class PermissionSnapshot(

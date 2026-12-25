@@ -54,7 +54,10 @@ class OverlayManager(
     private var pauseButton: TextView? = null
     private var stopButton: TextView? = null
     private var confirmCard: LinearLayout? = null
+    private var confirmCardBg: GradientDrawable? = null
+    private var confirmTitleView: TextView? = null
     private var confirmReasonView: TextView? = null
+    private var confirmApproveView: TextView? = null
     private var currentPhase: AgentPhase = AgentPhase.Idle
     private var currentStep: Int = 0
     private var currentMaxSteps: Int = 20
@@ -198,6 +201,7 @@ class OverlayManager(
             listeningNow && micReadyNow -> AMBER
             listeningNow -> BLUE
             currentPhase is AgentPhase.Thinking || currentPhase is AgentPhase.Acting -> BLUE
+            currentPhase is AgentPhase.AwaitingAnswer -> BLUE
             currentPhase is AgentPhase.Paused || currentPhase is AgentPhase.AwaitingConfirm -> AMBER_DARK
             continuousMic -> AMBER
             currentPhase is AgentPhase.Completed -> EMERALD
@@ -221,6 +225,7 @@ class OverlayManager(
             currentPhase is AgentPhase.Thinking -> "S$currentStep/$currentMaxSteps · Thinking"
             currentPhase is AgentPhase.Acting -> "S$currentStep/$currentMaxSteps · ${(currentPhase as AgentPhase.Acting).label}"
             currentPhase is AgentPhase.Paused -> "Paused"
+            currentPhase is AgentPhase.AwaitingAnswer -> "Question"
             currentPhase is AgentPhase.AwaitingConfirm -> "Confirm"
             listeningNow && (micReadyNow || continuousMic) -> context.getString(R.string.console_mic_listening)
             listeningNow -> context.getString(R.string.console_mic_starting)
@@ -239,11 +244,26 @@ class OverlayManager(
             context.getString(R.string.overlay_pause)
         }
 
-        if (currentPhase is AgentPhase.AwaitingConfirm) {
-            confirmReasonView?.text = (currentPhase as AgentPhase.AwaitingConfirm).reason
-            confirmCard?.visibility = View.VISIBLE
-        } else {
-            confirmCard?.visibility = View.GONE
+        when (val phase = currentPhase) {
+            is AgentPhase.AwaitingConfirm -> {
+                confirmCardBg?.setStroke(dp(1), AMBER)
+                confirmTitleView?.text = context.getString(R.string.overlay_confirm_title)
+                confirmTitleView?.setTextColor(AMBER_DARK)
+                confirmReasonView?.text = phase.reason
+                confirmApproveView?.text = context.getString(R.string.overlay_approve)
+                confirmCard?.visibility = View.VISIBLE
+            }
+            is AgentPhase.AwaitingAnswer -> {
+                confirmCardBg?.setStroke(dp(1), BLUE)
+                confirmTitleView?.text = context.getString(R.string.overlay_question_title)
+                confirmTitleView?.setTextColor(BLUE)
+                confirmReasonView?.text = phase.question
+                confirmApproveView?.text = context.getString(R.string.overlay_speak_reply)
+                confirmCard?.visibility = View.VISIBLE
+            }
+            else -> {
+                confirmCard?.visibility = View.GONE
+            }
         }
     }
 
@@ -467,12 +487,14 @@ class OverlayManager(
             }
             elevation = dp(8).toFloat()
             setPadding(dp(14), dp(12), dp(14), dp(8))
-            background = GradientDrawable().apply {
+            val cardBg = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(16).toFloat()
                 setColor(WHITE)
                 setStroke(dp(1), AMBER)
             }
+            confirmCardBg = cardBg
+            background = cardBg
         }
 
         val title = TextView(context).apply {
@@ -481,6 +503,7 @@ class OverlayManager(
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
         }
+        confirmTitleView = title
 
         val reason = TextView(context).apply {
             setTextColor(INK)
@@ -524,6 +547,7 @@ class OverlayManager(
             }
             setOnClickListener { onConfirmApprove() }
         }
+        confirmApproveView = approve
 
         row.addView(cancel)
         row.addView(approve)
@@ -556,7 +580,10 @@ class OverlayManager(
         pauseButton = null
         stopButton = null
         confirmCard = null
+        confirmCardBg = null
+        confirmTitleView = null
         confirmReasonView = null
+        confirmApproveView = null
         attached = false
         _isOrbVisible.value = false
     }

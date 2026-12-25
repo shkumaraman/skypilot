@@ -51,6 +51,7 @@ class AgentLoopController(
     private var loopJob: Job? = null
     private var inFlightAiDeferred: Deferred<AiResponse>? = null
     private var confirmDeferred: CompletableDeferred<Boolean>? = null
+    private var answerDeferred: CompletableDeferred<String>? = null
     private var pauseGate: CompletableDeferred<Unit>? = null
     private var waitJob: Job? = null
 
@@ -111,6 +112,10 @@ class AgentLoopController(
             start(trimmed)
             return
         }
+        if (_phase.value is AgentPhase.AwaitingAnswer) {
+            resolveAnswer(trimmed)
+            return
+        }
         pendingBargeIn = trimmed
         currentGoal = trimmed
         _activeGoal.value = trimmed
@@ -157,6 +162,12 @@ class AgentLoopController(
         deferred.complete(approved)
     }
 
+    fun resolveAnswer(answer: String) {
+        val deferred = answerDeferred ?: return
+        answerDeferred = null
+        deferred.complete(answer.trim())
+    }
+
     fun stop(hideOrb: Boolean = false) {
         stopInternal(resetPhase = true, hideOrb = hideOrb)
     }
@@ -174,6 +185,8 @@ class AgentLoopController(
         waitJob = null
         confirmDeferred?.complete(false)
         confirmDeferred = null
+        answerDeferred?.complete("")
+        answerDeferred = null
         pauseGate?.complete(Unit)
         pauseGate = null
         overlayManager.clearAnnotations()
@@ -194,6 +207,7 @@ class AgentLoopController(
         var lastExecutedOutcome = ""
         var consecutiveRepeats = 0
         var recoveryHint: String? = null
+        var latestUserAnswer: String? = null
         try {
             for (step in 1..maxSteps) {
                 waitIfPaused()
@@ -243,6 +257,8 @@ class AgentLoopController(
 
                 val bargeInNote = pendingBargeIn
                 pendingBargeIn = null
+                val userAnswerNote = latestUserAnswer
+                latestUserAnswer = null
 
                 val installedAppsHint = DeviceControlHelper.buildPromptAppsHint(service, currentGoal)
                 val systemPrompt = PromptBuilder.buildSystemPrompt(screenW, screenH)
@@ -259,7 +275,8 @@ class AgentLoopController(
                     memoryProfile = liveConfig.memoryProfile,
                     recoveryHint = recoveryHint,
                     installedAppsHint = installedAppsHint,
-                    canvasBounds = canvasBounds
+                    canvasBounds = canvasBounds,
+                    latestUserAnswer = userAnswerNote
                 )
                 recoveryHint = null
 
@@ -319,6 +336,26 @@ class AgentLoopController(
                         setPhase(AgentPhase.Completed(action.summary), step, maxSteps)
                         return
                     }
+                    is AgentAction.AskUser -> {
+                        lastExecutedAction = null
+                        consecutiveRepeats = 0
+                        appendLog(step, "QUESTION", action.question, StepStatus.AWAITING_CONFIRM, latency)
+                        setPhase(AgentPhase.AwaitingAnswer(action.question, step), step, maxSteps)
+                        val deferred = CompletableDeferred<String>()
+                        answerDeferred = deferred
+                        val answer = deferred.await().trim()
+                        answerDeferred = null
+                        if (answer.isEmpty()) {
+                            appendLog(step, "CANCELLED", "Question cancelled", StepStatus.SKIPPED)
+                            setPhase(AgentPhase.Idle, step, maxSteps)
+                            return
+                        }
+                        appendLog(step, "ANSWER", answer, StepStatus.OK)
+                        recordHistory(step, action.compactSignature(), "user answered: $answer", action.question)
+                        latestUserAnswer = answer
+                        setPhase(AgentPhase.Thinking(step), step, maxSteps)
+                        interruptibleDelay(250L)
+                    }
                     is AgentAction.AskConfirm -> {
                         lastExecutedAction = null
                         consecutiveRepeats = 0
@@ -341,25 +378,15 @@ class AgentLoopController(
                     }
                     else -> {
                         val prev = lastExecutedAction
-                        val prevSucceeded = prev != null && !lastExecutedOutcome.startsWith("Failed")
+                        val prevFailed = prev != null && lastExecutedOutcome.startsWith("Failed")
                         if (prev != null && isEquivalentAction(prev, action)) {
-                            if (prevSucceeded && isIdempotentOneShot(action)) {
-                                val summary = "Completed: $lastExecutedOutcome"
-                                appendLog(step, "DONE", summary, StepStatus.OK, latency)
-                                overlayManager.clearAnnotations()
-                                setPhase(AgentPhase.Completed(summary), step, maxSteps)
-                                return
-                            }
                             consecutiveRepeats += 1
-                            if (consecutiveRepeats >= 2) {
-                                if (prevSucceeded) {
-                                    val summary = "Task completed (stopped repeating ${action.actionName})."
-                                    appendLog(step, "DONE", summary, StepStatus.OK, latency)
-                                    overlayManager.clearAnnotations()
-                                    setPhase(AgentPhase.Completed(summary), step, maxSteps)
-                                } else {
-                                    finishWithError("Stopped repeating ${action.actionName}: $lastExecutedOutcome", step, maxSteps)
-                                }
+                            if (consecutiveRepeats >= 4 && (prevFailed || screenChanged == false)) {
+                                finishWithError(
+                                    "Stopped: stuck repeating ${action.actionName}. Check the screen or rephrase your command.",
+                                    step,
+                                    maxSteps
+                                )
                                 return
                             }
                         } else {
@@ -379,16 +406,17 @@ class AgentLoopController(
                         appendLog(step, action.actionName.uppercase(), "$detail · $outcome", status, latency)
                         recordHistory(step, action.compactSignature(), outcome, action.reason)
                         if (action is AgentAction.ScrollFind && outcome.startsWith("Failed")) {
-                            recoveryHint = "scroll_find did not find '${action.query}'. Try another direction, Search, switching tabs/menus, or going Back."
+                            recoveryHint = "scroll_find did not find '${action.query}'. Try another direction, Search, switching tabs/menus, going Back, or ask_user if unsure."
+                        } else if (consecutiveRepeats >= 1) {
+                            recoveryHint = "Action ${action.actionName} just repeated (${consecutiveRepeats + 1}x). Check if the goal is already done (if so, return done), use ask_user if you need clarification, or try a different approach."
                         }
                         interruptibleDelay(settleDelayMs(action))
                     }
                 }
             }
 
-            val msg = "Reached safety limit of $maxSteps steps."
-            appendLog(maxSteps, "LIMIT", msg, StepStatus.SKIPPED)
-            setPhase(AgentPhase.Completed(msg), maxSteps, maxSteps)
+            val msg = "Reached limit of $maxSteps steps before finishing. Raise Max Steps in Settings or give a follow-up."
+            finishWithError(msg, maxSteps, maxSteps)
         } catch (_: CancellationException) {
         } catch (e: Exception) {
             finishWithError(e.message ?: "Unexpected agent error.", _currentStep.value, maxSteps)
@@ -398,36 +426,6 @@ class AgentLoopController(
     private fun buildScreenFingerprint(pkg: String, nodes: List<com.example.model.ScreenNode>): String {
         val summary = nodes.take(14).joinToString("|") { "${it.text}:${it.contentDescription}:${it.x},${it.y}" }
         return "$pkg#${nodes.size}#$summary"
-    }
-
-    private fun isIdempotentOneShot(action: AgentAction): Boolean {
-        return when (action) {
-            is AgentAction.OpenApp,
-            is AgentAction.CloseCurrent,
-            is AgentAction.DialNumber,
-            is AgentAction.CallContact,
-            is AgentAction.ToggleSpeaker,
-            is AgentAction.SendSms,
-            is AgentAction.ReplyNotification,
-            is AgentAction.DismissNotification,
-            is AgentAction.SetAlarm,
-            is AgentAction.SetTimer,
-            is AgentAction.ToggleTorch,
-            is AgentAction.MediaControl,
-            is AgentAction.OpenCamera,
-            is AgentAction.LockScreen,
-            is AgentAction.SetBrightness,
-            is AgentAction.SetDnd,
-            is AgentAction.OpenUrl,
-            is AgentAction.WebSearch,
-            is AgentAction.OpenSettings,
-            is AgentAction.TakeScreenshot,
-            is AgentAction.SetClipboard,
-            is AgentAction.ShareText,
-            is AgentAction.RememberFact,
-            is AgentAction.ForgetFact -> true
-            else -> false
-        }
     }
 
     private fun isEquivalentAction(a: AgentAction, b: AgentAction): Boolean {
@@ -781,7 +779,7 @@ class AgentLoopController(
                 val removed = onForgetFact(action.query)
                 if (removed > 0) "forgot $removed note(s)" else "no matching memory note"
             }
-            is AgentAction.CallContact, is AgentAction.ReplyNotification, is AgentAction.AskConfirm, is AgentAction.Done -> "ok"
+            is AgentAction.CallContact, is AgentAction.ReplyNotification, is AgentAction.AskUser, is AgentAction.AskConfirm, is AgentAction.Done -> "ok"
         }
     }
 
@@ -839,6 +837,6 @@ class AgentLoopController(
     }
 
     companion object {
-        private const val MAX_HISTORY = 14
+        private const val MAX_HISTORY = 25
     }
 }

@@ -195,6 +195,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         app.updateStoredConfig(updated)
     }
 
+    fun updateFastThinkingEnabled(enabled: Boolean) {
+        _draftConfig.update { it.copy(fastThinkingEnabled = enabled) }
+        val updated = app.configState.value.copy(fastThinkingEnabled = enabled)
+        app.updateStoredConfig(updated)
+    }
+
     fun updateVoiceModelTier(tier: VoiceModelTier) {
         _draftConfig.update { it.copy(voiceModelTier = tier) }
         val updated = app.configState.value.copy(voiceModelTier = tier)
@@ -299,11 +305,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun togglePause() = app.agentController.togglePause()
 
     fun stopAgent() {
-        app.voiceSpeaker.stop()
-        app.agentController.stop(hideOrb = false)
+        app.stopAll()
+        refreshPermissions()
     }
 
     fun resolveConfirm(approved: Boolean) = app.agentController.resolveConfirm(approved)
+
+    fun resolveAnswer(answer: String) {
+        val cleaned = answer.trim()
+        if (cleaned.isEmpty()) return
+        app.voiceSpeaker.stop()
+        app.agentController.resolveAnswer(cleaned)
+        _commandInput.value = ""
+    }
+
+    fun cancelQuestion() {
+        app.voiceSpeaker.stop()
+        app.agentController.resolveAnswer("")
+    }
 
     fun clearLogs() = app.agentController.clearLogs()
 

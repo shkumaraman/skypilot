@@ -10,12 +10,15 @@
     <string name="notification_capture_body">Capturing throttled frames for your configured BYOK endpoint.</string>
     <string name="console_command_placeholder">Or type a command here…</string>
     <string name="console_barge_in_placeholder">Interrupt or speak a new command…</string>
+    <string name="console_answer_placeholder">Type or speak your answer…</string>
     <string name="console_start">Start</string>
     <string name="console_hide_orb">Hide Icon</string>
     <string name="console_stop">Stop</string>
+    <string name="console_stop_all_desc">Stop agent, voice, and screen cast</string>
     <string name="console_pause">Pause</string>
     <string name="console_resume">Resume</string>
     <string name="console_redirect">Redirect</string>
+    <string name="console_reply">Reply</string>
     <string name="console_mic_desc">Speak command</string>
     <string name="console_mic_stop_desc">Stop listening</string>
     <string name="console_mic_starting">Starting mic…</string>
@@ -45,6 +48,8 @@
     <string name="voice_status_speaking">Speaking…</string>
     <string name="settings_spoken_replies_title">Spoken Replies</string>
     <string name="settings_spoken_replies_desc">Replies by voice in your language.</string>
+    <string name="settings_fast_thinking_title">Fast Mode (Low Thinking)</string>
+    <string name="settings_fast_thinking_desc">Reduces overthinking on Gemini models for quicker responses.</string>
     <string name="settings_on_device_voice_title">Offline Voice STT</string>
     <string name="voice_model_status_ready">Ready</string>
     <string name="voice_model_status_needed">Not downloaded</string>
@@ -116,6 +121,8 @@
     <string name="overlay_approve">Approve</string>
     <string name="overlay_cancel">Cancel</string>
     <string name="overlay_confirm_title">Confirm Action</string>
+    <string name="overlay_question_title">Question</string>
+    <string name="overlay_speak_reply">Speak</string>
     <string name="overlay_pause">Pause</string>
     <string name="overlay_resume">Resume</string>
     <string name="overlay_stop">Stop</string>

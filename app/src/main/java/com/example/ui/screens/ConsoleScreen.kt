@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -131,6 +132,7 @@ fun ConsoleScreen(
     onStop: () -> Unit,
     onConfirmApprove: () -> Unit,
     onConfirmCancel: () -> Unit,
+    onQuestionCancel: () -> Unit,
     onClearLogs: () -> Unit,
     onOpenSetup: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -195,7 +197,16 @@ fun ConsoleScreen(
                 }
             }
 
-            if (phase is AgentPhase.AwaitingConfirm) {
+            if (phase is AgentPhase.AwaitingAnswer) {
+                item {
+                    AskUserQuestionCard(
+                        question = phase.question,
+                        isListening = isListening,
+                        onSpeakClick = onMicClick,
+                        onCancel = onQuestionCancel
+                    )
+                }
+            } else if (phase is AgentPhase.AwaitingConfirm) {
                 item {
                     ConfirmActionCard(
                         reason = phase.reason,
@@ -237,6 +248,11 @@ fun ConsoleScreen(
                     micLevel = micLevel,
                     partialSpeech = partialSpeech,
                     speechError = speechError,
+                    isAnyStoppable = phase.isActive ||
+                        isListening ||
+                        isSpeakingTts ||
+                        isOrbVisible ||
+                        permissions.mediaProjectionReady,
                     onCommandChange = onCommandChange,
                     onQuickPrompt = onQuickPrompt,
                     onSubmit = onStartOrSubmit,
@@ -274,6 +290,7 @@ private fun ConsoleHeaderRow(
         phase is AgentPhase.Thinking -> Quad("THINKING", BrandBlue, BrandBlueSoft, true)
         phase is AgentPhase.Acting -> Quad(phase.label.uppercase(), BrandBlue, BrandBlueSoft, true)
         phase is AgentPhase.Paused -> Quad("PAUSED", SignalAmber, AmberSoft, false)
+        phase is AgentPhase.AwaitingAnswer -> Quad("QUESTION", BrandBlue, BrandBlueSoft, true)
         phase is AgentPhase.AwaitingConfirm -> Quad("CONFIRM", SignalAmber, AmberSoft, true)
         phase is AgentPhase.Completed -> Quad("DONE", MintEmerald, EmeraldSoft, false)
         phase is AgentPhase.Error -> Quad("ERROR", CoralCrimson, CrimsonSoft, false)
@@ -397,6 +414,7 @@ private fun CommandInputCard(
     micLevel: Float,
     partialSpeech: String,
     speechError: String?,
+    isAnyStoppable: Boolean,
     onCommandChange: (String) -> Unit,
     onQuickPrompt: (String) -> Unit,
     onSubmit: () -> Unit,
@@ -407,6 +425,7 @@ private fun CommandInputCard(
     onOpenSettings: () -> Unit
 ) {
     val isActive = phase.isActive
+    val isAwaitingAnswer = phase is AgentPhase.AwaitingAnswer
     val showVoiceStrip = isListening || isSpeakingTts
 
     StudioSectionCard(
@@ -489,8 +508,11 @@ private fun CommandInputCard(
             placeholder = {
                 Text(
                     text = stringResource(
-                        if (isActive) R.string.console_barge_in_placeholder
-                        else R.string.console_command_placeholder
+                        when {
+                            isAwaitingAnswer -> R.string.console_answer_placeholder
+                            isActive -> R.string.console_barge_in_placeholder
+                            else -> R.string.console_command_placeholder
+                        }
                     ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -602,7 +624,7 @@ private fun CommandInputCard(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             FilledIconButton(
@@ -628,14 +650,21 @@ private fun CommandInputCard(
                 onClick = onSubmit,
                 enabled = (isActive && commandInput.isNotBlank()) || (!isActive && (config.isReadyToRun() || commandInput.isBlank())),
                 shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = if (isActive) BrandBlue else InkPrimary,
                     contentColor = PureWhite
                 ),
                 modifier = Modifier
-                    .weight(1f)
+                    .weight(1.25f)
                     .heightIn(min = 48.dp)
-                    .testTag(if (isActive) "barge_in_send_button" else "start_button")
+                    .testTag(
+                        when {
+                            isAwaitingAnswer -> "answer_send_button"
+                            isActive -> "barge_in_send_button"
+                            else -> "start_button"
+                        }
+                    )
             ) {
                 Icon(
                     imageVector = if (isActive) Icons.AutoMirrored.Filled.Send else Icons.Default.PlayArrow,
@@ -645,63 +674,146 @@ private fun CommandInputCard(
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = stringResource(
-                        if (isActive) R.string.console_redirect else R.string.console_start
-                    )
+                        when {
+                            isAwaitingAnswer -> R.string.console_reply
+                            isActive -> R.string.console_redirect
+                            else -> R.string.console_start
+                        }
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Button(
+                onClick = onStop,
+                enabled = isAnyStoppable,
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = CoralCrimson,
+                    contentColor = PureWhite,
+                    disabledContainerColor = CrimsonSoft.copy(alpha = 0.7f),
+                    disabledContentColor = CoralCrimson.copy(alpha = 0.55f)
+                ),
+                modifier = Modifier
+                    .weight(0.95f)
+                    .heightIn(min = 48.dp)
+                    .testTag("stop_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Stop,
+                    contentDescription = stringResource(R.string.console_stop_all_desc),
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = stringResource(R.string.console_stop),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
 
-        if (isActive) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+        if (isActive && !isAwaitingAnswer) {
+            OutlinedButton(
+                onClick = onTogglePause,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, SignalAmber),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("pause_resume_button")
             ) {
-                OutlinedButton(
-                    onClick = onTogglePause,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, SignalAmber),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("pause_resume_button")
-                ) {
-                    Icon(
-                        imageVector = if (phase is AgentPhase.Paused) Icons.Default.PlayArrow else Icons.Default.Pause,
-                        contentDescription = null,
-                        tint = SignalAmber,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(
-                            if (phase is AgentPhase.Paused) R.string.console_resume
-                            else R.string.console_pause
-                        ),
-                        color = SignalAmber
-                    )
-                }
+                Icon(
+                    imageVector = if (phase is AgentPhase.Paused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                    contentDescription = null,
+                    tint = SignalAmber,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(
+                        if (phase is AgentPhase.Paused) R.string.console_resume
+                        else R.string.console_pause
+                    ),
+                    color = SignalAmber
+                )
+            }
+        }
+    }
+}
 
-                OutlinedButton(
-                    onClick = onStop,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, CoralCrimson),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("stop_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Stop,
-                        contentDescription = null,
-                        tint = CoralCrimson,
-                        modifier = Modifier.size(18.dp)
+@Composable
+private fun AskUserQuestionCard(
+    question: String,
+    isListening: Boolean,
+    onSpeakClick: () -> Unit,
+    onCancel: () -> Unit
+) {
+    StudioSectionCard(
+        borderColor = BrandBlue,
+        containerColor = BrandBlueSoft.copy(alpha = 0.65f)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.HelpOutline,
+                contentDescription = null,
+                tint = BrandBlue,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = stringResource(R.string.overlay_question_title),
+                style = MaterialTheme.typography.titleSmall,
+                color = BrandBlue
+            )
+        }
+        Text(
+            text = question,
+            style = MaterialTheme.typography.bodyMedium,
+            color = InkPrimary
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            OutlinedButton(
+                onClick = onCancel,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, CoralCrimson),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("console_question_cancel")
+            ) {
+                Text(text = stringResource(R.string.overlay_cancel), color = CoralCrimson)
+            }
+            Button(
+                onClick = onSpeakClick,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (isListening) BrandAmber else BrandBlue,
+                    contentColor = PureWhite
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("console_question_speak")
+            ) {
+                Icon(
+                    imageVector = if (isListening) Icons.Default.Stop else Icons.Default.Mic,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(
+                        if (isListening) R.string.console_stop else R.string.overlay_speak_reply
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.console_stop),
-                        color = CoralCrimson
-                    )
-                }
+                )
             }
         }
     }

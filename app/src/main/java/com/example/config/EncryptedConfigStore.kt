@@ -51,6 +51,7 @@ class EncryptedConfigStore(context: Context) {
         val langName = prefs.getString(KEY_VOICE_LANGUAGE_MODE, VoiceLanguageMode.AUTO.name)
         val voiceLang = VoiceLanguageMode.entries.firstOrNull { it.name == langName }
             ?: VoiceLanguageMode.AUTO
+        val fastThinking = prefs.getBoolean(KEY_FAST_THINKING_ENABLED, true)
         val migratedModel = if (storedModel.trim() == LEGACY_NVIDIA_MODEL) {
             CURRENT_NVIDIA_MODEL
         } else {
@@ -69,7 +70,8 @@ class EncryptedConfigStore(context: Context) {
             memoryProfile = memoryProfile,
             spokenRepliesEnabled = spokenReplies,
             voiceModelTier = voiceTier,
-            voiceLanguage = voiceLang
+            voiceLanguage = voiceLang,
+            fastThinkingEnabled = fastThinking
         )
         return if (migratedModel != storedModel) {
             val updated = if (wasVerified) {
@@ -108,6 +110,7 @@ class EncryptedConfigStore(context: Context) {
             .putBoolean(KEY_SPOKEN_REPLIES_ENABLED, config.spokenRepliesEnabled)
             .putString(KEY_VOICE_MODEL_TIER, config.voiceModelTier.name)
             .putString(KEY_VOICE_LANGUAGE_MODE, config.voiceLanguage.name)
+            .putBoolean(KEY_FAST_THINKING_ENABLED, config.fastThinkingEnabled)
             .apply()
     }
 
@@ -226,6 +229,7 @@ class EncryptedConfigStore(context: Context) {
         private const val KEY_SPOKEN_REPLIES_ENABLED = "spoken_replies_enabled"
         private const val KEY_VOICE_MODEL_TIER = "voice_model_tier"
         private const val KEY_VOICE_LANGUAGE_MODE = "voice_language_mode"
+        private const val KEY_FAST_THINKING_ENABLED = "fast_thinking_enabled"
         private const val LEGACY_NVIDIA_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
         private const val CURRENT_NVIDIA_MODEL = "qwen/qwen4-35b-a3b"
     }

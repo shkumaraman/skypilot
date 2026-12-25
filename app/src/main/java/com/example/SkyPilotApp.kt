@@ -3,6 +3,7 @@ package com.example
 import android.app.Application
 import com.example.accessibility.SkyPilotAccessibilityService
 import com.example.agent.AgentLoopController
+import com.example.capture.ScreenCaptureService
 import com.example.config.EncryptedConfigStore
 import com.example.device.DeviceControlHelper
 import com.example.model.AgentConfig
@@ -102,15 +103,25 @@ class SkyPilotApp : Application() {
             onStop = {
                 voiceSpeaker.stop()
                 agentController.stop(hideOrb = false)
+                ScreenCaptureService.stop(this)
             },
             onCloseOrb = {
-                _userMutedMic.value = true
-                voiceSpeaker.stop()
-                speechController.disableContinuousListening()
-                agentController.stop(hideOrb = true)
+                stopAll()
             },
-            onConfirmApprove = { agentController.resolveConfirm(true) },
-            onConfirmCancel = { agentController.resolveConfirm(false) }
+            onConfirmApprove = {
+                if (agentController.phase.value is AgentPhase.AwaitingAnswer) {
+                    toggleMicByUser()
+                } else {
+                    agentController.resolveConfirm(true)
+                }
+            },
+            onConfirmCancel = {
+                if (agentController.phase.value is AgentPhase.AwaitingAnswer) {
+                    agentController.resolveAnswer("")
+                } else {
+                    agentController.resolveConfirm(false)
+                }
+            }
         )
         agentController = AgentLoopController(
             aiClient = aiClient,
@@ -169,6 +180,13 @@ class SkyPilotApp : Application() {
         when (phase) {
             is AgentPhase.Idle -> {
                 lastSpokenPhaseKey = ""
+            }
+            is AgentPhase.AwaitingAnswer -> {
+                val key = "ask:${phase.step}:${phase.question}"
+                if (key != lastSpokenPhaseKey) {
+                    lastSpokenPhaseKey = key
+                    voiceSpeaker.speak(phase.question)
+                }
             }
             is AgentPhase.AwaitingConfirm -> {
                 val key = "confirm:${phase.step}:${phase.reason}"
@@ -341,6 +359,14 @@ class SkyPilotApp : Application() {
         }
     }
 
+    fun stopAll() {
+        _userMutedMic.value = true
+        voiceSpeaker.stop()
+        speechController.disableContinuousListening()
+        agentController.stop(hideOrb = true)
+        ScreenCaptureService.stop(this)
+    }
+
     fun hideFloatingPilot() {
         _userMutedMic.value = true
         voiceSpeaker.stop()
@@ -379,6 +405,11 @@ class SkyPilotApp : Application() {
                     return
                 }
             }
+        }
+        if (currentPhase is AgentPhase.AwaitingAnswer) {
+            if (emitSpokenEvent) _spokenCommandEvents.tryEmit(cleaned to true)
+            agentController.resolveAnswer(cleaned)
+            return
         }
         val now = System.currentTimeMillis()
         if (emitSpokenEvent &&

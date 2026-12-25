@@ -692,4 +692,118 @@ class ActionJsonParserTest {
         val body = client.buildOpenAiBody("gpt-4o", "sys", "usr", null, ByokAiClient.DEFAULT_ACTION_MAX_TOKENS, true)
         assertTrue(body.contains("\"max_tokens\":4096"))
     }
+
+    @Test
+    fun parsesAskUserAndIncludesLatestAnswerInPrompt() {
+        val ask1 = (ActionJsonParser.parse(
+            """{"action":"ask_user","question":"Kaunsi photo edit karni hai?","reason":"Multiple photos found"}""",
+            1080,
+            2400
+        ) as ParseResult.Success).action as AgentAction.AskUser
+        assertEquals("Kaunsi photo edit karni hai?", ask1.question)
+        assertEquals("Multiple photos found", ask1.reason)
+        assertTrue(ask1.compactSignature().startsWith("ask_user("))
+
+        val ask2 = (ActionJsonParser.parse(
+            """{"action":"ask_question","message":"Should I send it to Aman Sharma?"}""",
+            1080,
+            2400
+        ) as ParseResult.Success).action as AgentAction.AskUser
+        assertEquals("Should I send it to Aman Sharma?", ask2.question)
+
+        val missingQ = ActionJsonParser.parse("""{"action":"ask_user"}""", 1080, 2400)
+        assertTrue(missingQ is ParseResult.Failure)
+
+        val sysPrompt = PromptBuilder.buildSystemPrompt(1080, 2400)
+        assertTrue(sysPrompt.contains("\"action\":\"ask_user\""))
+        assertTrue(sysPrompt.contains("ask_user.question"))
+
+        val userPrompt = PromptBuilder.buildUserPrompt(
+            goal = "Edit my photo",
+            latestBargeIn = null,
+            stepNumber = 3,
+            maxSteps = 25,
+            foregroundPackage = "com.google.android.apps.photos",
+            history = listOf(
+                com.example.model.ActionHistoryEntry(2, ask1.compactSignature(), "user answered: Pehli selfie", ask1.question)
+            ),
+            nodes = emptyList(),
+            hasImageFrame = false,
+            latestUserAnswer = "Pehli selfie"
+        )
+        assertTrue(userPrompt.contains("USER ANSWER TO YOUR PREVIOUS QUESTION: Pehli selfie"))
+        assertTrue(userPrompt.contains("user answered: Pehli selfie"))
+    }
+
+    @Test
+    fun injectsCurrentDateTimeAndAppliesGeminiFastThinkingConfig() = kotlinx.coroutines.test.runTest {
+        val tz = java.util.TimeZone.getTimeZone("Asia/Kolkata")
+        val cal = java.util.Calendar.getInstance(tz).apply {
+            set(2026, java.util.Calendar.DECEMBER, 25, 17, 30, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val formatted = PromptBuilder.formatCurrentDateTime(cal.timeInMillis, tz)
+        assertTrue(formatted.contains("Friday"))
+        assertTrue(formatted.contains("25 December 2026"))
+        assertTrue(formatted.contains("05:30:00 PM"))
+        assertTrue(formatted.contains("GMT+05:30"))
+
+        val userPrompt = PromptBuilder.buildUserPrompt(
+            goal = "Aaj ki date kya hai?",
+            latestBargeIn = null,
+            stepNumber = 1,
+            maxSteps = 25,
+            foregroundPackage = "com.android.launcher",
+            history = emptyList(),
+            nodes = emptyList(),
+            hasImageFrame = false,
+            currentDateTime = formatted
+        )
+        assertTrue(userPrompt.contains("Current local time: $formatted"))
+        assertTrue(PromptBuilder.buildSystemPrompt(1080, 2400).contains("Current local time"))
+
+        val client = ByokAiClient()
+        assertEquals(mapOf("thinkingLevel" to "low"), client.buildGeminiThinkingConfig("gemini-3.5-flash-lite"))
+        assertEquals(mapOf("thinkingBudget" to 0), client.buildGeminiThinkingConfig("gemini-2.5-flash"))
+        assertEquals(mapOf("thinkingBudget" to 128), client.buildGeminiThinkingConfig("gemini-2.5-pro"))
+        assertNull(client.buildGeminiThinkingConfig("gemini-1.5-flash"))
+
+        val bodyFast = client.buildGeminiBody("sys", "usr", null, 4096, "gemini-3.5-flash-lite", includeThinkingConfig = true)
+        assertTrue(bodyFast.contains("\"thinkingLevel\":\"low\""))
+
+        // Verify graceful fallback when a Gemini model rejects thinkingConfig with HTTP 400
+        var calls = 0
+        val interceptor = okhttp3.Interceptor { chain ->
+            calls += 1
+            val req = chain.request()
+            if (calls == 1) {
+                okhttp3.Response.Builder()
+                    .request(req)
+                    .protocol(okhttp3.Protocol.HTTP_1_1)
+                    .code(400)
+                    .message("Bad Request")
+                    .body("""{"error":{"message":"Invalid JSON payload received. Unknown name \"thinkingConfig\""}}""".toResponseBody())
+                    .build()
+            } else {
+                okhttp3.Response.Builder()
+                    .request(req)
+                    .protocol(okhttp3.Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("""{"candidates":[{"content":{"parts":[{"text":"{\"action\":\"done\",\"summary\":\"Today is Friday\"}"}]}}]}""".toResponseBody())
+                    .build()
+            }
+        }
+        val fallbackClient = ByokAiClient(okhttp3.OkHttpClient.Builder().addInterceptor(interceptor).build())
+        val cfg = com.example.model.AgentConfig(
+            providerFormat = com.example.model.ProviderFormat.GEMINI_NATIVE,
+            baseUrl = "https://generativelanguage.googleapis.com/v1beta",
+            apiKey = "test-key",
+            modelName = "gemini-3.5-flash-lite",
+            fastThinkingEnabled = true
+        )
+        val res = fallbackClient.requestAction(cfg, "sys", "usr", null)
+        assertTrue(res is com.example.network.AiResponse.Success)
+        assertEquals(2, calls)
+    }
 }

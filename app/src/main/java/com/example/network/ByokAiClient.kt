@@ -138,11 +138,25 @@ class ByokAiClient(
         return mapAdapter.toJson(payload)
     }
 
+    internal fun buildGeminiThinkingConfig(modelName: String): Map<String, Any>? {
+        val m = modelName.trim().lowercase().removePrefix("models/")
+        return when {
+            m.contains("gemini-3") -> mapOf("thinkingLevel" to "low")
+            m.contains("gemini-2.5") -> {
+                if (m.contains("pro")) mapOf("thinkingBudget" to 128)
+                else mapOf("thinkingBudget" to 0)
+            }
+            else -> null
+        }
+    }
+
     internal fun buildGeminiBody(
         systemPrompt: String,
         userPrompt: String,
         imageBase64Jpeg: String?,
-        maxTokens: Int
+        maxTokens: Int,
+        modelName: String = "",
+        includeThinkingConfig: Boolean = false
     ): String {
         val parts = buildList {
             add(mapOf("text" to userPrompt))
@@ -157,6 +171,15 @@ class ByokAiClient(
                 )
             }
         }
+        val thinkingConfig = if (includeThinkingConfig) buildGeminiThinkingConfig(modelName) else null
+        val generationConfig = buildMap<String, Any> {
+            put("temperature", 0.1)
+            put("maxOutputTokens", maxTokens)
+            put("responseMimeType", "application/json")
+            if (thinkingConfig != null) {
+                put("thinkingConfig", thinkingConfig)
+            }
+        }
         val payload = mapOf(
             "systemInstruction" to mapOf(
                 "parts" to listOf(mapOf("text" to systemPrompt))
@@ -164,11 +187,7 @@ class ByokAiClient(
             "contents" to listOf(
                 mapOf("role" to "user", "parts" to parts)
             ),
-            "generationConfig" to mapOf(
-                "temperature" to 0.1,
-                "maxOutputTokens" to maxTokens,
-                "responseMimeType" to "application/json"
-            )
+            "generationConfig" to generationConfig
         )
         return mapAdapter.toJson(payload)
     }
@@ -208,6 +227,7 @@ class ByokAiClient(
                         userPrompt,
                         imageBase64Jpeg,
                         maxTokens,
+                        includeThinkingConfig = config.fastThinkingEnabled,
                         started = started
                     )
                 }
@@ -348,10 +368,18 @@ class ByokAiClient(
         userPrompt: String,
         imageBase64Jpeg: String?,
         maxTokens: Int,
+        includeThinkingConfig: Boolean,
         started: Long
     ): AttemptOutcome {
         val url = buildGeminiUrl(config.baseUrl, config.modelName)
-        val bodyJson = buildGeminiBody(systemPrompt, userPrompt, imageBase64Jpeg, maxTokens)
+        val bodyJson = buildGeminiBody(
+            systemPrompt = systemPrompt,
+            userPrompt = userPrompt,
+            imageBase64Jpeg = imageBase64Jpeg,
+            maxTokens = maxTokens,
+            modelName = config.modelName,
+            includeThinkingConfig = includeThinkingConfig
+        )
         val requestBuilder = Request.Builder()
             .url(url)
             .header("Content-Type", "application/json")
@@ -362,6 +390,21 @@ class ByokAiClient(
         val (code, raw) = executeCancellable(requestBuilder.build())
         val elapsed = System.currentTimeMillis() - started
         if (code !in 200..299) {
+            if (code == 400 && includeThinkingConfig &&
+                (raw.contains("thinking", ignoreCase = true) ||
+                    raw.contains("unknown name", ignoreCase = true) ||
+                    raw.contains("invalid", ignoreCase = true))
+            ) {
+                return executeGemini(
+                    config = config,
+                    systemPrompt = systemPrompt,
+                    userPrompt = userPrompt,
+                    imageBase64Jpeg = imageBase64Jpeg,
+                    maxTokens = maxTokens,
+                    includeThinkingConfig = false,
+                    started = started
+                )
+            }
             if (code in TRANSIENT_HTTP_CODES) {
                 return AttemptOutcome.RetryableHttp(code, raw)
             }

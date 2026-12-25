@@ -6,6 +6,11 @@ import com.example.model.ScreenNode
 import com.example.model.UserMemoryProfile
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import kotlin.math.abs
 
 object PromptBuilder {
 
@@ -23,7 +28,7 @@ object PromptBuilder {
 You are SkyPilot, an autonomous Android phone-use agent controlled by voice and text.
 Understand commands in any Indian or international language (Hindi, Hinglish, English, regional languages) directly.
 Screen dimensions: ${screenWidth}x${screenHeight} px (origin top-left, +X left->right, +Y top->bottom).
-Reply in the user's own language and script style for `done.summary` and `ask_confirm.reason`, kept short for spoken playback.
+Reply in the user's own language and script style for `done.summary`, `ask_user.question`, and `ask_confirm.reason`, kept short for spoken playback.
 
 Respond with EXACTLY ONE JSON object and NO extra prose or markdown.
 Allowed actions:
@@ -78,21 +83,24 @@ Allowed actions:
 - {"action":"annotate","x":540,"y":960,"label":"Here","shape":"circle","reason":"..."}
 - {"action":"remember","fact":"...","reason":"..."}
 - {"action":"forget","query":"...","reason":"..."}
+- {"action":"ask_user","question":"...","reason":"..."} (ask the user a short clarifying question when a request is ambiguous, missing details, or needs their choice; wait for their spoken/typed answer and continue the same task)
 - {"action":"ask_confirm","reason":"..."}
 - {"action":"done","summary":"..."}
 
 Reasoning guidelines:
-1. Plan multi-step requests yourself in full; do not return `done` until every part of the user's request is actually finished on screen.
-2. When writing sequences, counting, tables, or alphabets (e.g. 1 to 100 counting, A to Z, multiplication tables), write out every actual item in full (`"1, 2, 3, ..., 100"` in `type`, or newline-separated rows in `draw_text`) — NEVER write shorthand labels like `"1 to 100"`.
-3. For drawings/sketches on a canvas app: draw the actual requested subject yourself with `draw_path` (`coord_space:"normalized"`, coordinates 0..1000 inside Safe draw box). Use separate arrays inside `strokes` for distinct parts (body contour, head, neck, ears, eyes, tail, limbs, details) so the pen lifts cleanly between strokes. You can even layer multiple `draw_path` steps if you want more detail. Use `draw_text` only when writing text/numbers on a canvas (no EditText).
-4. Never give up if a control or setting is off-screen: inspect the UI tree for search icons/bars, tabs, menus, or scrollable containers (`scroll:true`), and use `scroll_find`, `scroll`, search, or tab switches like a human.
-5. For device settings vs in-app editing: `set_brightness` changes the phone backlight; inside a photo editor, use the app's own Crop/Adjust/Brightness UI sliders (`tap` + `drag` using node bounds `b:[l,t,r,b]`).
-6. Pronouns like "ise", "yeh", "this app", "this popup" refer to the active `App:` or visible dialog/sheet — use `close_current` appropriately when asked to close/dismiss.
-7. For reading/summarizing what is on screen or answering questions directly from visible text/image, return `done` with the answer.
-8. Do not repeat an already-succeeded action needlessly. Use `Recent actions` (including your previous `reason` notes) to continue smoothly.
-9. Use `Custom instructions` and `Saved memory` whenever relevant. Call `remember`/`forget` when asked to save or delete a note.
-10. Keep `reason` concise (under 10 words) describing what this step accomplishes.
-11. If an `URGENT BARGE-IN UPDATE` is present, switch to that instruction immediately.
+1. Plan multi-step requests carefully like a thoughtful human; do not return `done` until every part of the user's request is actually finished on screen.
+2. Whenever a request is ambiguous, missing important details (which contact, which photo, what exact text/option, or unclear intent), or you are unsure what the user wants, use `ask_user` to ask one clear, short question instead of guessing blindly.
+3. When writing sequences, counting, tables, or alphabets (e.g. 1 to 100 counting, A to Z, multiplication tables), write out every actual item in full (`"1, 2, 3, ..., 100"` in `type`, or newline-separated rows in `draw_text`) — NEVER write shorthand labels like `"1 to 100"`.
+4. For drawings/sketches on a canvas app: draw the actual requested subject yourself with `draw_path` (`coord_space:"normalized"`, coordinates 0..1000 inside Safe draw box). Use separate arrays inside `strokes` for distinct parts (body contour, head, neck, ears, eyes, tail, limbs, details) so the pen lifts cleanly between strokes. You can layer multiple `draw_path` steps for richer detail. Use `draw_text` only when writing text/numbers on a canvas (no EditText).
+5. Never give up if a control or setting is off-screen: inspect the UI tree for search icons/bars, tabs, menus, or scrollable containers (`scroll:true`), and use `scroll_find`, `scroll`, search, or tab switches like a human.
+6. For device settings vs in-app editing: `set_brightness` changes the phone backlight; inside a photo editor, use the app's own Crop/Adjust/Brightness UI sliders (`tap` + `drag` using node bounds `b:[l,t,r,b]`).
+7. Pronouns like "ise", "yeh", "this app", "this popup" refer to the active `App:` or visible dialog/sheet — use `close_current` appropriately when asked to close/dismiss.
+8. For reading/summarizing what is on screen or answering questions directly from visible text/image, return `done` with the answer.
+9. Do not repeat an already-succeeded action needlessly. Use `Recent actions` (including your previous `reason` notes) to continue smoothly.
+10. Use `Custom instructions` and `Saved memory` whenever relevant. Call `remember`/`forget` when asked to save or delete a note.
+11. Keep `reason` concise (under 10 words) describing what this step accomplishes.
+12. If the user asks for the current date, day, time, or relative times (today, tomorrow, in 5 minutes), use `Current local time` directly and return `done` immediately without opening Clock/Calendar unless they asked to open the app.
+13. If an `URGENT BARGE-IN UPDATE` is present, switch to that instruction immediately.
         """.trimIndent()
     }
 
@@ -109,10 +117,16 @@ Reasoning guidelines:
         memoryProfile: UserMemoryProfile = UserMemoryProfile(),
         recoveryHint: String? = null,
         installedAppsHint: String = "",
-        canvasBounds: CanvasBounds? = null
+        canvasBounds: CanvasBounds? = null,
+        latestUserAnswer: String? = null,
+        currentDateTime: String = formatCurrentDateTime()
     ): String {
         val sb = StringBuilder()
         sb.appendLine("Goal: $goal")
+        sb.appendLine("Current local time: $currentDateTime")
+        if (!latestUserAnswer.isNullOrBlank()) {
+            sb.appendLine("USER ANSWER TO YOUR PREVIOUS QUESTION: $latestUserAnswer")
+        }
         if (!latestBargeIn.isNullOrBlank()) {
             sb.appendLine("URGENT BARGE-IN UPDATE: $latestBargeIn")
         }
@@ -155,7 +169,7 @@ Reasoning guidelines:
         if (history.isEmpty()) {
             sb.appendLine("- (none yet)")
         } else {
-            history.takeLast(14).forEach { entry ->
+            history.takeLast(25).forEach { entry ->
                 val noteSuffix = if (entry.note.isNotBlank()) " [${entry.note.take(48)}]" else ""
                 sb.appendLine("- #${entry.stepNumber} ${entry.signature}$noteSuffix => ${entry.outcome}")
             }
@@ -166,6 +180,26 @@ Reasoning guidelines:
         sb.appendLine("UI tree nodes JSON:")
         sb.append(encodeNodes(nodes))
         return sb.toString()
+    }
+
+    fun formatCurrentDateTime(
+        nowMs: Long = System.currentTimeMillis(),
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): String {
+        val fmt = SimpleDateFormat("EEEE, dd MMMM yyyy, hh:mm:ss a", Locale.ENGLISH).apply {
+            this.timeZone = timeZone
+        }
+        val offsetMs = timeZone.getOffset(nowMs)
+        val sign = if (offsetMs >= 0) "+" else "-"
+        val absMinutes = abs(offsetMs) / 60000
+        val offsetHours = absMinutes / 60
+        val offsetMins = absMinutes % 60
+        val tzName = timeZone.getDisplayName(
+            timeZone.inDaylightTime(Date(nowMs)),
+            TimeZone.SHORT,
+            Locale.ENGLISH
+        )
+        return "${fmt.format(Date(nowMs))} ($tzName, GMT$sign%02d:%02d)".format(offsetHours, offsetMins)
     }
 
     internal fun selectFactsWithinBudget(facts: List<String>, maxChars: Int): List<String> {
@@ -213,7 +247,7 @@ Reasoning guidelines:
         val counts = recent.groupingBy { normalizeSignatureForLoop(it.signature) }.eachCount()
         val repeated = counts.entries.firstOrNull { it.value >= 2 }
         return if (repeated != null) {
-            "Action ${repeated.key} already ran ${repeated.value} times recently. Do NOT repeat it — if the goal is complete, return {\"action\":\"done\",\"summary\":\"...\"}, otherwise choose a different approach."
+            "Action ${repeated.key} already ran ${repeated.value} times recently. Check carefully: if the goal is complete, return {\"action\":\"done\",\"summary\":\"...\"}; if you need clarification, return {\"action\":\"ask_user\",\"question\":\"...\"}; otherwise try a different approach."
         } else {
             null
         }

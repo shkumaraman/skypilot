@@ -511,6 +511,21 @@ object ActionJsonParser {
                     ParseResult.Success(AgentAction.ForgetFact(query.take(120), reason))
                 }
             }
+            "ask_user", "ask_question", "clarify" -> {
+                val question = (map["question"] ?: map["message"] ?: map["prompt"] ?: map["text"])
+                    ?.toString()?.trim().orEmpty()
+                    .ifEmpty { reason }
+                if (question.isEmpty()) {
+                    ParseResult.Failure("ask_user requires 'question'.")
+                } else {
+                    ParseResult.Success(
+                        AgentAction.AskUser(
+                            question = question.take(280),
+                            reason = reason.ifEmpty { question.take(120) }
+                        )
+                    )
+                }
+            }
             "ask_confirm" -> {
                 val confirmReason = reason.ifEmpty {
                     map["message"]?.toString()?.trim().orEmpty()
