@@ -685,4 +685,43 @@ class ActionJsonParserTest {
         assertTrue(prompt.contains("DRAWING ACTIVE"))
         assertTrue(PromptBuilder.buildSystemPrompt(1080, 2400).contains("draw_text"))
     }
+
+    @Test
+    fun decomposesLongCompoundGoalsAndRetrievesRelevantFacts() {
+        val longCommand = "Mera photo kholo aur usko thoda edit karo. Aur crop kar dena. Aur brightness adjust kar dena."
+        val subTasks = PromptBuilder.extractCompoundSubTasks(longCommand)
+        assertEquals(4, subTasks.size)
+        assertEquals("Mera photo kholo", subTasks[0])
+        assertEquals("brightness adjust kar dena", subTasks[3])
+
+        val facts = (1..24).map { "Unrelated note number $it" } +
+            listOf(
+                "Favorite photo editor app is Snapseed",
+                "Always crop portraits in 4:5 ratio with slightly warm brightness"
+            )
+        val retrieved = PromptBuilder.retrieveRelevantFacts(
+            goal = longCommand,
+            facts = facts,
+            foregroundPackage = "com.google.android.apps.photos",
+            maxResults = 5
+        )
+        assertEquals(5, retrieved.size)
+        assertTrue(retrieved.any { it.contains("Snapseed") })
+        assertTrue(retrieved.any { it.contains("brightness") })
+
+        val built = PromptBuilder.buildUserPrompt(
+            goal = longCommand,
+            latestBargeIn = null,
+            stepNumber = 1,
+            maxSteps = 20,
+            foregroundPackage = "com.google.android.apps.photos",
+            history = emptyList(),
+            nodes = emptyList(),
+            hasImageFrame = true,
+            memoryProfile = com.example.model.UserMemoryProfile(rememberedFacts = facts)
+        )
+        assertTrue(built.contains("Compound sub-tasks"))
+        assertTrue(built.contains("4. brightness adjust kar dena"))
+        assertTrue(built.contains("Snapseed"))
+    }
 }

@@ -123,7 +123,7 @@ data class UserMemoryProfile(
     }
 
     companion object {
-        const val MAX_FACTS = 25
+        const val MAX_FACTS = 80
     }
 }
 

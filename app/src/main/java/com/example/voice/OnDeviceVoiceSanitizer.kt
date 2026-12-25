@@ -58,8 +58,8 @@ internal class SpeechSegmenter(
     private val frameSamples: Int = 320,
     private val preRollFrames: Int = 18,
     private val speechConfirmFrames: Int = 4,
-    private val silenceEndFrames: Int = 31,
-    private val maxSpeechFrames: Int = 700,
+    private val silenceEndFrames: Int = 36,
+    private val maxSpeechFrames: Int = 1150,
     private val isMusicPlayingProvider: () -> Boolean = { false }
 ) {
     private val preRoll = ArrayDeque<ShortArray>(preRollFrames + 1)

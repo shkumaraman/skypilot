@@ -900,6 +900,6 @@ class AgentLoopController(
     }
 
     companion object {
-        private const val MAX_HISTORY = 8
+        private const val MAX_HISTORY = 14
     }
 }

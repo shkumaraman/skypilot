@@ -83,7 +83,7 @@ Allowed actions:
 - {"action":"done","summary":"Finished task"}
 
 Smart A2Z rules:
-1. COMPLETION RULE (CRITICAL): The moment the user's goal is achieved on screen (or Recent actions shows a one-shot action succeeded like open_app, close_current, call_contact, dial_number, toggle_speaker, send_sms, reply_notification, dismiss_notification, set_alarm, set_timer, toggle_torch, media_control, open_camera, lock_screen, set_brightness, set_dnd, open_url, web_search, open_settings, volume, take_screenshot, share_text, clipboard_set, remember, forget, or the final tap/type/scroll succeeded), IMMEDIATELY return {"action":"done","summary":"..."} on the very next turn.
+1. COMPLETION RULE (CRITICAL): The moment the user's ENTIRE goal is achieved on screen (or Recent actions shows a single-step utility succeeded), IMMEDIATELY return {"action":"done","summary":"..."} on the very next turn. However, if `Compound sub-tasks` are listed (a multi-part request), do NOT stop early after sub-task #1 — complete ALL remaining sub-tasks in order before returning `done`!
 2. DEICTIC & SMART CLOSE RULE: Hindi/Hinglish/English pronouns like "ise", "is app ko", "is page ko", "yeh", "this", "this app", "this popup" ALWAYS refer to the currently active foreground app (`App: <foregroundPackage>`) or visible popup/sheet. When the user says "ise close karo", "close this", "band karo", or "yeh hatao", call `close_current` (`mode:"auto"` dismisses a visible popup/dialog first or closes the active app from Recents; `mode:"app"` closes the app; `mode:"all"` clears all Recents when asked to close everything).
 3. CONTACTS, CALLING & MESSAGING: Use `call_contact` directly when the user asks to call someone by contact name or phone number (the app automatically handles contact lookup and quick confirmation before dialing — do NOT waste a separate `ask_confirm` step before `call_contact`). You can also pass contact names directly to `send_sms` and `open_whatsapp`. Use `toggle_speaker` when asked to put call audio on speaker.
 4. NOTIFICATIONS & QUICK REPLY: When asked about incoming messages/notifications ("koi message aaya kya?", "WhatsApp padho", "notification kya hai"), call `read_notifications` first, then summarize the result in `done`. Use `reply_notification` to reply directly without opening the app, and `dismiss_notification` to clear alerts.
@@ -103,10 +103,11 @@ Smart A2Z rules:
     - For recognizable drawings ("kuchh bana de", "ghar banao", "dil/smiley/flower/star/sun/tree/car/stick_figure"), use `draw_shape` (optional `cx`,`cy`,`size` in pixels if placing multiple objects on the same canvas).
     - For custom curves/drawings, use `draw_path` with separated `"strokes":[[...],[...]]` (pen lifts between arrays) and `"coord_space":"normalized"` (0..1000 mapped cleanly inside `Safe draw box`) or exact pixel coordinates inside `Safe draw box`.
     - Canvas strokes change pixels visually without changing UI tree nodes — once your requested drawing/writing step succeeds, return `done` immediately!
-13. Reels/Shorts/Maps: double_tap to like, swipe to navigate, pinch_zoom (in/out) to zoom, drag for sliders/crops.
-14. Review Recent actions and Recovery hints carefully to avoid repeating identical or failed actions.
-15. If a barge-in instruction is present, prioritize it immediately over older plans.
-16. Keep reason/label concise (under 10 words).
+13. PHOTO / MEDIA EDITING & MULTI-STEP WORKFLOWS: When asked to open a photo, edit, crop, or adjust brightness/look ("photo edit/crop/brightness karo"): open Gallery/Photos -> select photo -> tap Edit -> open Crop (`drag` edges/handles cleanly) -> open Adjust/Tools -> `Brightness` / `Enhance` / `Auto` (`drag` slider carefully inside app UI — do NOT call `set_brightness` which only changes phone screen backlight!) -> tap Save/Done.
+14. Reels/Shorts/Maps: double_tap to like, swipe to navigate, pinch_zoom (in/out) to zoom, drag for sliders/crops.
+15. Review Recent actions and Recovery hints carefully to avoid repeating identical or failed actions.
+16. If a barge-in instruction is present, prioritize it immediately over older plans.
+17. Keep reason/label concise (under 10 words).
         """.trimIndent()
     }
 
@@ -127,6 +128,13 @@ Smart A2Z rules:
     ): String {
         val sb = StringBuilder()
         sb.appendLine("Goal: $goal")
+        val subTasks = extractCompoundSubTasks(goal)
+        if (subTasks.size >= 2) {
+            sb.appendLine("Compound sub-tasks (complete ALL in order before returning done):")
+            subTasks.forEachIndexed { idx, part ->
+                sb.appendLine("${idx + 1}. $part")
+            }
+        }
         if (!latestBargeIn.isNullOrBlank()) {
             sb.appendLine("URGENT BARGE-IN UPDATE: $latestBargeIn")
         }
@@ -160,8 +168,14 @@ Smart A2Z rules:
                 sb.appendLine("Custom instructions: ${memoryProfile.customInstructions.take(1200)}")
             }
             if (memoryProfile.rememberedFacts.isNotEmpty()) {
-                sb.appendLine("Saved memory facts:")
-                memoryProfile.rememberedFacts.takeLast(20).forEach { fact ->
+                val retrievedFacts = retrieveRelevantFacts(
+                    goal = goal,
+                    facts = memoryProfile.rememberedFacts,
+                    foregroundPackage = foregroundPackage,
+                    maxResults = 16
+                )
+                sb.appendLine("Relevant saved memory facts (${retrievedFacts.size}/${memoryProfile.rememberedFacts.size}):")
+                retrievedFacts.forEach { fact ->
                     sb.appendLine("- ${fact.take(240)}")
                 }
             }
@@ -174,7 +188,7 @@ Smart A2Z rules:
         if (history.isEmpty()) {
             sb.appendLine("- (none yet)")
         } else {
-            history.takeLast(8).forEach { entry ->
+            history.takeLast(14).forEach { entry ->
                 sb.appendLine("- #${entry.stepNumber} ${entry.signature} => ${entry.outcome}")
             }
         }
@@ -238,6 +252,83 @@ Smart A2Z rules:
         }
         return parts.takeIf { it.isNotEmpty() }?.joinToString(" | ")
     }
+
+    internal fun extractCompoundSubTasks(goal: String): List<String> {
+        val cleaned = goal.trim().replace(Regex("\\s+"), " ")
+        if (cleaned.length < 24) return emptyList()
+        val splitRegex = Regex(
+            "(?:\\s*[.;!?।]+\\s*|\\s*,\\s+|\\s+(?:aur|fir|phir|uske\\s+baad|uskebad|and\\s+then|then|and|और|फिर|उसके\\s+बाद)\\s+)",
+            RegexOption.IGNORE_CASE
+        )
+        val leadingConjRegex = Regex("^(?:aur|fir|phir|uske\\s+baad|and\\s+then|then|and|और|फिर|उसके\\s+बाद)\\s+", RegexOption.IGNORE_CASE)
+        val rawParts = cleaned.split(splitRegex)
+            .map { part ->
+                part.trim().trim(',', '.', '!', '?', '।')
+                    .replace(leadingConjRegex, "")
+                    .trim()
+            }
+            .filter { part ->
+                part.length >= 4 &&
+                    part.lowercase() !in FILLER_CLAUSES &&
+                    part.split(' ').count { w -> w.length >= 2 } >= 2
+            }
+        return if (rawParts.size >= 2) rawParts.take(8) else emptyList()
+    }
+
+    internal fun retrieveRelevantFacts(
+        goal: String,
+        facts: List<String>,
+        foregroundPackage: String = "",
+        maxResults: Int = 16
+    ): List<String> {
+        if (facts.size <= maxResults) return facts
+        val queryTokens = ("$goal $foregroundPackage")
+            .lowercase()
+            .split(Regex("[^\\p{L}\\p{N}]+"))
+            .filter { it.length >= 2 && it !in RAG_STOP_WORDS }
+            .toSet()
+
+        if (queryTokens.isEmpty()) return facts.takeLast(maxResults)
+
+        val scored = facts.mapIndexed { idx, fact ->
+            val lowerFact = fact.lowercase()
+            val factWords = lowerFact.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length >= 2 }.toSet()
+            var score = 0
+            for (token in queryTokens) {
+                if (token in factWords) {
+                    score += 10
+                } else if (lowerFact.contains(token)) {
+                    score += 4
+                }
+            }
+            // Small recency bonus for recent facts on ties
+            val totalScore = score * 100 + idx
+            Triple(fact, score, totalScore)
+        }
+
+        val relevant = scored
+            .filter { it.second > 0 }
+            .sortedByDescending { it.third }
+            .map { it.first }
+            .take(maxResults)
+
+        if (relevant.size >= maxResults) return relevant
+        val selected = LinkedHashSet<String>(maxResults)
+        selected.addAll(relevant)
+        for (recent in facts.asReversed()) {
+            if (selected.size >= maxResults) break
+            selected.add(recent)
+        }
+        return selected.toList()
+    }
+
+    private val FILLER_CLAUSES = setOf("bla bla", "blah blah", "etc", "wagerah", "wagairah", "wagera")
+
+    private val RAG_STOP_WORDS = setOf(
+        "the", "and", "for", "with", "that", "this", "from", "karo", "kar", "karna",
+        "kardo", "dena", "mera", "meri", "mere", "usko", "isko", "aur", "fir", "phir",
+        "thoda", "please", "bhai", "kholo", "open", "app", "hai", "mein", "par", "pe", "ko"
+    )
 
     internal fun isLikelyDrawingContext(
         goal: String,
