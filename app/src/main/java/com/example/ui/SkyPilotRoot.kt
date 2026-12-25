@@ -89,6 +89,7 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
     val micLevel by viewModel.micLevel.collectAsStateWithLifecycle()
     val partialSpeech by viewModel.partialSpeech.collectAsStateWithLifecycle()
     val speechError by viewModel.speechError.collectAsStateWithLifecycle()
+    val whisperModelState by viewModel.whisperModelState.collectAsStateWithLifecycle()
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -338,6 +339,10 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
                             onSpokenRepliesChange = viewModel::updateSpokenRepliesEnabled,
                             onFastThinkingChange = viewModel::updateFastThinkingEnabled,
                             onVoiceLanguageChange = viewModel::updateVoiceLanguage,
+                            whisperModelState = whisperModelState,
+                            onDownloadWhisper = viewModel::downloadWhisperModel,
+                            onCancelWhisperDownload = viewModel::cancelWhisperDownload,
+                            onDeleteWhisper = viewModel::deleteWhisperModel,
                             onCustomInstructionsChange = viewModel::updateCustomInstructions,
                             onRemoveMemoryFactAt = viewModel::removeMemoryFactAt,
                             onClearMemoryFacts = viewModel::clearMemoryFacts,

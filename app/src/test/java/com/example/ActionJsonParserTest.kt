@@ -185,40 +185,36 @@ class ActionJsonParserTest {
     }
 
     @Test
-    fun googleVoiceTypingLanguageAndBackoffHelpers() {
+    fun whisperSmallLanguageVadAndMediaYieldHelpers() {
+        // Language mapping for Whisper Small (AUTO -> "", Indian languages -> ISO base code)
         assertEquals(
-            "en-IN",
-            com.example.voice.SpeechInputController.resolveLanguageTag(
-                com.example.model.VoiceLanguageMode.AUTO,
-                "en-US"
+            "",
+            com.example.voice.WhisperModelManager.whisperLanguageCode(
+                com.example.model.VoiceLanguageMode.AUTO
             )
         )
         assertEquals(
-            "hi-IN",
-            com.example.voice.SpeechInputController.resolveLanguageTag(
-                com.example.model.VoiceLanguageMode.AUTO,
-                "hi-IN"
+            "hi",
+            com.example.voice.WhisperModelManager.whisperLanguageCode(
+                com.example.model.VoiceLanguageMode.HINDI
             )
         )
         assertEquals(
-            "es-ES",
-            com.example.voice.SpeechInputController.resolveLanguageTag(
-                com.example.model.VoiceLanguageMode.AUTO,
-                "es-ES"
+            "en",
+            com.example.voice.WhisperModelManager.whisperLanguageCode(
+                com.example.model.VoiceLanguageMode.ENGLISH
             )
         )
         assertEquals(
-            "en-IN",
-            com.example.voice.SpeechInputController.resolveLanguageTag(
-                com.example.model.VoiceLanguageMode.ENGLISH,
-                "hi-IN"
+            "bn",
+            com.example.voice.WhisperModelManager.whisperLanguageCode(
+                com.example.model.VoiceLanguageMode.BENGALI
             )
         )
         assertEquals(
-            "hi-IN",
-            com.example.voice.SpeechInputController.resolveLanguageTag(
-                com.example.model.VoiceLanguageMode.HINDI,
-                "en-US"
+            "ta",
+            com.example.voice.WhisperModelManager.whisperLanguageCode(
+                com.example.model.VoiceLanguageMode.TAMIL
             )
         )
         val nonAutoModes = com.example.model.VoiceLanguageMode.entries.filter {
@@ -228,37 +224,35 @@ class ActionJsonParserTest {
         val tags = nonAutoModes.map { it.languageTag }
         assertEquals(tags.size, tags.toSet().size)
         nonAutoModes.forEach { mode ->
-            assertTrue("${mode.name} should use -IN tag", mode.languageTag.endsWith("-IN"))
-            assertEquals(
-                mode.languageTag,
-                com.example.voice.SpeechInputController.resolveLanguageTag(mode, "en-US")
-            )
+            val code = com.example.voice.WhisperModelManager.whisperLanguageCode(mode)
+            assertTrue("${mode.name} should map to a non-empty Whisper code", code.isNotEmpty())
+            assertTrue("${mode.name} code should be lowercase without region", code == code.lowercase() && !code.contains('-'))
         }
 
-        assertTrue(com.example.voice.SpeechInputController.isTransientSilenceError(android.speech.SpeechRecognizer.ERROR_NO_MATCH))
-        assertTrue(com.example.voice.SpeechInputController.isTransientSilenceError(android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT))
-        assertTrue(!com.example.voice.SpeechInputController.isTransientSilenceError(android.speech.SpeechRecognizer.ERROR_NETWORK))
+        // Whisper transcript sanitization drops silence hallucinations & bracket tags, keeps short confirmations
+        assertEquals("", com.example.voice.WhisperOnDeviceEngine.sanitizeWhisperText("[BLANK_AUDIO]"))
+        assertEquals("", com.example.voice.WhisperOnDeviceEngine.sanitizeWhisperText("(music)"))
+        assertEquals("", com.example.voice.WhisperOnDeviceEngine.sanitizeWhisperText("Thank you."))
+        assertEquals("", com.example.voice.WhisperOnDeviceEngine.sanitizeWhisperText("Thanks for watching!"))
+        assertEquals("", com.example.voice.WhisperOnDeviceEngine.sanitizeWhisperText("..."))
+        assertEquals("ok", com.example.voice.WhisperOnDeviceEngine.sanitizeWhisperText("ok"))
+        assertEquals("Open YouTube", com.example.voice.WhisperOnDeviceEngine.sanitizeWhisperText("[Music] Open YouTube "))
+        assertEquals("टॉर्च चालू करो", com.example.voice.WhisperOnDeviceEngine.sanitizeWhisperText("टॉर्च चालू करो"))
 
-        val firstSilenceDelay = com.example.voice.SpeechInputController.computeRestartDelayMs(
-            android.speech.SpeechRecognizer.ERROR_NO_MATCH,
-            consecutiveSilenceCount = 1
-        )
-        val repeatedSilenceDelay = com.example.voice.SpeechInputController.computeRestartDelayMs(
-            android.speech.SpeechRecognizer.ERROR_NO_MATCH,
-            consecutiveSilenceCount = 4
-        )
-        val cappedSilenceDelay = com.example.voice.SpeechInputController.computeRestartDelayMs(
-            android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
-            consecutiveSilenceCount = 20
-        )
-        val networkDelay = com.example.voice.SpeechInputController.computeRestartDelayMs(
-            android.speech.SpeechRecognizer.ERROR_NETWORK,
-            consecutiveSilenceCount = 1
-        )
-        assertEquals(750L, firstSilenceDelay)
-        assertTrue(repeatedSilenceDelay > firstSilenceDelay)
-        assertEquals(2200L, cappedSilenceDelay)
-        assertEquals(2500L, networkDelay)
+        // Adaptive RMS VAD threshold and noise floor clamping
+        val quietThreshold = com.example.voice.SpeechInputController.computeVadThreshold(0.005f)
+        val noisyThreshold = com.example.voice.SpeechInputController.computeVadThreshold(0.03f)
+        val maxThreshold = com.example.voice.SpeechInputController.computeVadThreshold(0.2f)
+        assertEquals(0.022f, quietThreshold, 0.0001f)
+        assertTrue(noisyThreshold > quietThreshold)
+        assertEquals(0.14f, maxThreshold, 0.0001f)
+
+        val roseFloor = com.example.voice.SpeechInputController.updateNoiseFloor(0.012f, 0.04f)
+        assertTrue(roseFloor > 0.012f)
+        val clampedHigh = com.example.voice.SpeechInputController.updateNoiseFloor(0.06f, 0.5f)
+        val clampedLow = com.example.voice.SpeechInputController.updateNoiseFloor(0.005f, 0.0f)
+        assertEquals(0.06f, clampedHigh, 0.0001f)
+        assertEquals(0.005f, clampedLow, 0.0001f)
 
         // Yield mic during external media/video or phone calls, but not solely for our own TTS
         assertTrue(
@@ -319,63 +313,6 @@ class ActionJsonParserTest {
                 lastMediaActiveAtMs = 2000L
             )
         )
-        // Never mute STREAM_MUSIC while media is active or within 3s cooldown; mute silently once auto-resuming
-        assertTrue(
-            !com.example.voice.SpeechInputController.shouldMuteMusicStream(
-                isMusicActive = true,
-                isTtsSpeaking = false,
-                nowMs = 50_000L,
-                lastMediaActiveAtMs = 0L
-            )
-        )
-        assertTrue(
-            !com.example.voice.SpeechInputController.shouldMuteMusicStream(
-                isMusicActive = false,
-                isTtsSpeaking = false,
-                nowMs = 4_000L,
-                lastMediaActiveAtMs = 2_000L
-            )
-        )
-        assertTrue(
-            com.example.voice.SpeechInputController.shouldMuteMusicStream(
-                isMusicActive = false,
-                isTtsSpeaking = false,
-                nowMs = 6_000L,
-                lastMediaActiveAtMs = 2_000L
-            )
-        )
-
-        // Android 13+ on-device segmented session selection and missing-pack fallback
-        assertTrue(
-            com.example.voice.SpeechInputController.shouldUseOnDeviceSegmented(
-                sdkInt = android.os.Build.VERSION_CODES.TIRAMISU,
-                isContinuous = true,
-                isOnDeviceAvailable = true,
-                languageTag = "hi-IN",
-                unavailableOnDeviceLangs = emptySet()
-            )
-        )
-        assertTrue(
-            !com.example.voice.SpeechInputController.shouldUseOnDeviceSegmented(
-                sdkInt = android.os.Build.VERSION_CODES.S,
-                isContinuous = true,
-                isOnDeviceAvailable = true,
-                languageTag = "hi-IN",
-                unavailableOnDeviceLangs = emptySet()
-            )
-        )
-        assertTrue(
-            !com.example.voice.SpeechInputController.shouldUseOnDeviceSegmented(
-                sdkInt = android.os.Build.VERSION_CODES.TIRAMISU,
-                isContinuous = true,
-                isOnDeviceAvailable = true,
-                languageTag = "hi-IN",
-                unavailableOnDeviceLangs = setOf("hi-in")
-            )
-        )
-        assertTrue(com.example.voice.SpeechInputController.isLanguageUnavailableError(12))
-        assertTrue(com.example.voice.SpeechInputController.isLanguageUnavailableError(13))
-        assertTrue(!com.example.voice.SpeechInputController.isLanguageUnavailableError(android.speech.SpeechRecognizer.ERROR_NO_MATCH))
 
         val cfg = com.example.model.AgentConfig(apiKey = "k-voice", isVerified = true)
         assertEquals(

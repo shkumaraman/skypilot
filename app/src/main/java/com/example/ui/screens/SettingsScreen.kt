@@ -29,9 +29,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.NetworkCheck
@@ -50,6 +54,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -82,6 +87,7 @@ import com.example.model.PerceptionMode
 import com.example.model.ProviderFormat
 import com.example.model.VoiceLanguageMode
 import com.example.ui.ConnectionTestUiState
+import com.example.voice.WhisperModelState
 import com.example.ui.components.MemoryProfileSection
 import com.example.ui.components.SegmentedChoiceRow
 import com.example.ui.components.StudioSectionCard
@@ -114,6 +120,10 @@ fun SettingsScreen(
     onSpokenRepliesChange: (Boolean) -> Unit,
     onFastThinkingChange: (Boolean) -> Unit,
     onVoiceLanguageChange: (VoiceLanguageMode) -> Unit,
+    whisperModelState: WhisperModelState,
+    onDownloadWhisper: () -> Unit,
+    onCancelWhisperDownload: () -> Unit,
+    onDeleteWhisper: () -> Unit,
     onCustomInstructionsChange: (String) -> Unit,
     onRemoveMemoryFactAt: (Int) -> Unit,
     onClearMemoryFacts: () -> Unit,
@@ -592,6 +602,13 @@ fun SettingsScreen(
                                 }
                             }
                         }
+
+                        WhisperModelSection(
+                            state = whisperModelState,
+                            onDownload = onDownloadWhisper,
+                            onCancel = onCancelWhisperDownload,
+                            onDelete = onDeleteWhisper
+                        )
                     }
                 }
 
@@ -717,6 +734,230 @@ private fun HelpAndFeedbackCard() {
 private fun copyEmailToClipboard(context: Context, email: String) {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     clipboard.setPrimaryClip(ClipData.newPlainText("feedback_email", email))
+}
+
+@Composable
+private fun WhisperModelSection(
+    state: WhisperModelState,
+    onDownload: () -> Unit,
+    onCancel: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val badgeText: String
+    val badgeAccent: androidx.compose.ui.graphics.Color
+    val badgeBg: androidx.compose.ui.graphics.Color
+    when (state) {
+        is WhisperModelState.Ready -> {
+            badgeText = stringResource(R.string.whisper_model_ready, state.sizeMb)
+            badgeAccent = MintEmerald
+            badgeBg = EmeraldSoft
+        }
+        is WhisperModelState.Downloading -> {
+            badgeText = "${(state.progress * 100).roundToInt()}%"
+            badgeAccent = BrandBlue
+            badgeBg = BrandBlueSoft
+        }
+        is WhisperModelState.Error -> {
+            badgeText = "Error"
+            badgeAccent = CoralCrimson
+            badgeBg = CrimsonSoft
+        }
+        is WhisperModelState.NotDownloaded -> {
+            badgeText = stringResource(R.string.whisper_model_not_downloaded)
+            badgeAccent = SignalAmber
+            badgeBg = AmberSoft
+        }
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.background,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.GraphicEq,
+                        contentDescription = null,
+                        tint = BrandBlue,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.whisper_model_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = InkPrimary
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                TelemetryPill(
+                    text = badgeText,
+                    accent = badgeAccent,
+                    backgroundColor = badgeBg
+                )
+            }
+
+            Text(
+                text = stringResource(R.string.whisper_model_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            when (state) {
+                is WhisperModelState.Downloading -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        LinearProgressIndicator(
+                            progress = { state.progress.coerceIn(0f, 1f) },
+                            color = BrandBlue,
+                            trackColor = BrandBlueSoft,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.whisper_model_downloading,
+                                state.fileLabel,
+                                state.downloadedMb,
+                                state.totalMb
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onCancel,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("whisper_cancel_download_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = null,
+                            tint = InkPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.whisper_model_cancel_button),
+                            color = InkPrimary
+                        )
+                    }
+                }
+
+                is WhisperModelState.Ready -> {
+                    OutlinedButton(
+                        onClick = onDelete,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, CoralCrimson.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("whisper_delete_model_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.DeleteOutline,
+                            contentDescription = null,
+                            tint = CoralCrimson,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.whisper_model_delete_button),
+                            color = CoralCrimson
+                        )
+                    }
+                }
+
+                is WhisperModelState.Error -> {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        color = CrimsonSoft,
+                        border = BorderStroke(1.dp, CoralCrimson.copy(alpha = 0.4f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ErrorOutline,
+                                contentDescription = null,
+                                tint = CoralCrimson,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = state.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = InkPrimary
+                            )
+                        }
+                    }
+                    Button(
+                        onClick = onDownload,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = BrandBlue,
+                            contentColor = PureWhite
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("whisper_retry_download_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(text = stringResource(R.string.whisper_model_retry_button))
+                    }
+                }
+
+                is WhisperModelState.NotDownloaded -> {
+                    Button(
+                        onClick = onDownload,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = BrandBlue,
+                            contentColor = PureWhite
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("whisper_download_model_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(text = stringResource(R.string.whisper_model_download_button))
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable

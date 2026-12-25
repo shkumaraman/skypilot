@@ -20,6 +20,7 @@ import com.example.network.ByokAiClient
 import com.example.overlay.OverlayManager
 import com.example.voice.SpeechInputController
 import com.example.voice.VoiceSpeaker
+import com.example.voice.WhisperModelManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -51,6 +52,9 @@ class SkyPilotApp : Application() {
     lateinit var voiceSpeaker: VoiceSpeaker
         private set
 
+    lateinit var whisperModelManager: WhisperModelManager
+        private set
+
     lateinit var speechController: SpeechInputController
         private set
 
@@ -79,8 +83,10 @@ class SkyPilotApp : Application() {
             context = this,
             enabledProvider = { _configState.value.spokenRepliesEnabled }
         )
+        whisperModelManager = WhisperModelManager(this)
         speechController = SpeechInputController(
             context = this,
+            modelManager = whisperModelManager,
             handsFreeProvider = { _configState.value.handsFreeMic },
             isEchoBlockedProvider = { voiceSpeaker.isSpeaking.value },
             voiceLanguageProvider = { _configState.value.voiceLanguage },
@@ -315,6 +321,33 @@ class SkyPilotApp : Application() {
             speechController.enableContinuousListening(startImmediately = true)
         } else {
             speechController.startSingleUtterance()
+        }
+    }
+
+    fun downloadWhisperModel() {
+        whisperModelManager.startDownload {
+            appScope.launch {
+                speechController.clearError()
+                val hasMic = androidx.core.content.ContextCompat.checkSelfPermission(
+                    this@SkyPilotApp,
+                    android.Manifest.permission.RECORD_AUDIO
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                if (hasMic && _configState.value.handsFreeMic && !_userMutedMic.value &&
+                    agentController.phase.value !is AgentPhase.Paused
+                ) {
+                    speechController.enableContinuousListening(startImmediately = false)
+                }
+            }
+        }
+    }
+
+    fun cancelWhisperDownload() {
+        whisperModelManager.cancelDownload()
+    }
+
+    fun deleteWhisperModel() {
+        whisperModelManager.deleteModel {
+            speechController.onModelDeleted()
         }
     }
 
