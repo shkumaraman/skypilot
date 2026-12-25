@@ -36,6 +36,10 @@ class SpeechInputController(
     private var consecutiveSilenceCount = 0
     private var consecutiveFatalErrors = 0
     private var restartScheduled = false
+    private var manualOverrideDuringMedia = false
+    private var resumeContinuousAfterManual = false
+    private var lastMediaActiveAtMs = 0L
+    private var playbackCallbackRegistered = false
 
     private var mutedMusic = false
     private var mutedNotification = false
@@ -50,6 +54,9 @@ class SpeechInputController(
     private val _isReady = MutableStateFlow(false)
     val isReady: StateFlow<Boolean> = _isReady.asStateFlow()
 
+    private val _isPausedForMedia = MutableStateFlow(false)
+    val isPausedForMedia: StateFlow<Boolean> = _isPausedForMedia.asStateFlow()
+
     private val _micLevel = MutableStateFlow(0f)
     val micLevel: StateFlow<Float> = _micLevel.asStateFlow()
 
@@ -59,13 +66,41 @@ class SpeechInputController(
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
 
+    private val audioPlaybackCallback: AudioManager.AudioPlaybackCallback? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            object : AudioManager.AudioPlaybackCallback() {
+                override fun onPlaybackConfigChanged(configs: MutableList<android.media.AudioPlaybackConfiguration>?) {
+                    mainHandler.removeCallbacks(mediaStateCheckRunnable)
+                    mainHandler.postDelayed(mediaStateCheckRunnable, MEDIA_CALLBACK_DEBOUNCE_MS)
+                }
+            }
+        } else {
+            null
+        }
+
+    private val mediaStateCheckRunnable = Runnable {
+        if (!_continuousMode.value || manualOverrideDuringMedia) return@Runnable
+        if (isExternalMediaActive()) {
+            lastMediaActiveAtMs = System.currentTimeMillis()
+            if (recognizerActive || !_isPausedForMedia.value) {
+                enterPausedForMediaState()
+            }
+        } else if (_isPausedForMedia.value) {
+            val remaining = computeMediaResumeWaitMs(
+                nowMs = System.currentTimeMillis(),
+                lastMediaActiveAtMs = lastMediaActiveAtMs
+            )
+            scheduleRestart(remaining)
+        }
+    }
+
     private val unmuteRunnable = Runnable {
         restoreRecognizerStreams()
     }
 
     private val restartRunnable = Runnable {
         restartScheduled = false
-        if (!_continuousMode.value) return@Runnable
+        if (!_continuousMode.value || manualOverrideDuringMedia) return@Runnable
         if (!hasMicPermission()) {
             stopListeningInternal(restoreImmediately = true)
             _error.value = "Microphone permission required."
@@ -76,12 +111,28 @@ class SpeechInputController(
             scheduleRestart(TTS_WAIT_POLL_MS)
             return@Runnable
         }
+        if (isExternalMediaActive()) {
+            lastMediaActiveAtMs = System.currentTimeMillis()
+            enterPausedForMediaState()
+            return@Runnable
+        }
+        val mediaWait = computeMediaResumeWaitMs(
+            nowMs = System.currentTimeMillis(),
+            lastMediaActiveAtMs = lastMediaActiveAtMs
+        )
+        if (mediaWait > 0L) {
+            scheduleRestart(mediaWait)
+            return@Runnable
+        }
+        _isPausedForMedia.value = false
         startRecognizerSession()
     }
 
     fun toggleListening() {
         mainHandler.post {
-            if (recognizerActive || _continuousMode.value || _isListening.value || restartScheduled) {
+            if (_isPausedForMedia.value && !recognizerActive) {
+                startManualOverrideUtterance()
+            } else if (recognizerActive || _continuousMode.value || _isListening.value || restartScheduled) {
                 stopListeningInternal(restoreImmediately = false)
             } else {
                 startListeningInternal(continuous = handsFreeProvider())
@@ -99,6 +150,7 @@ class SpeechInputController(
                 _continuousMode.value = false
                 _isListening.value = false
                 _isReady.value = false
+                _isPausedForMedia.value = false
                 _micLevel.value = 0f
                 _error.value = "Microphone permission required."
                 return@post
@@ -109,17 +161,24 @@ class SpeechInputController(
                 }
                 return@post
             }
-            if (_continuousMode.value && (recognizerActive || restartScheduled)) {
+            if (_continuousMode.value && (recognizerActive || restartScheduled || _isPausedForMedia.value)) {
                 return@post
             }
             if (startImmediately) {
                 startListeningInternal(continuous = true)
             } else {
                 _continuousMode.value = true
-                _isListening.value = true
-                _isReady.value = false
                 _error.value = null
-                scheduleRestart(250L)
+                registerPlaybackCallbackIfNeeded()
+                if (isExternalMediaActive()) {
+                    lastMediaActiveAtMs = System.currentTimeMillis()
+                    enterPausedForMediaState()
+                } else {
+                    _isPausedForMedia.value = false
+                    _isListening.value = true
+                    _isReady.value = false
+                    scheduleRestart(250L)
+                }
             }
         }
     }
@@ -160,6 +219,7 @@ class SpeechInputController(
             _continuousMode.value = false
             _isListening.value = false
             _isReady.value = false
+            _isPausedForMedia.value = false
             _micLevel.value = 0f
             _error.value = "Microphone permission required."
             return
@@ -168,27 +228,96 @@ class SpeechInputController(
             _continuousMode.value = false
             _isListening.value = false
             _isReady.value = false
+            _isPausedForMedia.value = false
             _error.value = "Google voice typing is unavailable on this device."
             return
         }
         mainHandler.removeCallbacks(restartRunnable)
+        mainHandler.removeCallbacks(mediaStateCheckRunnable)
         restartScheduled = false
+        manualOverrideDuringMedia = false
+        resumeContinuousAfterManual = false
         consecutiveSilenceCount = 0
         consecutiveFatalErrors = 0
         _continuousMode.value = continuous
         _error.value = null
-        _isListening.value = true
+
+        if (continuous) {
+            registerPlaybackCallbackIfNeeded()
+        } else {
+            unregisterPlaybackCallback()
+        }
 
         if (isEchoBlockedProvider()) {
             restoreRecognizerStreams()
             if (continuous) {
+                _isListening.value = true
                 scheduleRestart(TTS_WAIT_POLL_MS)
             } else {
                 _isListening.value = false
             }
             return
         }
+
+        if (continuous && isExternalMediaActive()) {
+            lastMediaActiveAtMs = System.currentTimeMillis()
+            enterPausedForMediaState()
+            return
+        }
+
+        _isPausedForMedia.value = false
+        _isListening.value = true
         startRecognizerSession()
+    }
+
+    private fun startManualOverrideUtterance() {
+        if (!hasMicPermission()) {
+            stopListeningInternal(restoreImmediately = true)
+            _error.value = "Microphone permission required."
+            return
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+            stopListeningInternal(restoreImmediately = true)
+            _error.value = "Google voice typing is unavailable on this device."
+            return
+        }
+        mainHandler.removeCallbacks(restartRunnable)
+        mainHandler.removeCallbacks(mediaStateCheckRunnable)
+        restartScheduled = false
+        resumeContinuousAfterManual = _continuousMode.value && handsFreeProvider()
+        manualOverrideDuringMedia = true
+        consecutiveSilenceCount = 0
+        consecutiveFatalErrors = 0
+        _isPausedForMedia.value = false
+        _error.value = null
+        _isListening.value = true
+        startRecognizerSession()
+    }
+
+    private fun enterPausedForMediaState() {
+        mainHandler.removeCallbacks(restartRunnable)
+        restartScheduled = false
+        activeSessionId += 1L
+        val wasActive = recognizerActive
+        recognizerActive = false
+        if (wasActive) {
+            try {
+                recognizer?.cancel()
+            } catch (_: Exception) {
+            }
+        }
+        mainHandler.removeCallbacks(unmuteRunnable)
+        restoreRecognizerStreams()
+        _isPausedForMedia.value = true
+        _isListening.value = false
+        _isReady.value = false
+        _micLevel.value = 0f
+        _partialText.value = ""
+        lastPartialText = ""
+        _error.value = null
+        if (_continuousMode.value) {
+            scheduleRestart(MEDIA_CHECK_POLL_MS)
+        }
     }
 
     private fun startRecognizerSession() {
@@ -267,10 +396,16 @@ class SpeechInputController(
     private fun stopListeningInternal(restoreImmediately: Boolean) {
         activeSessionId += 1L
         mainHandler.removeCallbacks(restartRunnable)
+        mainHandler.removeCallbacks(mediaStateCheckRunnable)
+        unregisterPlaybackCallback()
         restartScheduled = false
+        manualOverrideDuringMedia = false
+        resumeContinuousAfterManual = false
+        lastMediaActiveAtMs = 0L
         consecutiveSilenceCount = 0
         consecutiveFatalErrors = 0
         _continuousMode.value = false
+        _isPausedForMedia.value = false
         _isListening.value = false
         _isReady.value = false
         _micLevel.value = 0f
@@ -368,10 +503,44 @@ class SpeechInputController(
                     return
                 }
 
+                val wasManualOverride = manualOverrideDuringMedia
+                val restoreContinuous = resumeContinuousAfterManual && handsFreeProvider()
+                manualOverrideDuringMedia = false
+                resumeContinuousAfterManual = false
+
+                if (wasManualOverride) {
+                    restoreRecognizerStreams()
+                    if (restoreContinuous) {
+                        _continuousMode.value = true
+                        registerPlaybackCallbackIfNeeded()
+                        if (isExternalMediaActive()) {
+                            lastMediaActiveAtMs = System.currentTimeMillis()
+                            enterPausedForMediaState()
+                        } else {
+                            _isPausedForMedia.value = false
+                            _isReady.value = false
+                            scheduleRestart(computeRestartDelayMs(errorCode, consecutiveSilenceCount))
+                        }
+                    } else {
+                        _isReady.value = false
+                        _isListening.value = false
+                        if (!isTransientSilenceError(errorCode)) {
+                            _error.value = mapError(errorCode)
+                        }
+                    }
+                    return
+                }
+
                 val stayContinuous = _continuousMode.value && handsFreeProvider()
                 if (errorCode == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                     stopListeningInternal(restoreImmediately = true)
                     _error.value = "Microphone permission required."
+                    return
+                }
+
+                if (stayContinuous && isExternalMediaActive()) {
+                    lastMediaActiveAtMs = System.currentTimeMillis()
+                    enterPausedForMediaState()
                     return
                 }
 
@@ -426,9 +595,33 @@ class SpeechInputController(
                     consecutiveFatalErrors = 0
                     _error.value = null
                     handleFinalSpokenText(spoken)
+                } else if (manualOverrideDuringMedia) {
+                    val restoreContinuous = resumeContinuousAfterManual && handsFreeProvider()
+                    manualOverrideDuringMedia = false
+                    resumeContinuousAfterManual = false
+                    restoreRecognizerStreams()
+                    if (restoreContinuous) {
+                        _continuousMode.value = true
+                        registerPlaybackCallbackIfNeeded()
+                        if (isExternalMediaActive()) {
+                            lastMediaActiveAtMs = System.currentTimeMillis()
+                            enterPausedForMediaState()
+                        } else {
+                            _isPausedForMedia.value = false
+                            scheduleRestart(computeRestartDelayMs(SpeechRecognizer.ERROR_NO_MATCH, 1))
+                        }
+                    } else {
+                        _isReady.value = false
+                        _isListening.value = false
+                    }
                 } else if (_continuousMode.value && handsFreeProvider()) {
-                    consecutiveSilenceCount += 1
-                    scheduleRestart(computeRestartDelayMs(SpeechRecognizer.ERROR_NO_MATCH, consecutiveSilenceCount))
+                    if (isExternalMediaActive()) {
+                        lastMediaActiveAtMs = System.currentTimeMillis()
+                        enterPausedForMediaState()
+                    } else {
+                        consecutiveSilenceCount += 1
+                        scheduleRestart(computeRestartDelayMs(SpeechRecognizer.ERROR_NO_MATCH, consecutiveSilenceCount))
+                    }
                 } else {
                     restoreRecognizerStreams()
                     _isReady.value = false
@@ -456,19 +649,37 @@ class SpeechInputController(
     }
 
     private fun handleFinalSpokenText(spoken: String) {
-        val stayContinuous = _continuousMode.value && handsFreeProvider()
-        if (!stayContinuous) {
+        val wasManualOverride = manualOverrideDuringMedia
+        val restoreContinuous = if (wasManualOverride) {
+            resumeContinuousAfterManual && handsFreeProvider()
+        } else {
+            _continuousMode.value && handsFreeProvider()
+        }
+        manualOverrideDuringMedia = false
+        resumeContinuousAfterManual = false
+
+        if (!restoreContinuous || wasManualOverride) {
             restoreRecognizerStreams()
             _isReady.value = false
             _isListening.value = false
         }
         onFinalResult(spoken)
-        if (stayContinuous) {
-            if (isEchoBlockedProvider()) {
-                restoreRecognizerStreams()
-                scheduleRestart(TTS_WAIT_POLL_MS)
-            } else {
-                scheduleRestart(POST_RESULT_RESTART_MS)
+        if (restoreContinuous) {
+            _continuousMode.value = true
+            registerPlaybackCallbackIfNeeded()
+            when {
+                isEchoBlockedProvider() -> {
+                    restoreRecognizerStreams()
+                    scheduleRestart(TTS_WAIT_POLL_MS)
+                }
+                isExternalMediaActive() -> {
+                    lastMediaActiveAtMs = System.currentTimeMillis()
+                    enterPausedForMediaState()
+                }
+                else -> {
+                    _isPausedForMedia.value = false
+                    scheduleRestart(POST_RESULT_RESTART_MS)
+                }
             }
         }
     }
@@ -539,6 +750,47 @@ class SpeechInputController(
         }
     }
 
+    private fun isInCallAudioMode(): Boolean {
+        return try {
+            val mode = audioManager?.mode ?: AudioManager.MODE_NORMAL
+            mode == AudioManager.MODE_IN_CALL ||
+                mode == AudioManager.MODE_IN_COMMUNICATION ||
+                mode == AudioManager.MODE_RINGTONE
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun isExternalMediaActive(): Boolean {
+        return shouldYieldMicForMedia(
+            isTtsSpeaking = isEchoBlockedProvider(),
+            isMusicActive = isMusicActiveSafe(),
+            isInCallMode = isInCallAudioMode()
+        )
+    }
+
+    private fun registerPlaybackCallbackIfNeeded() {
+        if (playbackCallbackRegistered) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioPlaybackCallback != null) {
+            try {
+                audioManager?.registerAudioPlaybackCallback(audioPlaybackCallback, mainHandler)
+                playbackCallbackRegistered = true
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun unregisterPlaybackCallback() {
+        if (!playbackCallbackRegistered) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioPlaybackCallback != null) {
+            try {
+                audioManager?.unregisterAudioPlaybackCallback(audioPlaybackCallback)
+            } catch (_: Exception) {
+            }
+        }
+        playbackCallbackRegistered = false
+    }
+
     private fun hasMicPermission(): Boolean {
         return ContextCompat.checkSelfPermission(
             context,
@@ -573,12 +825,35 @@ class SpeechInputController(
         private const val ERROR_SERVER_DISCONNECTED = 11
         private const val POST_RESULT_RESTART_MS = 650L
         private const val TTS_WAIT_POLL_MS = 450L
+        private const val MEDIA_CALLBACK_DEBOUNCE_MS = 180L
+        private const val MEDIA_CHECK_POLL_MS = 1800L
+        private const val MEDIA_RESUME_DEBOUNCE_MS = 1500L
         private const val FATAL_ERROR_RETRY_MS = 1400L
         private const val NETWORK_ERROR_RETRY_MS = 2500L
         private const val UNMUTE_AFTER_READY_MS = 380L
         private const val UNMUTE_AFTER_STOP_MS = 260L
         private const val UNMUTE_FALLBACK_MS = 1600L
         private const val MAX_CONSECUTIVE_FATAL_ERRORS = 3
+
+        internal fun shouldYieldMicForMedia(
+            isTtsSpeaking: Boolean,
+            isMusicActive: Boolean,
+            isInCallMode: Boolean
+        ): Boolean {
+            if (isInCallMode) return true
+            if (isTtsSpeaking) return false
+            return isMusicActive
+        }
+
+        internal fun computeMediaResumeWaitMs(
+            nowMs: Long,
+            lastMediaActiveAtMs: Long,
+            settleMs: Long = MEDIA_RESUME_DEBOUNCE_MS
+        ): Long {
+            if (lastMediaActiveAtMs <= 0L) return 0L
+            val elapsed = nowMs - lastMediaActiveAtMs
+            return (settleMs - elapsed).coerceAtLeast(0L)
+        }
 
         internal fun resolveLanguageTag(
             mode: VoiceLanguageMode,

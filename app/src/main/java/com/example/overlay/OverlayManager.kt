@@ -35,7 +35,6 @@ class OverlayManager(
     private val context: Context,
     private val onOrbTap: () -> Unit,
     private val onTogglePause: () -> Unit,
-    private val onStop: () -> Unit,
     private val onCloseOrb: () -> Unit,
     private val onConfirmApprove: () -> Unit,
     private val onConfirmCancel: () -> Unit
@@ -52,7 +51,6 @@ class OverlayManager(
     private var statusPill: LinearLayout? = null
     private var statusText: TextView? = null
     private var pauseButton: TextView? = null
-    private var stopButton: TextView? = null
     private var confirmCard: LinearLayout? = null
     private var confirmCardBg: GradientDrawable? = null
     private var confirmTitleView: TextView? = null
@@ -65,6 +63,7 @@ class OverlayManager(
     private var continuousMic: Boolean = false
     private var listeningNow: Boolean = false
     private var micReadyNow: Boolean = false
+    private var pausedForMediaNow: Boolean = false
     private var speakingTtsNow: Boolean = false
     private var listeningText: String = ""
     private var speechErrorText: String? = null
@@ -166,6 +165,7 @@ class OverlayManager(
         continuousMode: Boolean,
         isListening: Boolean,
         isReady: Boolean = false,
+        isPausedForMedia: Boolean = false,
         isSpeakingTts: Boolean = false,
         partialText: String = "",
         errorText: String? = null
@@ -174,10 +174,11 @@ class OverlayManager(
             continuousMic = continuousMode
             listeningNow = isListening
             micReadyNow = isReady
+            pausedForMediaNow = isPausedForMedia
             speakingTtsNow = isSpeakingTts
             listeningText = partialText
             speechErrorText = errorText
-            if (!isListening || isSpeakingTts) {
+            if (!isListening || isSpeakingTts || isPausedForMedia) {
                 micLevel = 0f
                 orbFrame?.animate()?.scaleX(1f)?.scaleY(1f)?.setDuration(120L)?.start()
             }
@@ -204,17 +205,18 @@ class OverlayManager(
             currentPhase is AgentPhase.Thinking || currentPhase is AgentPhase.Acting -> BLUE
             currentPhase is AgentPhase.AwaitingAnswer -> BLUE
             currentPhase is AgentPhase.Paused || currentPhase is AgentPhase.AwaitingConfirm -> AMBER_DARK
+            pausedForMediaNow -> BORDER
             continuousMic -> AMBER
             currentPhase is AgentPhase.Completed -> EMERALD
             currentPhase is AgentPhase.Error || hasSpeechError -> CRIMSON
             else -> BORDER
         }
         orbBg?.setStroke(
-            dp(if (listeningNow || continuousMic || speakingTtsNow || currentPhase.isActive) 3 else 2),
+            dp(if (listeningNow || (continuousMic && !pausedForMediaNow) || speakingTtsNow || currentPhase.isActive) 3 else 2),
             ringColor
         )
 
-        val showPill = listeningNow || continuousMic || speakingTtsNow ||
+        val showPill = listeningNow || continuousMic || speakingTtsNow || pausedForMediaNow ||
             currentPhase.isActive || currentPhase is AgentPhase.Error ||
             currentPhase is AgentPhase.Completed || hasSpeechError
         statusPill?.visibility = if (showPill) View.VISIBLE else View.GONE
@@ -228,6 +230,7 @@ class OverlayManager(
             currentPhase is AgentPhase.Paused -> "Paused"
             currentPhase is AgentPhase.AwaitingAnswer -> "Question"
             currentPhase is AgentPhase.AwaitingConfirm -> "Confirm"
+            pausedForMediaNow -> context.getString(R.string.voice_status_paused_media)
             listeningNow && (micReadyNow || continuousMic) -> context.getString(R.string.console_mic_listening)
             listeningNow -> context.getString(R.string.console_mic_starting)
             continuousMic -> "Mic ON · Speak anytime"
@@ -238,7 +241,6 @@ class OverlayManager(
 
         val showControls = currentPhase.isActive && listeningText.isBlank()
         pauseButton?.visibility = if (showControls) View.VISIBLE else View.GONE
-        stopButton?.visibility = if (showControls) View.VISIBLE else View.GONE
         pauseButton?.text = if (currentPhase is AgentPhase.Paused) {
             context.getString(R.string.overlay_resume)
         } else {
@@ -384,35 +386,21 @@ class OverlayManager(
         }
         pauseButton = pause
 
-        val stop = TextView(context).apply {
-            text = context.getString(R.string.overlay_stop)
+        val close = TextView(context).apply {
+            text = "×"
             setTextColor(CRIMSON)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             minWidth = dp(48)
             minHeight = dp(48)
-            setPadding(dp(8), 0, dp(8), 0)
-            visibility = View.GONE
-            setOnClickListener { onStop() }
-        }
-        stopButton = stop
-
-        val close = TextView(context).apply {
-            text = "×"
-            setTextColor(INK_MUTED)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-            gravity = Gravity.CENTER
-            minWidth = dp(48)
-            minHeight = dp(48)
             setPadding(dp(4), 0, dp(4), 0)
-            contentDescription = "Hide floating icon"
+            contentDescription = context.getString(R.string.console_stop_all_desc)
             setOnClickListener { onCloseOrb() }
         }
 
         pill.addView(label)
         pill.addView(pause)
-        pill.addView(stop)
         pill.addView(close)
 
         var startX = 0
@@ -583,7 +571,6 @@ class OverlayManager(
         statusPill = null
         statusText = null
         pauseButton = null
-        stopButton = null
         confirmCard = null
         confirmCardBg = null
         confirmTitleView = null

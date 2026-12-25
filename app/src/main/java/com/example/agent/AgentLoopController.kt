@@ -142,6 +142,8 @@ class AgentLoopController(
         if (_phase.value is AgentPhase.Thinking || _phase.value is AgentPhase.Acting) {
             pauseGate = CompletableDeferred()
             setPhase(AgentPhase.Paused, _currentStep.value, configProvider().maxSteps)
+            waitJob?.cancel()
+            inFlightAiDeferred?.cancel()
             appendLog(_currentStep.value, "PAUSED", "Paused by user", StepStatus.SKIPPED)
         }
     }
@@ -292,12 +294,18 @@ class AgentLoopController(
                         appendLog(step, "REDIRECT", "Interrupted immediately for new voice command", StepStatus.SKIPPED)
                         continue
                     }
+                    if (_phase.value is AgentPhase.Paused || pauseGate != null) {
+                        waitIfPaused()
+                        continue
+                    }
                     throw CancellationException()
                 } finally {
                     if (inFlightAiDeferred === aiDeferred) {
                         inFlightAiDeferred = null
                     }
                 }
+
+                waitIfPaused()
 
                 val rawResponse: String
                 val latency: Long
@@ -312,7 +320,6 @@ class AgentLoopController(
                     }
                 }
 
-                waitIfPaused()
                 if (pendingBargeIn != null) {
                     appendLog(step, "REDIRECT", "Replanned for new voice command", StepStatus.SKIPPED, latency)
                     continue

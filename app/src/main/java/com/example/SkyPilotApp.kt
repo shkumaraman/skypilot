@@ -59,6 +59,7 @@ class SkyPilotApp : Application() {
     private var lastVoiceText: String = ""
     private var lastVoiceAtMs: Long = 0L
     private var lastSpokenPhaseKey: String = ""
+    private var micWasActiveBeforePause: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
@@ -81,12 +82,7 @@ class SkyPilotApp : Application() {
         overlayManager = OverlayManager(
             context = this,
             onOrbTap = { toggleMicByUser() },
-            onTogglePause = { agentController.togglePause() },
-            onStop = {
-                voiceSpeaker.stop()
-                agentController.stop(hideOrb = false)
-                ScreenCaptureService.stop(this)
-            },
+            onTogglePause = { togglePause() },
             onCloseOrb = {
                 stopAll()
             },
@@ -123,11 +119,16 @@ class SkyPilotApp : Application() {
             ) { continuous, listening, ready, partial, error ->
                 BaseVoiceOverlayState(continuous, listening, ready, partial, error)
             }
-            combine(voiceBase, voiceSpeaker.isSpeaking) { base, speakingTts ->
+            combine(
+                voiceBase,
+                voiceSpeaker.isSpeaking,
+                speechController.isPausedForMedia
+            ) { base, speakingTts, pausedForMedia ->
                 VoiceOverlayState(
                     continuous = base.continuous,
                     listening = base.listening,
                     ready = base.ready,
+                    pausedForMedia = pausedForMedia,
                     speakingTts = speakingTts,
                     partial = base.partial,
                     error = base.error
@@ -137,6 +138,7 @@ class SkyPilotApp : Application() {
                     continuousMode = state.continuous,
                     isListening = state.listening,
                     isReady = state.ready,
+                    isPausedForMedia = state.pausedForMedia,
                     isSpeakingTts = state.speakingTts,
                     partialText = state.partial,
                     errorText = state.error
@@ -269,7 +271,10 @@ class SkyPilotApp : Application() {
     }
 
     fun ensureContinuousMicActive(startImmediately: Boolean = false) {
-        if (_configState.value.handsFreeMic && !_userMutedMic.value) {
+        if (_configState.value.handsFreeMic &&
+            !_userMutedMic.value &&
+            agentController.phase.value !is AgentPhase.Paused
+        ) {
             speechController.enableContinuousListening(startImmediately = startImmediately)
         }
     }
@@ -288,7 +293,8 @@ class SkyPilotApp : Application() {
             speechController.enableContinuousListening(startImmediately = true)
             return
         }
-        val currentlyActive = speechController.isListening.value || speechController.continuousMode.value
+        val currentlyActive = !speechController.isPausedForMedia.value &&
+            (speechController.isListening.value || speechController.continuousMode.value)
         _userMutedMic.value = currentlyActive
         speechController.toggleListening()
     }
@@ -305,10 +311,11 @@ class SkyPilotApp : Application() {
     fun onHandsFreeSettingChanged(enabled: Boolean, hasMicPermission: Boolean) {
         if (enabled) {
             _userMutedMic.value = false
-            if (hasMicPermission) {
+            if (hasMicPermission && agentController.phase.value !is AgentPhase.Paused) {
                 speechController.enableContinuousListening(startImmediately = false)
             }
         } else {
+            micWasActiveBeforePause = false
             _userMutedMic.value = true
             speechController.disableContinuousListening()
         }
@@ -326,13 +333,44 @@ class SkyPilotApp : Application() {
         }
     }
 
+    fun togglePause() {
+        when (agentController.phase.value) {
+            is AgentPhase.Paused -> resumeAgentAndMic()
+            is AgentPhase.Thinking, is AgentPhase.Acting -> pauseAgentAndMic()
+            else -> Unit
+        }
+    }
+
+    private fun pauseAgentAndMic() {
+        micWasActiveBeforePause = speechController.continuousMode.value ||
+            speechController.isListening.value ||
+            speechController.isPausedForMedia.value
+        _userMutedMic.value = true
+        voiceSpeaker.stop()
+        speechController.disableContinuousListening()
+        agentController.pause()
+    }
+
+    private fun resumeAgentAndMic() {
+        val shouldRestoreMic = micWasActiveBeforePause && _configState.value.handsFreeMic
+        micWasActiveBeforePause = false
+        agentController.resume()
+        if (shouldRestoreMic) {
+            _userMutedMic.value = false
+            speechController.enableContinuousListening(startImmediately = false)
+        }
+    }
+
     fun stopAll() {
-        val hadMic = speechController.isListening.value || speechController.continuousMode.value
+        val hadMic = speechController.isListening.value ||
+            speechController.continuousMode.value ||
+            speechController.isPausedForMedia.value
         val hadTts = voiceSpeaker.isSpeaking.value
         val hadAgent = agentController.phase.value.isActive
         val hadOrb = overlayManager.isOrbVisible.value
         val hadCast = ScreenCaptureService.isCapturing.value
 
+        micWasActiveBeforePause = false
         _userMutedMic.value = true
         if (hadTts) voiceSpeaker.stop()
         if (hadMic) speechController.disableContinuousListening()
@@ -341,6 +379,7 @@ class SkyPilotApp : Application() {
     }
 
     fun hideFloatingPilot() {
+        micWasActiveBeforePause = false
         _userMutedMic.value = true
         voiceSpeaker.stop()
         speechController.disableContinuousListening()
@@ -366,15 +405,15 @@ class SkyPilotApp : Application() {
         if (currentPhase.isActive) {
             when (normalized) {
                 in STOP_PHRASES -> {
-                    agentController.stop(hideOrb = false)
+                    stopAll()
                     return
                 }
                 in PAUSE_PHRASES -> {
-                    agentController.pause()
+                    pauseAgentAndMic()
                     return
                 }
                 in RESUME_PHRASES -> {
-                    agentController.resume()
+                    resumeAgentAndMic()
                     return
                 }
             }
@@ -415,6 +454,7 @@ class SkyPilotApp : Application() {
         val continuous: Boolean,
         val listening: Boolean,
         val ready: Boolean,
+        val pausedForMedia: Boolean,
         val speakingTts: Boolean,
         val partial: String,
         val error: String?

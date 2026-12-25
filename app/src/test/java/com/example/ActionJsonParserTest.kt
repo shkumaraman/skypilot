@@ -260,6 +260,52 @@ class ActionJsonParserTest {
         assertEquals(2200L, cappedSilenceDelay)
         assertEquals(2500L, networkDelay)
 
+        // Yield mic during external media/video or phone calls, but not solely for our own TTS
+        assertTrue(
+            com.example.voice.SpeechInputController.shouldYieldMicForMedia(
+                isTtsSpeaking = false,
+                isMusicActive = true,
+                isInCallMode = false
+            )
+        )
+        assertTrue(
+            !com.example.voice.SpeechInputController.shouldYieldMicForMedia(
+                isTtsSpeaking = true,
+                isMusicActive = true,
+                isInCallMode = false
+            )
+        )
+        assertTrue(
+            com.example.voice.SpeechInputController.shouldYieldMicForMedia(
+                isTtsSpeaking = true,
+                isMusicActive = false,
+                isInCallMode = true
+            )
+        )
+        assertTrue(
+            !com.example.voice.SpeechInputController.shouldYieldMicForMedia(
+                isTtsSpeaking = false,
+                isMusicActive = false,
+                isInCallMode = false
+            )
+        )
+        assertEquals(
+            900L,
+            com.example.voice.SpeechInputController.computeMediaResumeWaitMs(
+                nowMs = 2600L,
+                lastMediaActiveAtMs = 2000L,
+                settleMs = 1500L
+            )
+        )
+        assertEquals(
+            0L,
+            com.example.voice.SpeechInputController.computeMediaResumeWaitMs(
+                nowMs = 4000L,
+                lastMediaActiveAtMs = 2000L,
+                settleMs = 1500L
+            )
+        )
+
         val cfg = com.example.model.AgentConfig(apiKey = "k-voice", isVerified = true)
         assertEquals(
             cfg.credentialSignature(),

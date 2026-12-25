@@ -49,6 +49,7 @@
     <string name="settings_hands_free_title">Continuous Mic</string>
     <string name="settings_hands_free_desc">Keeps voice listening active automatically.</string>
     <string name="voice_status_speaking">Speaking…</string>
+    <string name="voice_status_paused_media">Mic paused · media playing</string>
     <string name="settings_spoken_replies_title">Spoken Replies</string>
     <string name="settings_spoken_replies_desc">Replies by voice in your language.</string>
     <string name="settings_fast_thinking_title">Fast Mode</string>
@@ -120,6 +121,5 @@
     <string name="overlay_question_title">Question</string>
     <string name="overlay_pause">Pause</string>
     <string name="overlay_resume">Resume</string>
-    <string name="overlay_stop">Stop</string>
     <string name="overlay_test_label">SkyPilot Ready</string>
 </resources>

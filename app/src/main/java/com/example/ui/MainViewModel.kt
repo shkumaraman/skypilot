@@ -287,7 +287,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun hideFloatingOrb() = app.hideFloatingPilot()
 
-    fun togglePause() = app.agentController.togglePause()
+    fun togglePause() = app.togglePause()
 
     fun stopAgent() {
         app.stopAll()
