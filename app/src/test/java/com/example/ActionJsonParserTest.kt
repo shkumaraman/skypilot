@@ -339,5 +339,123 @@ class ActionJsonParserTest {
 
         val sysPrompt = PromptBuilder.buildSystemPrompt(1080, 2400)
         assertTrue(sysPrompt.contains("Reply in the user's own language"))
+        assertTrue(sysPrompt.contains("close_current"))
+        assertTrue(sysPrompt.contains("ise close karo"))
+    }
+
+    @Test
+    fun parsesSmartCloseAndDailyDriverActions() {
+        val closeAuto = (ActionJsonParser.parse("""{"action":"close_current","mode":"auto","reason":"Close current"}""", 1080, 2400) as ParseResult.Success).action as AgentAction.CloseCurrent
+        assertEquals("auto", closeAuto.mode)
+
+        val closeApp = (ActionJsonParser.parse("""{"action":"close_app"}""", 1080, 2400) as ParseResult.Success).action as AgentAction.CloseCurrent
+        assertEquals("app", closeApp.mode)
+
+        val tapText = (ActionJsonParser.parse("""{"action":"tap_text","query":"Allow"}""", 1080, 2400) as ParseResult.Success).action as AgentAction.TapText
+        assertEquals("Allow", tapText.query)
+
+        val scrollFind = (ActionJsonParser.parse("""{"action":"scroll_find","query":"Bluetooth","direction":"down","max_scrolls":6}""", 1080, 2400) as ParseResult.Success).action as AgentAction.ScrollFind
+        assertEquals("Bluetooth", scrollFind.query)
+        assertEquals(ScrollDirection.DOWN, scrollFind.direction)
+        assertEquals(6, scrollFind.maxScrolls)
+
+        val dial = (ActionJsonParser.parse("""{"action":"dial_number","target":"+919876543210"}""", 1080, 2400) as ParseResult.Success).action as AgentAction.DialNumber
+        assertEquals("+919876543210", dial.target)
+
+        val sms = (ActionJsonParser.parse("""{"action":"send_sms","phone":"9876543210","message":"On my way"}""", 1080, 2400) as ParseResult.Success).action as AgentAction.SendSms
+        assertEquals("9876543210", sms.phone)
+        assertEquals("On my way", sms.message)
+
+        val wa = (ActionJsonParser.parse("""{"action":"open_whatsapp","target":"Aman","message":"Hey"}""", 1080, 2400) as ParseResult.Success).action as AgentAction.OpenWhatsApp
+        assertEquals("Aman", wa.target)
+        assertEquals("Hey", wa.message)
+
+        val alarm = (ActionJsonParser.parse("""{"action":"set_alarm","hour":7,"minute":30,"label":"Gym"}""", 1080, 2400) as ParseResult.Success).action as AgentAction.SetAlarm
+        assertEquals(7, alarm.hour)
+        assertEquals(30, alarm.minute)
+        assertEquals("Gym", alarm.label)
+
+        val timer = (ActionJsonParser.parse("""{"action":"set_timer","minutes":5,"label":"Tea"}""", 1080, 2400) as ParseResult.Success).action as AgentAction.SetTimer
+        assertEquals(300, timer.seconds)
+        assertEquals("Tea", timer.label)
+
+        val torch = (ActionJsonParser.parse("""{"action":"toggle_torch","mode":"on"}""", 1080, 2400) as ParseResult.Success).action as AgentAction.ToggleTorch
+        assertEquals("on", torch.mode)
+
+        val media = (ActionJsonParser.parse("""{"action":"media_control","command":"next"}""", 1080, 2400) as ParseResult.Success).action as AgentAction.MediaControl
+        assertEquals("next", media.command)
+
+        val cam = (ActionJsonParser.parse("""{"action":"open_camera","mode":"selfie"}""", 1080, 2400) as ParseResult.Success).action as AgentAction.OpenCamera
+        assertEquals("selfie", cam.mode)
+
+        // Ensure voice tiers have clean labels without fake MB estimates
+        com.example.model.VoiceModelTier.entries.forEach { tier ->
+            assertTrue(!tier.label.contains("MB"))
+            assertTrue(!tier.label.contains("~"))
+        }
+    }
+
+    @Test
+    fun parsesCallingNotificationsAndDeviceControlActions() {
+        val call = (ActionJsonParser.parse("""{"action":"call_contact","target":"Aman"}""", 1080, 2400) as ParseResult.Success).action as AgentAction.CallContact
+        assertEquals("Aman", call.target)
+
+        val callAlias = (ActionJsonParser.parse("""{"action":"call","phone":"+919876543210"}""", 1080, 2400) as ParseResult.Success).action as AgentAction.CallContact
+        assertEquals("+919876543210", callAlias.target)
+
+        val speaker = (ActionJsonParser.parse("""{"action":"toggle_speaker","mode":"on"}""", 1080, 2400) as ParseResult.Success).action as AgentAction.ToggleSpeaker
+        assertEquals("on", speaker.mode)
+
+        val readNotif = (ActionJsonParser.parse("""{"action":"read_notifications","app":"WhatsApp"}""", 1080, 2400) as ParseResult.Success).action as AgentAction.ReadNotifications
+        assertEquals("WhatsApp", readNotif.query)
+
+        val replyNotif = (ActionJsonParser.parse("""{"action":"reply_notification","target":"Aman","message":"Aa raha hu"}""", 1080, 2400) as ParseResult.Success).action as AgentAction.ReplyNotification
+        assertEquals("Aman", replyNotif.target)
+        assertEquals("Aa raha hu", replyNotif.message)
+
+        val dismissNotif = (ActionJsonParser.parse("""{"action":"dismiss_notification","target":"all"}""", 1080, 2400) as ParseResult.Success).action as AgentAction.DismissNotification
+        assertEquals("all", dismissNotif.target)
+
+        assertTrue((ActionJsonParser.parse("""{"action":"lock_screen"}""", 1080, 2400) as ParseResult.Success).action is AgentAction.LockScreen)
+
+        val brightPct = (ActionJsonParser.parse("""{"action":"set_brightness","level":80}""", 1080, 2400) as ParseResult.Success).action as AgentAction.SetBrightness
+        assertEquals(80, brightPct.level)
+
+        val brightAuto = (ActionJsonParser.parse("""{"action":"brightness","auto":true}""", 1080, 2400) as ParseResult.Success).action as AgentAction.SetBrightness
+        assertTrue(brightAuto.auto)
+
+        val dnd = (ActionJsonParser.parse("""{"action":"set_dnd","mode":"on"}""", 1080, 2400) as ParseResult.Success).action as AgentAction.SetDnd
+        assertEquals("on", dnd.mode)
+
+        val closeAll = (ActionJsonParser.parse("""{"action":"close_current","mode":"all"}""", 1080, 2400) as ParseResult.Success).action as AgentAction.CloseCurrent
+        assertEquals("all", closeAll.mode)
+
+        // Contact scoring sanity check
+        val exactScore = com.example.device.ContactsAndCallHelper.scoreContactName("aman sharma", "aman sharma", listOf("aman", "sharma"))
+        val wordScore = com.example.device.ContactsAndCallHelper.scoreContactName("aman sharma", "aman", listOf("aman"))
+        val noScore = com.example.device.ContactsAndCallHelper.scoreContactName("rohit verma", "aman", listOf("aman"))
+        assertTrue(exactScore > wordScore)
+        assertTrue(wordScore > 0)
+        assertEquals(0, noScore)
+
+        val userPrompt = PromptBuilder.buildUserPrompt(
+            goal = "GPay kholo",
+            latestBargeIn = null,
+            stepNumber = 1,
+            maxSteps = 20,
+            foregroundPackage = "com.android.launcher",
+            history = emptyList(),
+            nodes = emptyList(),
+            hasImageFrame = false,
+            installedAppsHint = "Google Pay=com.google.android.apps.nbu.paisa.user"
+        )
+        assertTrue(userPrompt.contains("Google Pay=com.google.android.apps.nbu.paisa.user"))
+
+        assertEquals(true, SkyPilotApp.matchesConfirmDecision("haan"))
+        assertEquals(true, SkyPilotApp.matchesConfirmDecision("yes please"))
+        assertEquals(true, SkyPilotApp.matchesConfirmDecision("haan bhai call karo"))
+        assertEquals(false, SkyPilotApp.matchesConfirmDecision("nahi"))
+        assertEquals(false, SkyPilotApp.matchesConfirmDecision("no cancel karo"))
+        assertNull(SkyPilotApp.matchesConfirmDecision("youtube kholo"))
     }
 }

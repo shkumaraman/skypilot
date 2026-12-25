@@ -12,6 +12,8 @@ import androidx.lifecycle.viewModelScope
 import com.example.SkyPilotApp
 import com.example.accessibility.SkyPilotAccessibilityService
 import com.example.capture.ScreenCaptureService
+import com.example.device.ContactsAndCallHelper
+import com.example.device.DeviceControlHelper
 import com.example.model.AgentConfig
 import com.example.model.AgentPhase
 import com.example.model.AppTab
@@ -23,6 +25,7 @@ import com.example.model.StepLogEntry
 import com.example.model.UserMemoryProfile
 import com.example.model.VoiceModelTier
 import com.example.network.TestConnectionResult
+import com.example.notifications.SkyPilotNotificationListenerService
 import com.example.voice.VoiceModelDownloadState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -363,7 +366,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             overlayEnabled = Settings.canDrawOverlays(app),
             micGranted = micGranted,
             notificationsGranted = notificationsGranted,
-            mediaProjectionReady = ScreenCaptureService.isCapturing.value
+            mediaProjectionReady = ScreenCaptureService.isCapturing.value,
+            contactsGranted = ContactsAndCallHelper.hasContactsPermission(app),
+            callPhoneGranted = ContactsAndCallHelper.hasCallPermission(app),
+            notificationListenerEnabled = SkyPilotNotificationListenerService.isEnabled(app),
+            writeSettingsGranted = DeviceControlHelper.canWriteSystemSettings(app),
+            dndAccessGranted = DeviceControlHelper.hasDndAccess(app)
         )
         if (micGranted) {
             app.ensureContinuousMicActive(startImmediately = false)

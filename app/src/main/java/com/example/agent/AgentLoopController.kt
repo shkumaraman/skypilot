@@ -2,6 +2,8 @@ package com.example.agent
 
 import com.example.accessibility.SkyPilotAccessibilityService
 import com.example.capture.ScreenCaptureService
+import com.example.device.ContactsAndCallHelper
+import com.example.device.DeviceControlHelper
 import com.example.model.ActionHistoryEntry
 import com.example.model.AgentAction
 import com.example.model.AgentConfig
@@ -15,13 +17,16 @@ import com.example.network.AiResponse
 import com.example.network.ByokAiClient
 import com.example.network.ParseResult
 import com.example.network.PromptBuilder
+import com.example.notifications.SkyPilotNotificationListenerService
 import com.example.overlay.OverlayManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -41,6 +46,7 @@ class AgentLoopController(
     private val history = ArrayDeque<ActionHistoryEntry>()
 
     private var loopJob: Job? = null
+    private var inFlightAiDeferred: Deferred<AiResponse>? = null
     private var confirmDeferred: CompletableDeferred<Boolean>? = null
     private var pauseGate: CompletableDeferred<Unit>? = null
     private var waitJob: Job? = null
@@ -108,6 +114,7 @@ class AgentLoopController(
         resetRepeatTracker = true
         appendLog(_currentStep.value, "VOICE", trimmed, StepStatus.OK, isBargeIn = true)
         waitJob?.cancel()
+        inFlightAiDeferred?.cancel()
         if (_phase.value is AgentPhase.Paused) {
             resume()
         } else if (_phase.value is AgentPhase.AwaitingConfirm) {
@@ -156,6 +163,8 @@ class AgentLoopController(
     }
 
     private fun stopInternal(resetPhase: Boolean, hideOrb: Boolean) {
+        inFlightAiDeferred?.cancel()
+        inFlightAiDeferred = null
         loopJob?.cancel()
         loopJob = null
         waitJob?.cancel()
@@ -181,6 +190,7 @@ class AgentLoopController(
         var lastExecutedAction: AgentAction? = null
         var lastExecutedOutcome = ""
         var consecutiveRepeats = 0
+        var recoveryHint: String? = null
         try {
             for (step in 1..maxSteps) {
                 waitIfPaused()
@@ -189,6 +199,7 @@ class AgentLoopController(
                     lastExecutedAction = null
                     lastExecutedOutcome = ""
                     consecutiveRepeats = 0
+                    recoveryHint = null
                 }
                 _currentStep.value = step
                 val service = SkyPilotAccessibilityService.instance
@@ -205,6 +216,12 @@ class AgentLoopController(
                 val fingerprint = buildScreenFingerprint(fgPkg, nodes)
                 val screenChanged = previousFingerprint?.let { it != fingerprint }
                 previousFingerprint = fingerprint
+
+                if (screenChanged == false && lastExecutedAction != null && recoveryHint == null) {
+                    if (lastExecutedAction is AgentAction.Tap || lastExecutedAction is AgentAction.TapText || lastExecutedAction is AgentAction.Scroll) {
+                        recoveryHint = "Screen did not change after ${lastExecutedAction.actionName}. Try tap_text, scroll_find, or a different control — or return done if already finished."
+                    }
+                }
 
                 val frame = if (liveConfig.perceptionMode == PerceptionMode.LIVE_FRAME) {
                     if (ScreenCaptureService.isCapturing.value) {
@@ -223,6 +240,7 @@ class AgentLoopController(
                 val bargeInNote = pendingBargeIn
                 pendingBargeIn = null
 
+                val installedAppsHint = DeviceControlHelper.buildPromptAppsHint(service, currentGoal)
                 val systemPrompt = PromptBuilder.buildSystemPrompt(screenW, screenH)
                 val userPrompt = PromptBuilder.buildUserPrompt(
                     goal = currentGoal,
@@ -234,10 +252,30 @@ class AgentLoopController(
                     nodes = nodes,
                     hasImageFrame = frame != null,
                     screenChanged = screenChanged,
-                    memoryProfile = liveConfig.memoryProfile
+                    memoryProfile = liveConfig.memoryProfile,
+                    recoveryHint = recoveryHint,
+                    installedAppsHint = installedAppsHint
                 )
+                recoveryHint = null
 
-                val aiResult = aiClient.requestAction(liveConfig, systemPrompt, userPrompt, frame)
+                val aiDeferred = scope.async {
+                    aiClient.requestAction(liveConfig, systemPrompt, userPrompt, frame)
+                }
+                inFlightAiDeferred = aiDeferred
+                val aiResult = try {
+                    aiDeferred.await()
+                } catch (_: CancellationException) {
+                    if (pendingBargeIn != null) {
+                        appendLog(step, "REDIRECT", "Interrupted immediately for new voice command", StepStatus.SKIPPED)
+                        continue
+                    }
+                    throw CancellationException()
+                } finally {
+                    if (inFlightAiDeferred === aiDeferred) {
+                        inFlightAiDeferred = null
+                    }
+                }
+
                 val rawResponse: String
                 val latency: Long
                 when (aiResult) {
@@ -263,7 +301,8 @@ class AgentLoopController(
                     is ParseResult.Failure -> {
                         appendLog(step, "PARSE", parsed.error, StepStatus.ERROR, latency)
                         recordHistory(step, "invalid_json", parsed.error)
-                        interruptibleDelay(450L)
+                        recoveryHint = "Previous reply failed JSON validation (${parsed.error}). Respond with ONLY one valid JSON action object."
+                        interruptibleDelay(220L)
                         continue
                     }
                 }
@@ -323,7 +362,11 @@ class AgentLoopController(
                         }
 
                         setPhase(AgentPhase.Acting(step, action.actionName), step, maxSteps)
-                        val outcome = executeAction(service, action)
+                        val outcome = when (action) {
+                            is AgentAction.CallContact -> executeCallWithConfirm(service, action, step, maxSteps)
+                            is AgentAction.ReplyNotification -> executeReplyWithConfirm(service, action, step, maxSteps)
+                            else -> executeAction(service, action)
+                        }
                         lastExecutedAction = action
                         lastExecutedOutcome = outcome
                         val status = if (outcome.startsWith("Failed")) StepStatus.ERROR else StepStatus.OK
@@ -352,6 +395,21 @@ class AgentLoopController(
     private fun isIdempotentOneShot(action: AgentAction): Boolean {
         return when (action) {
             is AgentAction.OpenApp,
+            is AgentAction.CloseCurrent,
+            is AgentAction.DialNumber,
+            is AgentAction.CallContact,
+            is AgentAction.ToggleSpeaker,
+            is AgentAction.SendSms,
+            is AgentAction.ReplyNotification,
+            is AgentAction.DismissNotification,
+            is AgentAction.SetAlarm,
+            is AgentAction.SetTimer,
+            is AgentAction.ToggleTorch,
+            is AgentAction.MediaControl,
+            is AgentAction.OpenCamera,
+            is AgentAction.LockScreen,
+            is AgentAction.SetBrightness,
+            is AgentAction.SetDnd,
             is AgentAction.OpenUrl,
             is AgentAction.WebSearch,
             is AgentAction.OpenSettings,
@@ -375,6 +433,8 @@ class AgentLoopController(
                 kotlin.math.abs(a.x - b.x) <= 32 && kotlin.math.abs(a.y - b.y) <= 32
             a is AgentAction.OpenApp && b is AgentAction.OpenApp ->
                 a.target.equals(b.target, ignoreCase = true)
+            a is AgentAction.TapText && b is AgentAction.TapText ->
+                a.query.equals(b.query, ignoreCase = true)
             a is AgentAction.OpenUrl && b is AgentAction.OpenUrl ->
                 a.url.equals(b.url, ignoreCase = true)
             a is AgentAction.OpenSettings && b is AgentAction.OpenSettings ->
@@ -388,7 +448,14 @@ class AgentLoopController(
             is AgentAction.OpenApp,
             is AgentAction.OpenUrl,
             is AgentAction.WebSearch,
-            is AgentAction.OpenSettings -> 1350L
+            is AgentAction.OpenSettings,
+            is AgentAction.DialNumber,
+            is AgentAction.CallContact,
+            is AgentAction.SendSms,
+            is AgentAction.OpenWhatsApp,
+            is AgentAction.OpenCamera -> 950L
+            is AgentAction.CloseCurrent,
+            is AgentAction.ScrollFind,
             is AgentAction.TypeText,
             is AgentAction.ClearText,
             is AgentAction.SelectAll,
@@ -396,12 +463,101 @@ class AgentLoopController(
             is AgentAction.PasteText,
             is AgentAction.SetClipboard,
             is AgentAction.AdjustVolume,
+            is AgentAction.ToggleSpeaker,
+            is AgentAction.ReadNotifications,
+            is AgentAction.ReplyNotification,
+            is AgentAction.DismissNotification,
+            is AgentAction.SetAlarm,
+            is AgentAction.SetTimer,
+            is AgentAction.ToggleTorch,
+            is AgentAction.MediaControl,
+            is AgentAction.LockScreen,
+            is AgentAction.SetBrightness,
+            is AgentAction.SetDnd,
             is AgentAction.TakeScreenshot,
             is AgentAction.Annotate,
             is AgentAction.RememberFact,
-            is AgentAction.ForgetFact -> 450L
-            else -> 850L
+            is AgentAction.ForgetFact -> 380L
+            else -> 600L
         }
+    }
+
+    private suspend fun executeCallWithConfirm(
+        service: SkyPilotAccessibilityService,
+        action: AgentAction.CallContact,
+        step: Int,
+        maxSteps: Int
+    ): String {
+        val target = action.target.trim()
+        if (target.isEmpty()) return "Failed: empty call target"
+        val isRawNumber = ContactsAndCallHelper.looksLikePhoneNumber(target)
+        val matches = ContactsAndCallHelper.resolveCallTarget(service, target)
+        if (matches.isEmpty()) {
+            return if (!ContactsAndCallHelper.hasContactsPermission(service)) {
+                "Failed: Grant Contacts permission in Setup to call '$target'"
+            } else {
+                "Failed: No contact found matching '$target'"
+            }
+        }
+        val exactMatch = matches.firstOrNull { it.displayName.equals(target, ignoreCase = true) }
+        if (!isRawNumber && exactMatch == null && matches.size > 1) {
+            val preview = matches.take(3).joinToString("; ") { "${it.displayName} (${it.phoneNumber})" }
+            return "Multiple contacts matched '$target': $preview"
+        }
+        val chosen = exactMatch ?: matches.first()
+        val display = if (chosen.displayName == chosen.phoneNumber) {
+            chosen.phoneNumber
+        } else {
+            "${chosen.displayName} (${chosen.phoneNumber})"
+        }
+        val approved = awaitUserConfirmation(step, maxSteps, "Call $display?")
+        return if (approved) {
+            val callOutcome = ContactsAndCallHelper.placeDirectCall(service, chosen.phoneNumber)
+            if (chosen.displayName != chosen.phoneNumber && !callOutcome.startsWith("Failed")) {
+                "$callOutcome (${chosen.displayName})"
+            } else {
+                callOutcome
+            }
+        } else {
+            "Cancelled call to $display"
+        }
+    }
+
+    private suspend fun executeReplyWithConfirm(
+        service: SkyPilotAccessibilityService,
+        action: AgentAction.ReplyNotification,
+        step: Int,
+        maxSteps: Int
+    ): String {
+        if (!SkyPilotNotificationListenerService.isEnabled(service)) {
+            return "Failed: Enable Notification Reader access in Setup first"
+        }
+        val match = SkyPilotNotificationListenerService.findBestReplyableNotification(action.target)
+            ?: return "Failed: No replyable notification found for '${action.target}'"
+        val prompt = "Reply to ${match.title} (${match.appLabel}): \"${action.message}\"?"
+        val approved = awaitUserConfirmation(step, maxSteps, prompt)
+        return if (approved) {
+            SkyPilotNotificationListenerService.sendReply(service, match.key, action.message)
+        } else {
+            "Cancelled reply to ${match.title}"
+        }
+    }
+
+    private suspend fun awaitUserConfirmation(step: Int, maxSteps: Int, reason: String): Boolean {
+        appendLog(step, "CONFIRM", reason, StepStatus.AWAITING_CONFIRM)
+        setPhase(AgentPhase.AwaitingConfirm(reason, step), step, maxSteps)
+        val deferred = CompletableDeferred<Boolean>()
+        confirmDeferred = deferred
+        val approved = deferred.await()
+        confirmDeferred = null
+        appendLog(
+            step,
+            if (approved) "APPROVED" else "CANCELLED",
+            reason,
+            if (approved) StepStatus.OK else StepStatus.SKIPPED
+        )
+        setPhase(AgentPhase.Acting(step, "confirm"), step, maxSteps)
+        return approved
     }
 
     private suspend fun executeAction(
@@ -491,7 +647,17 @@ class AgentLoopController(
                 if (service.drawPath(action.points, action.durationMs)) "drew ${action.points.size} pts" else "Failed draw path"
             }
             is AgentAction.TypeText -> {
-                if (service.typeText(action.text)) "typed" else "Failed: no editable field"
+                if (service.typeText(action.text)) {
+                    "typed"
+                } else {
+                    val editableNode = service.extractUiTree().firstOrNull { it.editable }
+                    if (editableNode != null && service.tap(editableNode.x, editableNode.y)) {
+                        interruptibleDelay(240L)
+                        if (service.typeText(action.text)) "typed" else "Failed: no editable field"
+                    } else {
+                        "Failed: no editable field"
+                    }
+                }
             }
             is AgentAction.Scroll -> {
                 if (service.scroll(action.direction)) "scrolled ${action.direction.wireName}" else "Failed scroll"
@@ -499,6 +665,22 @@ class AgentLoopController(
             is AgentAction.Back -> if (service.pressBack()) "ok" else "Failed back"
             is AgentAction.Home -> if (service.pressHome()) "ok" else "Failed home"
             is AgentAction.Recents -> if (service.pressRecents()) "ok" else "Failed recents"
+            is AgentAction.CloseCurrent -> service.closeCurrent(action.mode)
+            is AgentAction.TapText -> {
+                val (ok, pt) = service.tapText(action.query)
+                if (pt != null) {
+                    overlayManager.showVisual(
+                        OverlayVisual.TapRing(
+                            id = idSeq.getAndIncrement(),
+                            x = pt.x.toFloat(),
+                            y = pt.y.toFloat(),
+                            isLongPress = false
+                        )
+                    )
+                }
+                if (ok) "tapped '${action.query}'" else "Failed: '${action.query}' not found on screen"
+            }
+            is AgentAction.ScrollFind -> service.scrollFind(action.query, action.direction, action.maxScrolls)
             is AgentAction.OpenNotifications -> if (service.openNotifications()) "opened notifications" else "Failed notifications"
             is AgentAction.OpenQuickSettings -> if (service.openQuickSettings()) "opened quick settings" else "Failed quick settings"
             is AgentAction.TakeScreenshot -> if (service.takeScreenshotAction()) "screenshot taken" else "Failed screenshot"
@@ -520,6 +702,20 @@ class AgentLoopController(
             is AgentAction.OpenApp -> {
                 if (service.openApp(action.target)) "opened ${action.target}" else "Failed: app not found"
             }
+            is AgentAction.DialNumber -> service.dialNumber(action.target)
+            is AgentAction.ToggleSpeaker -> service.toggleSpeakerphone(action.mode)
+            is AgentAction.SendSms -> service.sendSms(action.phone, action.message)
+            is AgentAction.OpenWhatsApp -> service.openWhatsApp(action.target, action.message)
+            is AgentAction.ReadNotifications -> service.readNotifications(action.query)
+            is AgentAction.DismissNotification -> service.dismissNotifications(action.target)
+            is AgentAction.SetAlarm -> service.setAlarm(action.hour, action.minute, action.label)
+            is AgentAction.SetTimer -> service.setTimer(action.seconds, action.label)
+            is AgentAction.ToggleTorch -> service.toggleTorch(action.mode)
+            is AgentAction.MediaControl -> service.mediaControl(action.command)
+            is AgentAction.OpenCamera -> service.openCamera(action.mode)
+            is AgentAction.LockScreen -> service.lockScreen()
+            is AgentAction.SetBrightness -> service.setBrightness(action.level, action.delta, action.auto)
+            is AgentAction.SetDnd -> service.setDnd(action.mode)
             is AgentAction.Annotate -> {
                 overlayManager.showVisual(
                     OverlayVisual.GuideMarker(
@@ -539,7 +735,7 @@ class AgentLoopController(
                 val removed = onForgetFact(action.query)
                 if (removed > 0) "forgot $removed note(s)" else "no matching memory note"
             }
-            is AgentAction.AskConfirm, is AgentAction.Done -> "ok"
+            is AgentAction.CallContact, is AgentAction.ReplyNotification, is AgentAction.AskConfirm, is AgentAction.Done -> "ok"
         }
     }
 

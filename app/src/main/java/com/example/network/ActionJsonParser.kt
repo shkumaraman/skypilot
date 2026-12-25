@@ -141,6 +141,42 @@ object ActionJsonParser {
             "back" -> ParseResult.Success(AgentAction.Back(reason))
             "home" -> ParseResult.Success(AgentAction.Home(reason))
             "recents" -> ParseResult.Success(AgentAction.Recents(reason))
+            "close_current", "close_app", "close_this", "clear_all_apps" -> {
+                val rawMode = (map["mode"] ?: map["scope"])?.toString()?.trim()?.lowercase()
+                    .orEmpty()
+                    .ifEmpty {
+                        when (actionName) {
+                            "close_app" -> "app"
+                            "clear_all_apps" -> "all"
+                            else -> "auto"
+                        }
+                    }
+                val mode = when (rawMode) {
+                    "app", "popup", "auto", "all" -> rawMode
+                    else -> "auto"
+                }
+                ParseResult.Success(AgentAction.CloseCurrent(mode, reason))
+            }
+            "tap_text", "click_text" -> {
+                val query = (map["query"] ?: map["text"] ?: map["label"])?.toString()?.trim().orEmpty()
+                if (query.isEmpty()) {
+                    ParseResult.Failure("tap_text requires 'query'.")
+                } else {
+                    ParseResult.Success(AgentAction.TapText(query.take(80), reason))
+                }
+            }
+            "scroll_find", "find_scroll" -> {
+                val query = (map["query"] ?: map["text"] ?: map["target"])?.toString()?.trim().orEmpty()
+                if (query.isEmpty()) {
+                    ParseResult.Failure("scroll_find requires 'query'.")
+                } else {
+                    val rawDir = map["direction"]?.toString()?.trim().orEmpty().ifEmpty { "down" }
+                    val dir = ScrollDirection.fromRaw(rawDir)
+                        ?: return ParseResult.Failure("scroll_find direction must be up/down/left/right.")
+                    val maxScrolls = (readInt(map["max_scrolls"]) ?: 5).coerceIn(1, 10)
+                    ParseResult.Success(AgentAction.ScrollFind(query.take(80), dir, maxScrolls, reason))
+                }
+            }
             "open_app" -> {
                 val target = (map["name_or_package"] ?: map["package"] ?: map["name"] ?: map["target"])
                     ?.toString()
@@ -151,6 +187,118 @@ object ActionJsonParser {
                 } else {
                     ParseResult.Success(AgentAction.OpenApp(target, reason))
                 }
+            }
+            "dial_number", "dial" -> {
+                val target = (map["phone"] ?: map["number"] ?: map["target"] ?: map["contact"])
+                    ?.toString()
+                    ?.trim()
+                    .orEmpty()
+                if (target.isEmpty()) {
+                    ParseResult.Failure("dial_number requires 'phone' or contact target.")
+                } else {
+                    ParseResult.Success(AgentAction.DialNumber(target.take(64), reason))
+                }
+            }
+            "call_contact", "call", "call_phone" -> {
+                val target = (map["target"] ?: map["contact"] ?: map["name"] ?: map["phone"] ?: map["number"])
+                    ?.toString()
+                    ?.trim()
+                    .orEmpty()
+                if (target.isEmpty()) {
+                    ParseResult.Failure("call_contact requires contact name or phone number.")
+                } else {
+                    ParseResult.Success(AgentAction.CallContact(target.take(64), reason))
+                }
+            }
+            "toggle_speaker", "speakerphone", "speaker" -> {
+                val rawMode = (map["mode"] ?: map["state"] ?: map["enabled"])?.toString()?.trim()?.lowercase()
+                    .orEmpty()
+                    .ifEmpty { "toggle" }
+                val mode = when (rawMode) {
+                    "on", "true", "enable" -> "on"
+                    "off", "false", "disable" -> "off"
+                    else -> "toggle"
+                }
+                ParseResult.Success(AgentAction.ToggleSpeaker(mode, reason))
+            }
+            "send_sms", "sms" -> {
+                val phone = (map["phone"] ?: map["number"] ?: map["to"])?.toString()?.trim().orEmpty()
+                val msg = (map["message"] ?: map["text"] ?: map["body"])?.toString()?.trim().orEmpty()
+                if (phone.isEmpty() && msg.isEmpty()) {
+                    ParseResult.Failure("send_sms requires 'phone' or 'message'.")
+                } else {
+                    ParseResult.Success(AgentAction.SendSms(phone.take(40), msg.take(500), reason))
+                }
+            }
+            "open_whatsapp", "whatsapp" -> {
+                val target = (map["phone"] ?: map["target"] ?: map["contact"] ?: map["name"])
+                    ?.toString()
+                    ?.trim()
+                    .orEmpty()
+                val msg = (map["message"] ?: map["text"])?.toString()?.trim().orEmpty()
+                ParseResult.Success(AgentAction.OpenWhatsApp(target.take(64), msg.take(500), reason))
+            }
+            "set_alarm", "alarm" -> {
+                val hour = readInt(map["hour"]) ?: return ParseResult.Failure("set_alarm requires numeric 'hour' (0-23).")
+                val minute = readInt(map["minute"]) ?: 0
+                val label = (map["label"] ?: map["message"])?.toString()?.trim().orEmpty()
+                ParseResult.Success(
+                    AgentAction.SetAlarm(
+                        hour = hour.coerceIn(0, 23),
+                        minute = minute.coerceIn(0, 59),
+                        label = label.take(80),
+                        reason = reason
+                    )
+                )
+            }
+            "set_timer", "timer" -> {
+                val seconds = readInt(map["seconds"])
+                    ?: readInt(map["minutes"])?.times(60)
+                    ?: return ParseResult.Failure("set_timer requires numeric 'seconds'.")
+                if (seconds <= 0) {
+                    ParseResult.Failure("set_timer seconds must be > 0.")
+                } else {
+                    val label = (map["label"] ?: map["message"])?.toString()?.trim().orEmpty()
+                    ParseResult.Success(
+                        AgentAction.SetTimer(
+                            seconds = seconds.coerceIn(1, 86400),
+                            label = label.take(80),
+                            reason = reason
+                        )
+                    )
+                }
+            }
+            "toggle_torch", "flashlight", "torch" -> {
+                val rawMode = (map["mode"] ?: map["state"] ?: map["enabled"])?.toString()?.trim()?.lowercase()
+                    .orEmpty()
+                    .ifEmpty { "toggle" }
+                val mode = when (rawMode) {
+                    "on", "true", "enable" -> "on"
+                    "off", "false", "disable" -> "off"
+                    else -> "toggle"
+                }
+                ParseResult.Success(AgentAction.ToggleTorch(mode, reason))
+            }
+            "media_control", "media" -> {
+                val cmd = (map["command"] ?: map["action_type"] ?: map["mode"])?.toString()?.trim()?.lowercase()
+                    .orEmpty()
+                val normalized = when (cmd) {
+                    "play", "pause", "play_pause", "toggle" -> "play_pause"
+                    "next", "skip", "forward" -> "next"
+                    "previous", "prev", "back" -> "previous"
+                    "stop" -> "stop"
+                    else -> return ParseResult.Failure("media_control requires play_pause/next/previous/stop.")
+                }
+                ParseResult.Success(AgentAction.MediaControl(normalized, reason))
+            }
+            "open_camera", "camera" -> {
+                val rawMode = (map["mode"] ?: map["type"])?.toString()?.trim()?.lowercase().orEmpty()
+                val mode = when (rawMode) {
+                    "video", "record" -> "video"
+                    "selfie", "front" -> "selfie"
+                    else -> "photo"
+                }
+                ParseResult.Success(AgentAction.OpenCamera(mode, reason))
             }
             "open_url" -> {
                 val rawUrl = (map["url"] ?: map["link"] ?: map["target"])?.toString()?.trim().orEmpty()
@@ -208,8 +356,55 @@ object ActionJsonParser {
                 ParseResult.Success(AgentAction.OpenSettings(section, reason))
             }
             "notifications" -> ParseResult.Success(AgentAction.OpenNotifications(reason))
+            "read_notifications", "get_notifications" -> {
+                val query = (map["query"] ?: map["app"] ?: map["sender"] ?: map["filter"])?.toString()?.trim().orEmpty()
+                ParseResult.Success(AgentAction.ReadNotifications(query.take(64), reason))
+            }
+            "reply_notification", "quick_reply" -> {
+                val target = (map["target"] ?: map["sender"] ?: map["app"] ?: map["key"])?.toString()?.trim().orEmpty()
+                val msg = (map["message"] ?: map["text"] ?: map["reply"])?.toString()?.trim().orEmpty()
+                if (msg.isEmpty()) {
+                    ParseResult.Failure("reply_notification requires 'message'.")
+                } else {
+                    ParseResult.Success(AgentAction.ReplyNotification(target.take(64), msg.take(400), reason))
+                }
+            }
+            "dismiss_notification", "clear_notifications" -> {
+                val target = (map["target"] ?: map["query"] ?: map["sender"] ?: map["app"])?.toString()?.trim().orEmpty()
+                    .ifEmpty { "all" }
+                ParseResult.Success(AgentAction.DismissNotification(target.take(64), reason))
+            }
             "quick_settings" -> ParseResult.Success(AgentAction.OpenQuickSettings(reason))
             "take_screenshot" -> ParseResult.Success(AgentAction.TakeScreenshot(reason))
+            "lock_screen", "lock_phone", "lock" -> ParseResult.Success(AgentAction.LockScreen(reason))
+            "set_brightness", "brightness" -> {
+                val rawMode = (map["mode"] ?: map["delta"] ?: map["direction"])?.toString()?.trim()?.lowercase().orEmpty()
+                val autoFlag = (map["auto"] as? Boolean == true) || rawMode == "auto"
+                val level = (readInt(map["level"]) ?: readInt(map["percent"]) ?: readInt(map["value"]))?.coerceIn(0, 100)
+                val delta = when (rawMode) {
+                    "up", "increase", "higher", "brighter", "max" -> if (rawMode == "max") "max" else "up"
+                    "down", "decrease", "lower", "dim", "min" -> if (rawMode == "min") "min" else "down"
+                    else -> ""
+                }
+                if (!autoFlag && level == null && delta.isEmpty()) {
+                    ParseResult.Failure("set_brightness requires level (0-100), mode up/down, or auto.")
+                } else {
+                    ParseResult.Success(AgentAction.SetBrightness(level = level, delta = delta, auto = autoFlag, reason = reason))
+                }
+            }
+            "set_dnd", "dnd", "do_not_disturb" -> {
+                val rawMode = (map["mode"] ?: map["state"] ?: map["enabled"])?.toString()?.trim()?.lowercase()
+                    .orEmpty()
+                    .ifEmpty { "toggle" }
+                val mode = when (rawMode) {
+                    "on", "true", "enable", "priority" -> "on"
+                    "off", "false", "disable", "all" -> "off"
+                    "alarms" -> "alarms"
+                    "silent", "none" -> "silent"
+                    else -> "toggle"
+                }
+                ParseResult.Success(AgentAction.SetDnd(mode, reason))
+            }
             "wait" -> {
                 val ms = (readInt(map["ms"]) ?: 1200).toLong().coerceIn(200L, 5000L)
                 ParseResult.Success(AgentAction.Wait(ms, reason))

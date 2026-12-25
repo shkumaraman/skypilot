@@ -113,18 +113,6 @@ fun OnDeviceVoiceSection(
             )
         }
 
-        Text(
-            text = stringResource(R.string.settings_on_device_voice_desc),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-
-        Text(
-            text = stringResource(R.string.settings_voice_model_size_label),
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-
         SegmentedChoiceRow(
             options = VoiceModelTier.entries.map { it to it.label },
             selected = selectedTier,
@@ -141,7 +129,7 @@ fun OnDeviceVoiceSection(
         when (downloadState) {
             is VoiceModelDownloadState.Downloading -> {
                 val downloadedMb = downloadState.bytesDownloaded / (1024f * 1024f)
-                val totalMb = downloadState.totalBytes / (1024f * 1024f)
+                val progressText = formatDownloadProgressText(downloadState, downloadedMb)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     LinearProgressIndicator(
                         progress = { downloadState.progress.coerceIn(0f, 1f) },
@@ -158,13 +146,7 @@ fun OnDeviceVoiceSection(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = String.format(
-                                Locale.US,
-                                "%s · %.1f / %.0f MB",
-                                downloadState.fileLabel,
-                                downloadedMb,
-                                totalMb
-                            ),
+                            text = progressText,
                             style = MaterialTheme.typography.bodySmall,
                             color = InkPrimary
                         )
@@ -213,7 +195,7 @@ fun OnDeviceVoiceSection(
                             Text(
                                 text = String.format(
                                     Locale.US,
-                                    "Ready offline (%.0f MB)",
+                                    "Offline ready (%.1f MB)",
                                     downloadState.paths.totalSizeMb
                                 ),
                                 style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
@@ -287,7 +269,7 @@ fun OnDeviceVoiceSection(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(text = stringResource(R.string.voice_model_retry_download, selectedTier.approxSizeMb))
+                    Text(text = stringResource(R.string.voice_model_retry_download))
                 }
             }
 
@@ -310,7 +292,7 @@ fun OnDeviceVoiceSection(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(text = stringResource(R.string.voice_model_download_cta, selectedTier.approxSizeMb))
+                    Text(text = stringResource(R.string.voice_model_download_cta))
                 }
             }
         }
@@ -358,19 +340,11 @@ fun OnDeviceVoiceHomeBanner(
             Text(
                 text = when (downloadState) {
                     is VoiceModelDownloadState.Downloading -> {
-                        val mb = downloadState.bytesDownloaded / (1024f * 1024f)
-                        val tot = downloadState.totalBytes / (1024f * 1024f)
-                        String.format(
-                            Locale.US,
-                            "Downloading %s (%.1f / %.0f MB · %d%%)…",
-                            downloadState.fileLabel,
-                            mb,
-                            tot,
-                            (downloadState.progress * 100f).roundToInt()
-                        )
+                        val downloadedMb = downloadState.bytesDownloaded / (1024f * 1024f)
+                        formatDownloadProgressText(downloadState, downloadedMb)
                     }
                     is VoiceModelDownloadState.Error -> downloadState.message
-                    else -> stringResource(R.string.console_voice_model_banner_body, selectedTier.approxSizeMb)
+                    else -> "${selectedTier.label} · ${selectedTier.subtitle}"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -419,7 +393,7 @@ fun OnDeviceVoiceHomeBanner(
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(text = stringResource(R.string.voice_model_download_short, selectedTier.approxSizeMb))
+                        Text(text = stringResource(R.string.voice_model_download_short))
                     }
                     OutlinedButton(
                         onClick = onOpenSettings,
@@ -434,5 +408,31 @@ fun OnDeviceVoiceHomeBanner(
                 }
             }
         }
+    }
+}
+
+private fun formatDownloadProgressText(
+    state: VoiceModelDownloadState.Downloading,
+    totalDownloadedMb: Float
+): String {
+    val fileTotal = state.fileTotalBytes
+    return if (fileTotal != null && fileTotal > 0L) {
+        val fileDownloadedMb = state.fileBytesDownloaded / (1024f * 1024f)
+        val fileTotalMb = fileTotal / (1024f * 1024f)
+        String.format(
+            Locale.US,
+            "%s · %.1f / %.1f MB (%d%%)",
+            state.fileLabel,
+            fileDownloadedMb,
+            fileTotalMb,
+            (state.progress * 100f).roundToInt()
+        )
+    } else {
+        String.format(
+            Locale.US,
+            "%s · %.1f MB downloaded",
+            state.fileLabel,
+            totalDownloadedMb
+        )
     }
 }

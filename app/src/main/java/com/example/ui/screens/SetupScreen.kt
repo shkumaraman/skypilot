@@ -22,8 +22,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ScreenShare
 import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.BrightnessMedium
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Contacts
+import androidx.compose.material.icons.filled.DoNotDisturbOn
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.MarkChatUnread
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Visibility
@@ -67,6 +72,11 @@ fun SetupScreen(
     onPreviewOverlay: () -> Unit,
     onRequestMicPermission: () -> Unit,
     onRequestNotificationsPermission: () -> Unit,
+    onRequestContactsPermission: () -> Unit,
+    onRequestCallPhonePermission: () -> Unit,
+    onOpenNotificationListenerSettings: () -> Unit,
+    onOpenWriteSettings: () -> Unit,
+    onOpenDndPolicySettings: () -> Unit,
     onStartMediaProjection: () -> Unit,
     onStopMediaProjection: () -> Unit,
     onOpenAppInfo: () -> Unit,
@@ -179,6 +189,80 @@ fun SetupScreen(
                             onAction = onRequestNotificationsPermission
                         )
                     }
+                }
+
+                item {
+                    Text(
+                        text = stringResource(R.string.setup_copilot_section),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = InkPrimary,
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
+                }
+
+                item {
+                    ChecklistCard(
+                        icon = Icons.Default.Contacts,
+                        title = stringResource(R.string.setup_contacts_title),
+                        description = stringResource(R.string.setup_contacts_desc),
+                        isGranted = permissions.contactsGranted,
+                        isOptional = true,
+                        actionLabel = stringResource(R.string.setup_action_grant),
+                        tag = "setup_contacts_button",
+                        onAction = onRequestContactsPermission
+                    )
+                }
+
+                item {
+                    ChecklistCard(
+                        icon = Icons.Default.Call,
+                        title = stringResource(R.string.setup_call_phone_title),
+                        description = stringResource(R.string.setup_call_phone_desc),
+                        isGranted = permissions.callPhoneGranted,
+                        isOptional = true,
+                        actionLabel = stringResource(R.string.setup_action_grant),
+                        tag = "setup_call_phone_button",
+                        onAction = onRequestCallPhonePermission
+                    )
+                }
+
+                item {
+                    ChecklistCard(
+                        icon = Icons.Default.MarkChatUnread,
+                        title = stringResource(R.string.setup_notif_listener_title),
+                        description = stringResource(R.string.setup_notif_listener_desc),
+                        isGranted = permissions.notificationListenerEnabled,
+                        isOptional = true,
+                        actionLabel = stringResource(R.string.setup_action_open),
+                        tag = "setup_notif_listener_button",
+                        onAction = onOpenNotificationListenerSettings
+                    )
+                }
+
+                item {
+                    ChecklistCard(
+                        icon = Icons.Default.BrightnessMedium,
+                        title = stringResource(R.string.setup_write_settings_title),
+                        description = stringResource(R.string.setup_write_settings_desc),
+                        isGranted = permissions.writeSettingsGranted,
+                        isOptional = true,
+                        actionLabel = stringResource(R.string.setup_action_open),
+                        tag = "setup_write_settings_button",
+                        onAction = onOpenWriteSettings
+                    )
+                }
+
+                item {
+                    ChecklistCard(
+                        icon = Icons.Default.DoNotDisturbOn,
+                        title = stringResource(R.string.setup_dnd_title),
+                        description = stringResource(R.string.setup_dnd_desc),
+                        isGranted = permissions.dndAccessGranted,
+                        isOptional = true,
+                        actionLabel = stringResource(R.string.setup_action_open),
+                        tag = "setup_dnd_button",
+                        onAction = onOpenDndPolicySettings
+                    )
                 }
 
                 item {

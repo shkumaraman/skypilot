@@ -20,7 +20,6 @@ enum class VoiceModelTier(
     val id: String,
     val label: String,
     val subtitle: String,
-    val approxSizeMb: Int,
     val encoderFileName: String,
     val decoderFileName: String,
     val tokensFileName: String,
@@ -30,9 +29,8 @@ enum class VoiceModelTier(
 ) {
     WHISPER_BASE(
         id = "whisper-base-int8",
-        label = "Balanced (~107 MB)",
-        subtitle = "Best Hinglish & accent accuracy (6GB+ RAM)",
-        approxSizeMb = 107,
+        label = "Accurate",
+        subtitle = "Best Hinglish & multilingual accuracy",
         encoderFileName = "base-encoder.int8.onnx",
         decoderFileName = "base-decoder.int8.onnx",
         tokensFileName = "base-tokens.txt",
@@ -42,9 +40,8 @@ enum class VoiceModelTier(
     ),
     WHISPER_TINY(
         id = "whisper-tiny-int8",
-        label = "Turbo (~52 MB)",
-        subtitle = "Fastest sub-second response & lighter download",
-        approxSizeMb = 52,
+        label = "Fast",
+        subtitle = "Sub-second response, lighter model",
         encoderFileName = "tiny-encoder.int8.onnx",
         decoderFileName = "tiny-decoder.int8.onnx",
         tokensFileName = "tiny-tokens.txt",
@@ -176,7 +173,12 @@ data class ScreenNode(
     val clickable: Boolean,
     val editable: Boolean,
     val x: Int,
-    val y: Int
+    val y: Int,
+    val scrollable: Boolean = false,
+    val selected: Boolean = false,
+    val checked: Boolean? = null,
+    val enabled: Boolean = true,
+    val hint: String = ""
 )
 
 data class ScreenPoint(
@@ -296,8 +298,100 @@ sealed class AgentAction {
         override val actionName: String = "recents"
     }
 
+    data class CloseCurrent(
+        val mode: String = "auto",
+        override val reason: String = ""
+    ) : AgentAction() {
+        override val actionName: String = "close_current"
+    }
+
+    data class TapText(
+        val query: String,
+        override val reason: String = ""
+    ) : AgentAction() {
+        override val actionName: String = "tap_text"
+    }
+
+    data class ScrollFind(
+        val query: String,
+        val direction: ScrollDirection = ScrollDirection.DOWN,
+        val maxScrolls: Int = 5,
+        override val reason: String = ""
+    ) : AgentAction() {
+        override val actionName: String = "scroll_find"
+    }
+
     data class OpenApp(val target: String, override val reason: String = "") : AgentAction() {
         override val actionName: String = "open_app"
+    }
+
+    data class DialNumber(val target: String, override val reason: String = "") : AgentAction() {
+        override val actionName: String = "dial_number"
+    }
+
+    data class CallContact(val target: String, override val reason: String = "") : AgentAction() {
+        override val actionName: String = "call_contact"
+    }
+
+    data class ToggleSpeaker(
+        val mode: String = "toggle",
+        override val reason: String = ""
+    ) : AgentAction() {
+        override val actionName: String = "toggle_speaker"
+    }
+
+    data class SendSms(
+        val phone: String,
+        val message: String,
+        override val reason: String = ""
+    ) : AgentAction() {
+        override val actionName: String = "send_sms"
+    }
+
+    data class OpenWhatsApp(
+        val target: String,
+        val message: String = "",
+        override val reason: String = ""
+    ) : AgentAction() {
+        override val actionName: String = "open_whatsapp"
+    }
+
+    data class SetAlarm(
+        val hour: Int,
+        val minute: Int,
+        val label: String = "",
+        override val reason: String = ""
+    ) : AgentAction() {
+        override val actionName: String = "set_alarm"
+    }
+
+    data class SetTimer(
+        val seconds: Int,
+        val label: String = "",
+        override val reason: String = ""
+    ) : AgentAction() {
+        override val actionName: String = "set_timer"
+    }
+
+    data class ToggleTorch(
+        val mode: String = "toggle",
+        override val reason: String = ""
+    ) : AgentAction() {
+        override val actionName: String = "toggle_torch"
+    }
+
+    data class MediaControl(
+        val command: String,
+        override val reason: String = ""
+    ) : AgentAction() {
+        override val actionName: String = "media_control"
+    }
+
+    data class OpenCamera(
+        val mode: String = "photo",
+        override val reason: String = ""
+    ) : AgentAction() {
+        override val actionName: String = "open_camera"
     }
 
     data class OpenUrl(val url: String, override val reason: String = "") : AgentAction() {
@@ -348,12 +442,54 @@ sealed class AgentAction {
         override val actionName: String = "notifications"
     }
 
+    data class ReadNotifications(
+        val query: String = "",
+        override val reason: String = ""
+    ) : AgentAction() {
+        override val actionName: String = "read_notifications"
+    }
+
+    data class ReplyNotification(
+        val target: String,
+        val message: String,
+        override val reason: String = ""
+    ) : AgentAction() {
+        override val actionName: String = "reply_notification"
+    }
+
+    data class DismissNotification(
+        val target: String = "all",
+        override val reason: String = ""
+    ) : AgentAction() {
+        override val actionName: String = "dismiss_notification"
+    }
+
     data class OpenQuickSettings(override val reason: String = "") : AgentAction() {
         override val actionName: String = "quick_settings"
     }
 
     data class TakeScreenshot(override val reason: String = "") : AgentAction() {
         override val actionName: String = "take_screenshot"
+    }
+
+    data class LockScreen(override val reason: String = "") : AgentAction() {
+        override val actionName: String = "lock_screen"
+    }
+
+    data class SetBrightness(
+        val level: Int? = null,
+        val delta: String = "",
+        val auto: Boolean = false,
+        override val reason: String = ""
+    ) : AgentAction() {
+        override val actionName: String = "set_brightness"
+    }
+
+    data class SetDnd(
+        val mode: String = "toggle",
+        override val reason: String = ""
+    ) : AgentAction() {
+        override val actionName: String = "set_dnd"
     }
 
     data class Wait(val ms: Long, override val reason: String = "") : AgentAction() {
@@ -401,7 +537,20 @@ sealed class AgentAction {
             is Back -> "back()"
             is Home -> "home()"
             is Recents -> "recents()"
+            is CloseCurrent -> "close_current($mode)"
+            is TapText -> "tap_text(\"${query.take(24)}\")"
+            is ScrollFind -> "scroll_find(\"${query.take(20)}\",${direction.wireName})"
             is OpenApp -> "open_app($target)"
+            is DialNumber -> "dial_number(${target.take(20)})"
+            is CallContact -> "call_contact(${target.take(20)})"
+            is ToggleSpeaker -> "toggle_speaker($mode)"
+            is SendSms -> "send_sms(${phone.take(16)})"
+            is OpenWhatsApp -> "open_whatsapp(${target.take(20)})"
+            is SetAlarm -> "set_alarm(%02d:%02d)".format(hour, minute)
+            is SetTimer -> "set_timer(${seconds}s)"
+            is ToggleTorch -> "toggle_torch($mode)"
+            is MediaControl -> "media_control($command)"
+            is OpenCamera -> "open_camera($mode)"
             is OpenUrl -> "open_url(${url.take(28)})"
             is WebSearch -> "web_search(\"${query.take(24)}\")"
             is PressEnter -> "press_enter()"
@@ -414,8 +563,14 @@ sealed class AgentAction {
             is AdjustVolume -> "volume($direction)"
             is OpenSettings -> "open_settings($section)"
             is OpenNotifications -> "notifications()"
+            is ReadNotifications -> "read_notifications(\"${query.take(18)}\")"
+            is ReplyNotification -> "reply_notification(${target.take(16)})"
+            is DismissNotification -> "dismiss_notification(${target.take(16)})"
             is OpenQuickSettings -> "quick_settings()"
             is TakeScreenshot -> "take_screenshot()"
+            is LockScreen -> "lock_screen()"
+            is SetBrightness -> "set_brightness(${if (auto) "auto" else level?.toString() ?: delta})"
+            is SetDnd -> "set_dnd($mode)"
             is Wait -> "wait(${ms}ms)"
             is Annotate -> "annotate($x,$y,${shape.wireName},\"${label.take(20)}\")"
             is RememberFact -> "remember(\"${fact.take(24)}\")"
@@ -530,5 +685,10 @@ data class PermissionSnapshot(
     val overlayEnabled: Boolean = false,
     val micGranted: Boolean = false,
     val notificationsGranted: Boolean = false,
-    val mediaProjectionReady: Boolean = false
+    val mediaProjectionReady: Boolean = false,
+    val contactsGranted: Boolean = false,
+    val callPhoneGranted: Boolean = false,
+    val notificationListenerEnabled: Boolean = false,
+    val writeSettingsGranted: Boolean = false,
+    val dndAccessGranted: Boolean = false
 )

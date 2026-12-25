@@ -4,14 +4,22 @@ import com.example.model.AgentConfig
 import com.example.model.ProviderFormat
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import java.io.IOException
+import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 sealed class AiResponse {
     data class Success(val rawText: String, val latencyMs: Long) : AiResponse()
@@ -45,7 +53,8 @@ class ByokAiClient(
             systemPrompt = "Reply with {\"status\":\"ok\"}.",
             userPrompt = "Ping",
             imageBase64Jpeg = null,
-            maxTokens = if (config.providerFormat == ProviderFormat.GEMINI_NATIVE) 512 else 128
+            maxTokens = if (config.providerFormat == ProviderFormat.GEMINI_NATIVE) 512 else 128,
+            retryOnTimeout = false
         )) {
             is AiResponse.Success -> TestConnectionResult.Success(
                 latencyMs = result.latencyMs,
@@ -68,7 +77,8 @@ class ByokAiClient(
             systemPrompt = systemPrompt,
             userPrompt = userPrompt,
             imageBase64Jpeg = imageBase64Jpeg,
-            maxTokens = 1024
+            maxTokens = 1024,
+            retryOnTimeout = true
         )
     }
 
@@ -167,48 +177,98 @@ class ByokAiClient(
         systemPrompt: String,
         userPrompt: String,
         imageBase64Jpeg: String?,
-        maxTokens: Int
+        maxTokens: Int,
+        retryOnTimeout: Boolean
     ): AiResponse = withContext(Dispatchers.IO) {
         val started = System.currentTimeMillis()
-        try {
-            when (config.providerFormat) {
-                ProviderFormat.OPENAI_COMPATIBLE -> executeOpenAi(
-                    config,
-                    systemPrompt,
-                    userPrompt,
-                    imageBase64Jpeg,
-                    maxTokens,
-                    includeJsonMode = true,
-                    started = started
+        val maxAttempts = if (retryOnTimeout) 2 else 1
+        var attempt = 0
+        while (true) {
+            attempt += 1
+            try {
+                return@withContext when (config.providerFormat) {
+                    ProviderFormat.OPENAI_COMPATIBLE -> executeOpenAi(
+                        config,
+                        systemPrompt,
+                        userPrompt,
+                        imageBase64Jpeg,
+                        maxTokens,
+                        includeJsonMode = true,
+                        started = started
+                    )
+                    ProviderFormat.GEMINI_NATIVE -> executeGemini(
+                        config,
+                        systemPrompt,
+                        userPrompt,
+                        imageBase64Jpeg,
+                        maxTokens,
+                        started = started
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: SocketTimeoutException) {
+                if (attempt < maxAttempts) continue
+                return@withContext AiResponse.Failure(
+                    message = "Network timeout: ${e.message ?: "endpoint took too long"}",
+                    latencyMs = System.currentTimeMillis() - started
                 )
-                ProviderFormat.GEMINI_NATIVE -> executeGemini(
-                    config,
-                    systemPrompt,
-                    userPrompt,
-                    imageBase64Jpeg,
-                    maxTokens,
-                    started = started
+            } catch (e: IOException) {
+                if (attempt < maxAttempts) continue
+                return@withContext AiResponse.Failure(
+                    message = "Network error: ${e.message ?: "unable to reach endpoint"}",
+                    latencyMs = System.currentTimeMillis() - started
+                )
+            } catch (e: IllegalArgumentException) {
+                return@withContext AiResponse.Failure(
+                    message = "Invalid endpoint URL: ${e.message ?: "check format"}",
+                    latencyMs = System.currentTimeMillis() - started
+                )
+            } catch (e: Exception) {
+                return@withContext AiResponse.Failure(
+                    message = "Request failed: ${e.message ?: "unexpected error"}",
+                    latencyMs = System.currentTimeMillis() - started
                 )
             }
-        } catch (e: IOException) {
-            AiResponse.Failure(
-                message = "Network error: ${e.message ?: "unable to reach endpoint"}",
-                latencyMs = System.currentTimeMillis() - started
-            )
-        } catch (e: IllegalArgumentException) {
-            AiResponse.Failure(
-                message = "Invalid endpoint URL: ${e.message ?: "check format"}",
-                latencyMs = System.currentTimeMillis() - started
-            )
-        } catch (e: Exception) {
-            AiResponse.Failure(
-                message = "Request failed: ${e.message ?: "unexpected error"}",
-                latencyMs = System.currentTimeMillis() - started
-            )
+        }
+        @Suppress("UNREACHABLE_CODE")
+        AiResponse.Failure("Request failed", System.currentTimeMillis() - started)
+    }
+
+    private suspend fun executeCancellable(request: Request): Pair<Int, String> {
+        return suspendCancellableCoroutine { cont ->
+            val call = client.newCall(request)
+            cont.invokeOnCancellation {
+                try {
+                    call.cancel()
+                } catch (_: Exception) {
+                }
+            }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) {
+                        cont.resumeWithException(e)
+                    }
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    response.use { res ->
+                        val bodyStr = try {
+                            res.body?.string().orEmpty()
+                        } catch (e: IOException) {
+                            if (cont.isActive) cont.resumeWithException(e)
+                            return
+                        }
+                        if (cont.isActive) {
+                            cont.resume(res.code to bodyStr)
+                        }
+                    }
+                }
+            })
         }
     }
 
-    private fun executeOpenAi(
+    private suspend fun executeOpenAi(
         config: AgentConfig,
         systemPrompt: String,
         userPrompt: String,
@@ -233,30 +293,28 @@ class ByokAiClient(
         if (config.apiKey.isNotBlank()) {
             requestBuilder.header("Authorization", "Bearer ${config.apiKey.trim()}")
         }
-        client.newCall(requestBuilder.build()).execute().use { response ->
-            val raw = response.body?.string().orEmpty()
-            val elapsed = System.currentTimeMillis() - started
-            if (!response.isSuccessful) {
-                if (response.code == 400 && includeJsonMode && raw.contains("response_format", ignoreCase = true)) {
-                    return executeOpenAi(
-                        config,
-                        systemPrompt,
-                        userPrompt,
-                        imageBase64Jpeg,
-                        maxTokens,
-                        includeJsonMode = false,
-                        started = started
-                    )
-                }
-                return AiResponse.Failure(formatHttpError(response.code, raw), elapsed)
+        val (code, raw) = executeCancellable(requestBuilder.build())
+        val elapsed = System.currentTimeMillis() - started
+        if (code !in 200..299) {
+            if (code == 400 && includeJsonMode && raw.contains("response_format", ignoreCase = true)) {
+                return executeOpenAi(
+                    config,
+                    systemPrompt,
+                    userPrompt,
+                    imageBase64Jpeg,
+                    maxTokens,
+                    includeJsonMode = false,
+                    started = started
+                )
             }
-            val text = extractOpenAiText(raw)
-                ?: return AiResponse.Failure("Endpoint returned empty choices content.", elapsed)
-            return AiResponse.Success(text, elapsed)
+            return AiResponse.Failure(formatHttpError(code, raw), elapsed)
         }
+        val text = extractOpenAiText(raw)
+            ?: return AiResponse.Failure("Endpoint returned empty choices content.", elapsed)
+        return AiResponse.Success(text, elapsed)
     }
 
-    private fun executeGemini(
+    private suspend fun executeGemini(
         config: AgentConfig,
         systemPrompt: String,
         userPrompt: String,
@@ -273,16 +331,14 @@ class ByokAiClient(
         if (config.apiKey.isNotBlank()) {
             requestBuilder.header("x-goog-api-key", config.apiKey.trim())
         }
-        client.newCall(requestBuilder.build()).execute().use { response ->
-            val raw = response.body?.string().orEmpty()
-            val elapsed = System.currentTimeMillis() - started
-            if (!response.isSuccessful) {
-                return AiResponse.Failure(formatHttpError(response.code, raw), elapsed)
-            }
-            val text = extractGeminiText(raw)
-                ?: return AiResponse.Failure(extractGeminiEmptyReason(raw), elapsed)
-            return AiResponse.Success(text, elapsed)
+        val (code, raw) = executeCancellable(requestBuilder.build())
+        val elapsed = System.currentTimeMillis() - started
+        if (code !in 200..299) {
+            return AiResponse.Failure(formatHttpError(code, raw), elapsed)
         }
+        val text = extractGeminiText(raw)
+            ?: return AiResponse.Failure(extractGeminiEmptyReason(raw), elapsed)
+        return AiResponse.Success(text, elapsed)
     }
 
     private fun extractOpenAiText(rawJson: String): String? {

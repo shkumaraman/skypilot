@@ -149,6 +149,7 @@ fun <T> SegmentedChoiceRow(
             SegmentedButton(
                 selected = isSelected,
                 onClick = { onSelect(value) },
+                icon = {},
                 shape = SegmentedButtonDefaults.itemShape(
                     index = index,
                     count = options.size

@@ -34,7 +34,8 @@ sealed class VoiceModelDownloadState {
         val tier: VoiceModelTier,
         val fileLabel: String,
         val bytesDownloaded: Long,
-        val totalBytes: Long,
+        val fileBytesDownloaded: Long,
+        val fileTotalBytes: Long?,
         val progress: Float
     ) : VoiceModelDownloadState()
 
@@ -139,12 +140,12 @@ class OnDeviceModelManager(
             )
 
             try {
-                val approxTotalBytes = tier.approxSizeMb.toLong() * 1024L * 1024L
                 _state.value = VoiceModelDownloadState.Downloading(
                     tier = tier,
                     fileLabel = "Connecting…",
                     bytesDownloaded = 0L,
-                    totalBytes = approxTotalBytes,
+                    fileBytesDownloaded = 0L,
+                    fileTotalBytes = null,
                     progress = 0.01f
                 )
 
@@ -158,8 +159,7 @@ class OnDeviceModelManager(
                     val size = downloadSingleFile(
                         tier = tier,
                         target = item,
-                        completedBytesOffset = completedBytesOffset,
-                        approxTotalBytes = approxTotalBytes
+                        completedBytesOffset = completedBytesOffset
                     )
                     completedBytesOffset += size
                 }
@@ -212,8 +212,7 @@ class OnDeviceModelManager(
     private fun downloadSingleFile(
         tier: VoiceModelTier,
         target: DownloadTarget,
-        completedBytesOffset: Long,
-        approxTotalBytes: Long
+        completedBytesOffset: Long
     ): Long {
         val tempFile = File(target.dest.parentFile, "${target.dest.name}.part")
         if (tempFile.exists()) tempFile.delete()
@@ -232,7 +231,7 @@ class OnDeviceModelManager(
                 }
                 val body = response.body
                     ?: throw IllegalStateException("Empty response body for ${target.label}")
-                val fileTotal = body.contentLength().coerceAtLeast(1L)
+                val fileTotal = body.contentLength().takeIf { it > 0L }
                 var written = 0L
                 var lastEmitAt = 0L
                 val buf = ByteArray(16 * 1024)
@@ -247,7 +246,11 @@ class OnDeviceModelManager(
                             val now = System.currentTimeMillis()
                             if (now - lastEmitAt >= 120L) {
                                 lastEmitAt = now
-                                val fileFrac = (written.toFloat() / fileTotal.toFloat()).coerceIn(0f, 1f)
+                                val fileFrac = if (fileTotal != null) {
+                                    (written.toFloat() / fileTotal.toFloat()).coerceIn(0f, 1f)
+                                } else {
+                                    0.5f
+                                }
                                 val overall = (target.weightStart + (target.weightSpan * fileFrac))
                                     .coerceIn(0.01f, 0.99f)
                                 val bytesSoFar = completedBytesOffset + written
@@ -255,7 +258,8 @@ class OnDeviceModelManager(
                                     tier = tier,
                                     fileLabel = target.label,
                                     bytesDownloaded = bytesSoFar,
-                                    totalBytes = maxOf(approxTotalBytes, bytesSoFar),
+                                    fileBytesDownloaded = written,
+                                    fileTotalBytes = fileTotal,
                                     progress = overall
                                 )
                             }

@@ -14,8 +14,8 @@ internal fun AccessibilityNodeInfo.safeRecycle() {
 
 object UiTreeExtractor {
 
-    private const val MAX_NODES = 90
-    private const val MAX_DEPTH = 28
+    private const val MAX_NODES = 110
+    private const val MAX_DEPTH = 30
 
     fun extract(
         root: AccessibilityNodeInfo?,
@@ -46,16 +46,26 @@ object UiTreeExtractor {
 
             val text = node.text?.toString()?.trim().orEmpty()
             val desc = node.contentDescription?.toString()?.trim().orEmpty()
+            val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                node.hintText?.toString()?.trim().orEmpty()
+            } else {
+                ""
+            }
             val resId = node.viewIdResourceName?.trim().orEmpty()
             val cls = node.className?.toString()?.trim().orEmpty()
             val clickable = node.isClickable || node.isLongClickable || node.isCheckable
             val editable = node.isEditable
-            val meaningful = clickable || editable || text.isNotEmpty() || desc.isNotEmpty()
+            val scrollable = node.isScrollable
+            val selected = node.isSelected
+            val checked = if (node.isCheckable) node.isChecked else null
+            val enabled = node.isEnabled
+            val meaningful = clickable || editable || scrollable ||
+                text.isNotEmpty() || desc.isNotEmpty() || hint.isNotEmpty()
 
             if (isOnScreen && meaningful) {
                 val cx = rect.centerX().coerceIn(0, screenWidth)
                 val cy = rect.centerY().coerceIn(0, screenHeight)
-                val key = "$text|$desc|$clickable|$editable|${cx / 12}|${cy / 12}"
+                val key = "$text|$desc|$hint|$clickable|$editable|$scrollable|${cx / 12}|${cy / 12}"
                 if (seenKeys.add(key)) {
                     results.add(
                         ScreenNode(
@@ -67,7 +77,12 @@ object UiTreeExtractor {
                             clickable = clickable,
                             editable = editable,
                             x = cx,
-                            y = cy
+                            y = cy,
+                            scrollable = scrollable,
+                            selected = selected,
+                            checked = checked,
+                            enabled = enabled,
+                            hint = hint
                         )
                     )
                 }

@@ -138,6 +138,18 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
         viewModel.refreshPermissions()
     }
 
+    val contactsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        viewModel.refreshPermissions()
+    }
+
+    val callPhoneLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        viewModel.refreshPermissions()
+    }
+
     val projectionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -294,6 +306,15 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
                                     notificationsLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                 }
                             },
+                            onRequestContactsPermission = {
+                                contactsLauncher.launch(Manifest.permission.READ_CONTACTS)
+                            },
+                            onRequestCallPhonePermission = {
+                                callPhoneLauncher.launch(Manifest.permission.CALL_PHONE)
+                            },
+                            onOpenNotificationListenerSettings = { openNotificationListenerSettings(context) },
+                            onOpenWriteSettings = { openWriteSettings(context) },
+                            onOpenDndPolicySettings = { openDndPolicySettings(context) },
                             onStartMediaProjection = {
                                 val manager = context.getSystemService(MediaProjectionManager::class.java)
                                 projectionLauncher.launch(manager.createScreenCaptureIntent())
@@ -349,5 +370,25 @@ private fun openAppInfo(context: Context) {
         Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
         Uri.parse("package:${context.packageName}")
     ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    context.startActivity(intent)
+}
+
+private fun openNotificationListenerSettings(context: Context) {
+    val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    context.startActivity(intent)
+}
+
+private fun openWriteSettings(context: Context) {
+    val intent = Intent(
+        Settings.ACTION_MANAGE_WRITE_SETTINGS,
+        Uri.parse("package:${context.packageName}")
+    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    context.startActivity(intent)
+}
+
+private fun openDndPolicySettings(context: Context) {
+    val intent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     context.startActivity(intent)
 }

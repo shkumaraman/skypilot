@@ -351,9 +351,28 @@ class SkyPilotApp : Application() {
         val cleaned = spoken.trim()
         if (cleaned.isEmpty()) return
         val normalized = cleaned.lowercase().trimEnd('.', '!', '?', ',', '।')
-        if (agentController.phase.value.isActive && normalized in STOP_PHRASES) {
-            agentController.stop(hideOrb = false)
-            return
+        val currentPhase = agentController.phase.value
+        if (currentPhase is AgentPhase.AwaitingConfirm) {
+            matchesConfirmDecision(normalized)?.let { approved ->
+                agentController.resolveConfirm(approved)
+                return
+            }
+        }
+        if (currentPhase.isActive) {
+            when (normalized) {
+                in STOP_PHRASES -> {
+                    agentController.stop(hideOrb = false)
+                    return
+                }
+                in PAUSE_PHRASES -> {
+                    agentController.pause()
+                    return
+                }
+                in RESUME_PHRASES -> {
+                    agentController.resume()
+                    return
+                }
+            }
         }
         val now = System.currentTimeMillis()
         if (agentController.phase.value.isActive &&
@@ -391,6 +410,39 @@ class SkyPilotApp : Application() {
     )
 
     companion object {
-        private val STOP_PHRASES = setOf("stop", "ruko", "band karo", "cancel", "bas", "ruk ja", "stop it")
+        private val STOP_PHRASES = setOf("stop", "ruko", "ruk", "band karo", "cancel", "bas", "ruk ja", "stop it", "chup")
+        private val PAUSE_PHRASES = setOf("pause", "wait", "thodi der ruko", "hold on")
+        private val RESUME_PHRASES = setOf("resume", "continue", "chalu karo", "aage badho")
+        private val CONFIRM_APPROVE_PHRASES = setOf(
+            "yes", "yeah", "yep", "ok", "okay", "sure", "approve", "confirm", "go ahead",
+            "haan", "ha", "han", "ji", "theek hai", "thik hai", "kar do", "kardo",
+            "call karo", "laga do", "bhej do", "reply karo",
+            "हां", "हाँ", "जी", "ठीक है", "कर दो"
+        )
+        private val CONFIRM_CANCEL_PHRASES = setOf(
+            "no", "nope", "nah", "nahi", "nahin", "mat karo", "rehne do", "dont", "don't",
+            "नहीं", "मत करो", "रहने दो"
+        )
+        private val CONFIRM_APPROVE_TOKENS = setOf(
+            "yes", "yeah", "yep", "ok", "okay", "sure", "approve", "confirm",
+            "haan", "ha", "han", "ji", "theek", "thik", "kardo",
+            "हां", "हाँ", "जी", "ठीक"
+        )
+        private val CONFIRM_CANCEL_TOKENS = setOf(
+            "no", "nope", "nah", "nahi", "nahin", "cancel", "stop", "ruko", "ruk", "mat", "dont", "don't",
+            "नहीं", "मत", "रुक", "रुको"
+        )
+
+        fun matchesConfirmDecision(rawNormalized: String): Boolean? {
+            val cleaned = rawNormalized.trim().lowercase().trimEnd('.', '!', '?', ',', '।')
+            if (cleaned.isEmpty()) return null
+            if (cleaned in CONFIRM_CANCEL_PHRASES || cleaned in STOP_PHRASES) return false
+            if (cleaned in CONFIRM_APPROVE_PHRASES) return true
+            val words = cleaned.split(Regex("[\\s,]+")).filter { it.isNotBlank() }
+            if (words.isEmpty() || words.size > 4) return null
+            if (words.any { it in CONFIRM_CANCEL_TOKENS }) return false
+            if (words.any { it in CONFIRM_APPROVE_TOKENS }) return true
+            return null
+        }
     }
 }

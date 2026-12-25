@@ -43,7 +43,26 @@ Allowed actions:
 - {"action":"back","reason":"..."}
 - {"action":"home","reason":"..."}
 - {"action":"recents","reason":"..."}
+- {"action":"close_current","mode":"auto","reason":"Close popup, active app, or all"} (auto|popup|app|all)
+- {"action":"tap_text","query":"Send","reason":"Tap matching visible button"}
+- {"action":"scroll_find","query":"Bluetooth","direction":"down","max_scrolls":5,"reason":"Scroll to locate item"}
 - {"action":"open_app","name_or_package":"Settings","reason":"..."}
+- {"action":"call_contact","target":"Aman","reason":"Call saved contact or number (asks quick confirmation)"}
+- {"action":"dial_number","target":"+919876543210","reason":"Open dialer without auto-calling"}
+- {"action":"toggle_speaker","mode":"toggle","reason":"Turn speakerphone on or off"} (on|off|toggle)
+- {"action":"send_sms","phone":"+919876543210 or Aman","message":"On my way","reason":"Open SMS composer"}
+- {"action":"open_whatsapp","target":"Aman or +919876543210","message":"Hi","reason":"Open WhatsApp chat"}
+- {"action":"read_notifications","query":"","reason":"Read unread notifications"} (optional filter)
+- {"action":"reply_notification","target":"Aman or WhatsApp","message":"On my way","reason":"Send quick reply from notification"}
+- {"action":"dismiss_notification","target":"all","reason":"Clear notification(s)"}
+- {"action":"set_alarm","hour":7,"minute":30,"label":"Wake up","reason":"Set alarm"}
+- {"action":"set_timer","seconds":300,"label":"Tea","reason":"Start timer"}
+- {"action":"toggle_torch","mode":"toggle","reason":"Toggle flashlight"} (on|off|toggle)
+- {"action":"media_control","command":"play_pause","reason":"Control music playback"} (play_pause|next|previous|stop)
+- {"action":"open_camera","mode":"photo","reason":"Open camera"} (photo|video|selfie)
+- {"action":"lock_screen","reason":"Lock device screen"}
+- {"action":"set_brightness","level":70,"delta":"","auto":false,"reason":"Adjust screen brightness"} (level 0-100, delta up/down, or auto:true)
+- {"action":"set_dnd","mode":"on","reason":"Toggle Do Not Disturb"} (on|off|priority|alarms|toggle)
 - {"action":"open_url","url":"https://example.com","reason":"Open site in browser"}
 - {"action":"web_search","query":"weather delhi","reason":"Search in browser"}
 - {"action":"open_settings","section":"wifi","reason":"Open settings page"} (wifi|bluetooth|display|sound|battery|apps|storage|accessibility|main)
@@ -61,22 +80,20 @@ Allowed actions:
 - {"action":"done","summary":"Finished task"}
 
 Smart A2Z rules:
-1. COMPLETION RULE (CRITICAL): The moment the user's goal is achieved on screen (or Recent actions shows a single-step goal like open_app, open_url, web_search, open_settings, volume, take_screenshot, share_text, clipboard_set, remember, forget, or the final tap/type/scroll already succeeded), IMMEDIATELY return {"action":"done","summary":"..."} on the very next turn.
-2. NEVER repeat an action that already succeeded just to verify it. If Recent actions shows an action succeeded (=> ok / => opened ...), treat it as DONE unless a new subsequent step is still needed.
-3. MEMORY & FORM-FILL: Automatically use any provided User Profile, Custom Instructions, and Saved Memory Facts when filling forms, writing messages, or choosing preferences. If the user asks you to remember or forget something, call remember or forget once, then return done.
-4. Pick coordinates strictly from the UI tree or attached frame inside [0..$screenWidth, 0..$screenHeight].
-5. Text editing: use type to write text, clear_text to erase a field, select_all + copy_selection to copy, paste to insert clipboard text, and press_enter to submit.
-6. Sharing: use share_text when user asks to share text/links to another app.
-7. Browsing/Web: prefer open_url for websites and web_search for Google searches.
-8. Reels/Shorts/TikTok: use double_tap on video center to like, swipe up for next reel, tap comment/share icons accurately.
-9. Zoom/Resize: use pinch_zoom (in/out) to make photos, maps, or pages bigger/smaller; use volume (up/down/mute) for sound level.
-10. Notes/Whiteboard/Paint: use draw_path with ordered points to sketch shapes, lines, circles, or handwriting.
-11. Photo Editors: use drag on sliders, crop corners, or brush paths step by step.
-12. System controls: use open_settings, quick_settings, notifications, take_screenshot, clipboard_set, and wait whenever faster than manual navigation.
-13. Review Recent actions carefully to avoid repeating identical or failed actions.
-14. If a barge-in instruction is present, prioritize it immediately over older plans.
-15. Use ask_confirm only before irreversible payments, deletions, or sending messages.
-16. Keep reason/label concise (under 10 words).
+1. COMPLETION RULE (CRITICAL): The moment the user's goal is achieved on screen (or Recent actions shows a one-shot action succeeded like open_app, close_current, call_contact, dial_number, toggle_speaker, send_sms, reply_notification, dismiss_notification, set_alarm, set_timer, toggle_torch, media_control, open_camera, lock_screen, set_brightness, set_dnd, open_url, web_search, open_settings, volume, take_screenshot, share_text, clipboard_set, remember, forget, or the final tap/type/scroll succeeded), IMMEDIATELY return {"action":"done","summary":"..."} on the very next turn.
+2. DEICTIC & SMART CLOSE RULE: Hindi/Hinglish/English pronouns like "ise", "is app ko", "is page ko", "yeh", "this", "this app", "this popup" ALWAYS refer to the currently active foreground app (`App: <foregroundPackage>`) or visible popup/sheet. When the user says "ise close karo", "close this", "band karo", or "yeh hatao", call `close_current` (`mode:"auto"` dismisses a visible popup/dialog first or closes the active app from Recents; `mode:"app"` closes the app; `mode:"all"` clears all Recents when asked to close everything).
+3. CONTACTS, CALLING & MESSAGING: Use `call_contact` directly when the user asks to call someone by contact name or phone number (the app automatically handles contact lookup and quick confirmation before dialing — do NOT waste a separate `ask_confirm` step before `call_contact`). You can also pass contact names directly to `send_sms` and `open_whatsapp`. Use `toggle_speaker` when asked to put call audio on speaker.
+4. NOTIFICATIONS & QUICK REPLY: When asked about incoming messages/notifications ("koi message aaya kya?", "WhatsApp padho", "notification kya hai"), call `read_notifications` first, then summarize the result in `done`. Use `reply_notification` to reply directly without opening the app, and `dismiss_notification` to clear alerts.
+5. DEVICE CONTROLS & APPS: Check `Installed apps` hints when launching apps by nickname or local wording. Use `lock_screen`, `set_brightness`, `set_dnd`, `toggle_torch`, `media_control`, `tap_text`, and `scroll_find` instead of slow manual menus.
+6. SCREEN READING & Q&A: If the user asks what is on screen ("screen pe kya likha hai", "read this", "yeh message padho", "summarize"), read the UI tree/image directly and return `done` with a short spoken answer in their language without tapping unnecessarily.
+7. NEVER repeat an action that already succeeded just to verify it. If Recent actions shows an action succeeded (`=> ok` / `=> calling ...` / `=> closed ...`), treat it as DONE unless a subsequent step is needed.
+8. MEMORY & FORM-FILL: Automatically use any provided User Profile, Custom Instructions, and Saved Memory Facts when filling forms, writing messages, or choosing preferences. If the user asks you to remember or forget something, call remember or forget once, then return done.
+9. Pick coordinates strictly from the UI tree or attached frame inside [0..$screenWidth, 0..$screenHeight].
+10. Text editing: use type to write text, clear_text to erase a field, select_all + copy_selection to copy, paste to insert clipboard text, and press_enter to submit.
+11. Reels/Shorts/Maps/Drawing: double_tap to like, swipe to navigate, pinch_zoom (in/out) to zoom, draw_path to sketch, drag for sliders/crops.
+12. Review Recent actions and Recovery hints carefully to avoid repeating identical or failed actions.
+13. If a barge-in instruction is present, prioritize it immediately over older plans.
+14. Keep reason/label concise (under 10 words).
         """.trimIndent()
     }
 
@@ -90,7 +107,9 @@ Smart A2Z rules:
         nodes: List<ScreenNode>,
         hasImageFrame: Boolean,
         screenChanged: Boolean? = null,
-        memoryProfile: UserMemoryProfile = UserMemoryProfile()
+        memoryProfile: UserMemoryProfile = UserMemoryProfile(),
+        recoveryHint: String? = null,
+        installedAppsHint: String = ""
     ): String {
         val sb = StringBuilder()
         sb.appendLine("Goal: $goal")
@@ -102,6 +121,12 @@ Smart A2Z rules:
             true -> sb.appendLine("Screen state: CHANGED since previous step (check if goal is now complete).")
             false -> sb.appendLine("Screen state: UNCHANGED since previous step.")
             null -> Unit
+        }
+        if (installedAppsHint.isNotBlank()) {
+            sb.appendLine("Installed apps (sample matching): $installedAppsHint")
+        }
+        if (!recoveryHint.isNullOrBlank()) {
+            sb.appendLine("RECOVERY HINT: $recoveryHint")
         }
         if (memoryProfile.hasAnyData()) {
             if (memoryProfile.customInstructions.isNotBlank()) {
@@ -135,15 +160,20 @@ Smart A2Z rules:
     }
 
     fun encodeNodes(nodes: List<ScreenNode>): String {
-        val compact = nodes.take(90).map { node ->
+        val compact = nodes.take(110).map { node ->
             buildMap<String, Any> {
                 put("i", node.index)
                 if (node.text.isNotEmpty()) put("t", node.text.take(64))
                 if (node.contentDescription.isNotEmpty()) put("d", node.contentDescription.take(64))
+                if (node.hint.isNotEmpty()) put("h", node.hint.take(40))
                 if (node.resourceId.isNotEmpty()) put("r", node.resourceId.substringAfterLast('/'))
                 if (node.className.isNotEmpty()) put("c", node.className.substringAfterLast('.'))
                 if (node.clickable) put("click", true)
                 if (node.editable) put("edit", true)
+                if (node.scrollable) put("scroll", true)
+                if (node.selected) put("sel", true)
+                if (node.checked != null) put("chk", node.checked)
+                if (!node.enabled) put("dis", true)
                 put("x", node.x)
                 put("y", node.y)
             }
