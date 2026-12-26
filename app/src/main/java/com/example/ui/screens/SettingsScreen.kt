@@ -75,16 +75,12 @@ import com.example.ui.components.MemoryProfileSection
 import com.example.ui.components.SegmentedChoiceRow
 import com.example.ui.components.StudioSectionCard
 import com.example.ui.components.TelemetryPill
-import com.example.ui.theme.AmberSoft
 import com.example.ui.theme.BrandBlue
 import com.example.ui.theme.BrandBlueSoft
 import com.example.ui.theme.CoralCrimson
 import com.example.ui.theme.CrimsonSoft
-import com.example.ui.theme.EmeraldSoft
 import com.example.ui.theme.InkPrimary
-import com.example.ui.theme.MintEmerald
 import com.example.ui.theme.PureWhite
-import com.example.ui.theme.SignalAmber
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -503,32 +499,6 @@ private fun VoiceModelSection(
     onCancel: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val badgeText: String
-    val badgeAccent: androidx.compose.ui.graphics.Color
-    val badgeBg: androidx.compose.ui.graphics.Color
-    when (state) {
-        is IndicModelState.Ready -> {
-            badgeText = stringResource(R.string.voice_model_ready, state.sizeMb)
-            badgeAccent = MintEmerald
-            badgeBg = EmeraldSoft
-        }
-        is IndicModelState.Downloading -> {
-            badgeText = "${(state.progress * 100).roundToInt()}%"
-            badgeAccent = BrandBlue
-            badgeBg = BrandBlueSoft
-        }
-        is IndicModelState.Error -> {
-            badgeText = "Error"
-            badgeAccent = CoralCrimson
-            badgeBg = CrimsonSoft
-        }
-        is IndicModelState.NotDownloaded -> {
-            badgeText = stringResource(R.string.voice_model_not_downloaded)
-            badgeAccent = SignalAmber
-            badgeBg = AmberSoft
-        }
-    }
-
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
@@ -543,31 +513,19 @@ private fun VoiceModelSection(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.GraphicEq,
-                        contentDescription = null,
-                        tint = BrandBlue,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = stringResource(R.string.voice_model_title),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = InkPrimary
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                TelemetryPill(
-                    text = badgeText,
-                    accent = badgeAccent,
-                    backgroundColor = badgeBg
+                Icon(
+                    imageVector = Icons.Default.GraphicEq,
+                    contentDescription = null,
+                    tint = BrandBlue,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = stringResource(R.string.voice_model_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = InkPrimary
                 )
             }
 
