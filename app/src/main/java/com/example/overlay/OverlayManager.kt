@@ -35,9 +35,11 @@ import com.example.model.AppThemeMode
 import com.example.model.OverlayVisual
 import com.example.model.TaskPlanItem
 import com.example.model.TaskPlanStatus
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
 class OverlayManager(
@@ -56,6 +58,7 @@ class OverlayManager(
 
     private var annotationView: OverlayAnnotationView? = null
     private var rootContainer: LinearLayout? = null
+    private var orbLayoutParams: WindowManager.LayoutParams? = null
     private var orbFrame: FrameLayout? = null
     private var orbBg: GradientDrawable? = null
     private var statusPill: LinearLayout? = null
@@ -69,7 +72,6 @@ class OverlayManager(
     private var confirmApproveView: TextView? = null
     private var statusPillBg: GradientDrawable? = null
     private var confirmApproveBg: GradientDrawable? = null
-    private var pauseButtonView: TextView? = null
     private var closeButtonView: TextView? = null
     private var planRowsContainer: LinearLayout? = null
     private var taskPlanItems: List<TaskPlanItem> = emptyList()
@@ -119,6 +121,29 @@ class OverlayManager(
 
     fun hide() {
         mainHandler.post { hideInternal() }
+    }
+
+    suspend fun setGesturePassThrough(enabled: Boolean) {
+        withContext(Dispatchers.Main.immediate) {
+            val root = rootContainer ?: return@withContext
+            val params = orbLayoutParams ?: return@withContext
+            if (!attached) return@withContext
+            if (enabled) {
+                mainHandler.removeCallbacks(longPressRunnable)
+            }
+            val newFlags = if (enabled) {
+                params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            } else {
+                params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            }
+            if (params.flags != newFlags) {
+                params.flags = newFlags
+                try {
+                    windowManager.updateViewLayout(root, params)
+                } catch (_: Exception) {
+                }
+            }
+        }
     }
 
     fun showVisual(visual: OverlayVisual) {
@@ -623,6 +648,7 @@ class OverlayManager(
         root.addView(card)
 
         windowManager.addView(root, params)
+        orbLayoutParams = params
         rootContainer = root
     }
 
@@ -731,6 +757,7 @@ class OverlayManager(
         }
         annotationView = null
         rootContainer = null
+        orbLayoutParams = null
         orbFrame = null
         orbBg = null
         statusPill = null

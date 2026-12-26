@@ -19,12 +19,14 @@ import com.example.voice.VoiceSpeaker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
@@ -177,6 +179,25 @@ class SkyPilotApp : Application() {
         appScope.launch {
             agentController.phase.collect { phase ->
                 handlePhaseSpeech(phase)
+            }
+        }
+
+        appScope.launch {
+            combine(
+                agentController.phase,
+                speechController.isListening,
+                voiceSpeaker.isSpeaking,
+                overlayManager.isOrbVisible
+            ) { phase, listening, speaking, orbVisible ->
+                (!phase.isActive || phase is AgentPhase.Paused) &&
+                    !listening &&
+                    !speaking &&
+                    orbVisible
+            }.collectLatest { completelyIdle ->
+                if (completelyIdle) {
+                    delay(IDLE_AUTO_CLOSE_MS)
+                    stopAll(reason = "Session ended (idle 30s)")
+                }
             }
         }
     }
@@ -434,7 +455,7 @@ class SkyPilotApp : Application() {
         }
     }
 
-    fun stopAll() {
+    fun stopAll(reason: String = "Session stopped") {
         val hadMic = speechController.isListening.value ||
             speechController.continuousMode.value ||
             speechController.isPausedForMedia.value
@@ -447,7 +468,7 @@ class SkyPilotApp : Application() {
         _userMutedMic.value = true
         if (hadTts) voiceSpeaker.stop()
         if (hadMic) speechController.disableContinuousListening()
-        if (hadAgent || hadOrb) agentController.stop(hideOrb = hadOrb)
+        if (hadAgent || hadOrb) agentController.stop(hideOrb = hadOrb, reason = reason)
         if (hadCast) ScreenCaptureService.stop(this)
     }
 
@@ -477,10 +498,6 @@ class SkyPilotApp : Application() {
         }
         if (currentPhase.isActive) {
             when (normalized) {
-                in LocalCommandRouter.STOP_PHRASES -> {
-                    stopAll()
-                    return
-                }
                 in LocalCommandRouter.PAUSE_PHRASES -> {
                     pauseAgentAndMic()
                     return
@@ -577,6 +594,15 @@ class SkyPilotApp : Application() {
                     if (fallbackLabel != null) "OPEN_APP" to "Opened $fallbackLabel" else null
                 }
             }
+            is LocalCommandRouter.LocalCommand.UninstallApp -> {
+                val match = DeviceControlHelper.findBestApp(this, cmd.target)
+                if (match != null && match.packageName != packageName) {
+                    val ok = DeviceControlHelper.openUninstallDialog(this, match.packageName)
+                    if (ok) "UNINSTALL" to "Uninstall prompt for ${match.label}" else null
+                } else {
+                    null
+                }
+            }
             is LocalCommandRouter.LocalCommand.Screenshot -> {
                 if (service?.takeScreenshotAction() == true) "SCREENSHOT" to "Screenshot taken" else null
             }
@@ -636,6 +662,8 @@ class SkyPilotApp : Application() {
     )
 
     companion object {
+        private const val IDLE_AUTO_CLOSE_MS = 30_000L
+
         fun matchesConfirmDecision(rawNormalized: String): Boolean? {
             return LocalCommandRouter.matchesConfirmDecision(rawNormalized)
         }

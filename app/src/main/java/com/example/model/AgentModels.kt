@@ -163,7 +163,6 @@ data class AgentConfig(
     companion object {
         const val UNLIMITED_MAX_STEPS = 0
         const val DEFAULT_MAX_STEPS = UNLIMITED_MAX_STEPS
-        const val DEFAULT_MANUAL_MAX_STEPS = 25
         const val MIN_MAX_STEPS = 5
         const val MAX_MAX_STEPS = 60
 

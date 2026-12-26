@@ -569,6 +569,20 @@ object DeviceControlHelper {
         }
     }
 
+    fun openUninstallDialog(context: Context, packageName: String): Boolean {
+        val pkg = packageName.trim()
+        if (pkg.isEmpty() || pkg == context.packageName) return false
+        return try {
+            val intent = Intent(Intent.ACTION_DELETE, Uri.parse("package:$pkg")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private fun normalizeCompact(input: String): String {
         return input.lowercase().filter { it.isLetterOrDigit() }
     }

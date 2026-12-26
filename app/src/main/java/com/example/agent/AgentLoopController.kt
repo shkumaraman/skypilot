@@ -32,6 +32,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -39,6 +40,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicLong
 
 class AgentLoopController(
@@ -181,8 +183,8 @@ class AgentLoopController(
         deferred.complete(answer.trim())
     }
 
-    fun stop(hideOrb: Boolean = false) {
-        stopInternal(resetPhase = true, hideOrb = hideOrb)
+    fun stop(hideOrb: Boolean = false, reason: String = "Session stopped") {
+        stopInternal(resetPhase = true, hideOrb = hideOrb, reason = reason)
     }
 
     fun recordLocalCompletion(goal: String, badge: String, detail: String, summary: String) {
@@ -201,7 +203,11 @@ class AgentLoopController(
         finishWithError(message, _currentStep.value, configProvider().maxSteps)
     }
 
-    private fun stopInternal(resetPhase: Boolean, hideOrb: Boolean) {
+    private fun stopInternal(
+        resetPhase: Boolean,
+        hideOrb: Boolean,
+        reason: String = "Session stopped"
+    ) {
         inFlightAiDeferred?.cancel()
         inFlightAiDeferred = null
         loopJob?.cancel()
@@ -223,7 +229,7 @@ class AgentLoopController(
             val wasActive = _phase.value.isActive
             setPhase(AgentPhase.Idle, _currentStep.value, configProvider().maxSteps)
             if (wasActive) {
-                appendLog(_currentStep.value, "STOP", "Session stopped", StepStatus.SKIPPED)
+                appendLog(_currentStep.value, "STOP", reason, StepStatus.SKIPPED)
             }
         }
     }
@@ -843,7 +849,47 @@ class AgentLoopController(
         return approved
     }
 
+    private fun usesScreenTouchGesture(action: AgentAction): Boolean {
+        return when (action) {
+            is AgentAction.Tap,
+            is AgentAction.DoubleTap,
+            is AgentAction.LongPress,
+            is AgentAction.Swipe,
+            is AgentAction.Drag,
+            is AgentAction.PinchZoom,
+            is AgentAction.DrawPath,
+            is AgentAction.DrawText,
+            is AgentAction.TypeText,
+            is AgentAction.Scroll,
+            is AgentAction.TapText,
+            is AgentAction.ScrollFind,
+            is AgentAction.CloseCurrent -> true
+            else -> false
+        }
+    }
+
     private suspend fun executeAction(
+        service: SkyPilotAccessibilityService,
+        action: AgentAction,
+        canvasBounds: CanvasBounds
+    ): String {
+        val guardOrb = usesScreenTouchGesture(action)
+        if (guardOrb) {
+            overlayManager.setGesturePassThrough(true)
+            delay(20L)
+        }
+        return try {
+            executeActionInternal(service, action, canvasBounds)
+        } finally {
+            if (guardOrb) {
+                withContext(NonCancellable) {
+                    overlayManager.setGesturePassThrough(false)
+                }
+            }
+        }
+    }
+
+    private suspend fun executeActionInternal(
         service: SkyPilotAccessibilityService,
         action: AgentAction,
         canvasBounds: CanvasBounds

@@ -241,9 +241,9 @@ class ActionJsonParserTest {
         val quietThreshold = com.example.voice.SpeechInputController.computeVadThreshold(0.005f)
         val noisyThreshold = com.example.voice.SpeechInputController.computeVadThreshold(0.03f)
         val maxThreshold = com.example.voice.SpeechInputController.computeVadThreshold(0.2f)
-        assertEquals(0.022f, quietThreshold, 0.0001f)
+        assertEquals(0.020f, quietThreshold, 0.0001f)
         assertTrue(noisyThreshold > quietThreshold)
-        assertEquals(0.14f, maxThreshold, 0.0001f)
+        assertEquals(0.13f, maxThreshold, 0.0001f)
 
         val roseFloor = com.example.voice.SpeechInputController.updateNoiseFloor(0.012f, 0.04f)
         assertTrue(roseFloor > 0.012f)
@@ -1051,13 +1051,13 @@ class ActionJsonParserTest {
         assertNull(router.match("torch kaise on karte hain?"))
         assertNull(router.match("open whatsapp and send hi to Rahul"))
 
-        // Multilingual stop / pause / resume / confirm
-        assertTrue("रुको" in router.STOP_PHRASES)
+        // Multilingual stop (confirm-cancel) / pause / resume / confirm
+        assertTrue("रुको" in router.PAUSE_PHRASES)
         assertTrue("বন্ধ করো" in router.STOP_PHRASES)
         assertTrue("நிறுத்து" in router.STOP_PHRASES)
         assertTrue("ఆపు" in router.STOP_PHRASES)
-        assertTrue("थांबा" in router.STOP_PHRASES)
-        assertTrue("رکو" in router.STOP_PHRASES)
+        assertTrue("थांबा" in router.PAUSE_PHRASES)
+        assertTrue("رکو" in router.PAUSE_PHRASES)
         assertTrue("पॉज़" in router.PAUSE_PHRASES)
         assertTrue("जारी रखो" in router.RESUME_PHRASES)
         assertEquals(true, router.matchesConfirmDecision("হ্যাঁ"))
@@ -1067,6 +1067,21 @@ class ActionJsonParserTest {
         assertEquals(false, router.matchesConfirmDecision("వద్దు"))
         assertEquals(false, router.matchesConfirmDecision("نہیں"))
         assertEquals(false, router.matchesConfirmDecision("வேண்டாம்"))
+
+        // Local uninstall app command (opens OS confirmation dialog)
+        assertEquals(
+            com.example.agent.LocalCommandRouter.LocalCommand.UninstallApp("telegram"),
+            router.match("uninstall Telegram")
+        )
+        assertEquals(
+            com.example.agent.LocalCommandRouter.LocalCommand.UninstallApp("whatsapp"),
+            router.match("WhatsApp uninstall karo")
+        )
+        assertEquals(
+            com.example.agent.LocalCommandRouter.LocalCommand.UninstallApp("instagram"),
+            router.match("Instagram को अनइंस्टॉल कर दो")
+        )
+        assertNull(router.match("uninstall this app"))
     }
 
     @Test

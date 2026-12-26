@@ -515,7 +515,7 @@ class SpeechInputController(
                         speechFrames += 1
                         _micLevel.value = (rms * 10f).coerceIn(0.15f, 1f)
 
-                        if (rms < threshold * 0.85f) {
+                        if (rms < threshold * 0.80f) {
                             silenceFrames += 1
                         } else {
                             silenceFrames = 0
@@ -655,11 +655,11 @@ class SpeechInputController(
         const val SAMPLE_RATE = IndicConformerEngine.SAMPLE_RATE
         private const val FRAME_MS = 32
         private const val FRAME_SIZE = (SAMPLE_RATE * FRAME_MS) / 1000 // 512 samples
-        private const val PRE_ROLL_FRAMES = 10 // ~320ms before speech onset
-        private const val SPEECH_START_FRAMES = 2 // ~64ms consecutive speech
-        private const val SILENCE_END_FRAMES = 22 // ~704ms silence ends command fast for CTC
-        private const val MAX_SEGMENT_FRAMES = 375 // ~12s max chunk
-        private const val MIN_SPEECH_MS = 280
+        private const val PRE_ROLL_FRAMES = 14 // ~448ms before speech onset so soft first letters never clip
+        private const val SPEECH_START_FRAMES = 3 // ~96ms consecutive speech filters clicks/taps
+        private const val SILENCE_END_FRAMES = 34 // ~1.09s natural pause before finalizing command
+        private const val MAX_SEGMENT_FRAMES = 560 // ~17.9s max chunk for detailed multi-step commands
+        private const val MIN_SPEECH_MS = 260
 
         private const val INITIAL_NOISE_FLOOR = 0.012f
         private const val MIN_NOISE_FLOOR = 0.005f
@@ -670,7 +670,7 @@ class SpeechInputController(
         private const val SINGLE_UTTERANCE_IDLE_FRAMES = (10_000 / FRAME_MS) // ~10s silence timeout
 
         internal fun computeVadThreshold(noiseFloor: Float): Float {
-            return (noiseFloor * 2.8f).coerceIn(0.022f, 0.14f)
+            return (noiseFloor * 2.6f).coerceIn(0.020f, 0.13f)
         }
 
         internal fun updateNoiseFloor(current: Float, rms: Float): Float {

@@ -30,6 +30,7 @@ object LocalCommandRouter {
         data class SettingsSection(val section: String) : LocalCommand()
         data class Camera(val mode: String) : LocalCommand()
         data class OpenApp(val target: String) : LocalCommand()
+        data class UninstallApp(val target: String) : LocalCommand()
         data object Screenshot : LocalCommand()
         data object LockScreen : LocalCommand()
         data object Back : LocalCommand()
@@ -42,65 +43,66 @@ object LocalCommandRouter {
     }
 
     val STOP_PHRASES = setOf(
-        // English & Hinglish
-        "stop", "stop it", "cancel", "ruko", "ruk", "ruk ja", "ruk jao", "band karo", "bas", "chup", "roko",
+        // English & Hinglish (used for cancelling confirmation prompts)
+        "stop", "stop it", "cancel", "band karo", "bas", "chup",
         // Hindi (Devanagari)
-        "रुको", "रुक", "रुक जाओ", "बंद करो", "रोको", "बस", "चुप", "रद्द करो", "कैंसल",
+        "बंद करो", "बस", "चुप", "रद्द करो", "कैंसल",
         // Bengali
-        "থামো", "বন্ধ করো", "থাক", "বাতিল করো",
+        "বন্ধ করো", "থাক", "বাতিল করো",
         // Tamil
-        "நிறுத்து", "நில்லு", "போதும்", "ரத்து செய்",
+        "நிறுத்து", "போதும்", "ரத்து செய்",
         // Telugu
-        "ఆపు", "ఆగండి", "చాలు", "రద్దు చేయి",
+        "ఆపు", "చాలు", "రద్దు చేయి",
         // Marathi
-        "थांब", "थांबा", "बंद कर", "बंद करा", "पुरे",
+        "बंद कर", "बंद करा", "पुरे",
         // Gujarati
-        "રોકો", "થોભો", "બંધ કરો", "રદ કરો",
+        "બંધ કરો", "રદ કરો",
         // Punjabi
-        "ਰੁਕੋ", "ਬੰਦ ਕਰੋ", "ਬੱਸ",
+        "ਬੰਦ ਕਰੋ", "ਬੱਸ",
         // Kannada
-        "ನಿಲ್ಲಿಸು", "ನಿಲ್ಲು", "ಸಾಕು",
+        "ನಿಲ್ಲಿಸು", "ಸಾಕು",
         // Malayalam
         "നിർത്തൂ", "നിർത്തുക", "മതി",
         // Odia
-        "ଅଟକ", "ବନ୍ଦ କର", "ଥାଉ",
+        "ବନ୍ଦ କର", "ଥାଉ",
         // Urdu
-        "رکو", "رک جاؤ", "بند کرو", "بس", "منسوخ کرو",
+        "بند کرو", "بس", "منسوخ کرو",
         // Assamese
-        "ৰোখা", "বন্ধ কৰা",
+        "বন্ধ কৰা",
         // Nepali
-        "रोक", "रोक्नुहोस्", "बन्द गर"
+        "बन्द गर"
     )
 
     val PAUSE_PHRASES = setOf(
         // English & Hinglish
-        "pause", "wait", "hold on", "thodi der ruko", "ruk jao thodi der",
+        "pause", "wait", "hold on", "ruko", "ruk", "ruk ja", "ruk jao", "roko",
+        "thodi der ruko", "ruk jao thodi der",
         // Hindi
-        "पॉज़", "थोड़ी देर रुको", "इंतज़ार करो", "रुकिए",
+        "पॉज़", "रुको", "रुक", "रुक जाओ", "रोको", "थोड़ी देर रुको", "इंतज़ार करो", "रुकिए",
         // Bengali
-        "বিরতি", "একটু থামো",
+        "বিরতি", "থামো", "একটু থামো",
         // Tamil
-        "இடைநிறுத்து", "கொஞ்சம் நில்லு",
+        "இடைநிறுத்து", "நில்லு", "கொஞ்சம் நில்லு",
         // Telugu
-        "పాజ్", "కొంచెం ఆగండి",
+        "పాజ్", "ఆగండి", "కొంచెం ఆగండి",
         // Marathi
-        "थांबव", "थोडं थांब",
+        "थांबव", "थांब", "थांबा", "थोडं थांब",
         // Gujarati
-        "પોઝ", "થોભો થોડી વાર",
+        "પોઝ", "રોકો", "થોભો", "થોભો થોડી વાર",
         // Punjabi
-        "ਪੌਜ਼", "ਥੋੜ੍ਹਾ ਰੁਕੋ",
+        "ਪੌਜ਼", "ਰੁਕੋ", "ਥੋੜ੍ਹਾ ਰੁਕੋ",
         // Kannada
-        "ವಿರಾಮ", "ಸ್ವಲ್ಪ ನಿಲ್ಲು",
+        "ವಿರಾಮ", "ನಿಲ್ಲು", "ಸ್ವಲ್ಪ ನಿಲ್ಲು",
         // Malayalam
         "താൽക്കാലികമായി നിർത്തൂ",
         // Odia
-        "ଟିକେ ଅଟକ",
+        "ଅଟକ", "ଟିକେ ଅଟକ",
         // Urdu
-        "وقفہ", "تھوڑی دیر رکو",
+        "وقفہ", "رکو", "رک جاؤ", "تھوڑی دیر رکو",
         // Assamese
-        "অলপ ৰোখা",
+        "ৰোখা", "অলপ ৰোখা",
         // Nepali
-        "एकछिन रोक"
+        "रोक", "रोक्नुहोस्", "एकछिन रोक"
     )
 
     val RESUME_PHRASES = setOf(
@@ -663,6 +665,12 @@ object LocalCommandRouter {
             return LocalCommand.OpenApp(canonical)
         }
 
+        // 11b. Direct "Uninstall <app>" / "<app> uninstall karo" (opens OS confirmation dialog)
+        extractUninstallAppTarget(stripped)?.let { target ->
+            val resolved = PRIORITY_APP_CANONICAL_MAP[target] ?: target
+            return LocalCommand.UninstallApp(resolved)
+        }
+
         // 12. Direct "Open <app>" / "<app> kholo" (executed only if exact app/alias resolves)
         extractOpenAppTarget(stripped)?.let { target ->
             PRIORITY_APP_CANONICAL_MAP[target]?.let { canonical ->
@@ -800,6 +808,35 @@ object LocalCommandRouter {
             }
         }
         return null
+    }
+
+    private fun extractUninstallAppTarget(text: String): String? {
+        var raw: String? = null
+        for (prefix in UNINSTALL_VERBS_PREFIX) {
+            if (text.startsWith(prefix)) {
+                raw = text.removePrefix(prefix).trim()
+                break
+            }
+        }
+        if (raw == null) {
+            for (suffix in UNINSTALL_VERBS_SUFFIX) {
+                if (text.endsWith(suffix)) {
+                    raw = text.removeSuffix(suffix).trim()
+                    break
+                }
+            }
+        }
+        if (raw.isNullOrBlank()) return null
+        val cleaned = raw
+            .removeSuffix(" app")
+            .removeSuffix(" को")
+            .removeSuffix(" ko")
+            .removePrefix("app ")
+            .trim()
+        if (cleaned.length !in 2..32 || cleaned.split(" ").size > 4) return null
+        if (cleaned in DEICTIC_APP_TOKENS) return null
+        if (cleaned.contains("setting")) return null
+        return cleaned
     }
 
     private fun resolveOnOffToggle(words: List<String>, fullText: String): String? {
@@ -1002,5 +1039,35 @@ object LocalCommandRouter {
     private val ACCESSIBILITY_KEYWORDS = listOf(
         "accessibility", "एक्सेसिबिलिटी", "অ্যাক্সেসিবিলিটি", "ஆக்சஸபிலிட்டி", "యాక్సెసిబిలిటీ",
         "એક્સેસિબિલિટી", "ਐਕਸੈਸਿਬਿਲਟੀ", "ಆಕ್ಸೆಸಿಬಿಲಿಟಿ", "ആക്സസിബിലിറ്റി", "ଆକ୍ସେସିବିଲିଟି", "ایکسیسبیلٹی"
+    )
+
+    private val DEICTIC_APP_TOKENS = setOf(
+        "this", "it", "that", "ye", "yah", "yeh", "is", "ise", "isko", "this one",
+        "यह", "ये", "इस", "इसे", "इसको"
+    )
+
+    private val UNINSTALL_VERBS_PREFIX = listOf(
+        "uninstall ", "remove app ", "delete app ",
+        "अनइंस्टॉल ", "अनइंस्टाल ", "আনইনস্টল ", "அன்இன்ஸ்டால் ", "అన్‌ఇన్‌స్టాల్ ",
+        "अनइन्स्टॉल ", "અનઇન્સ્ટોલ ", "ਅਨਇੰਸਟਾਲ ", "ಅನ್‌ಇನ್‌ಸ್ಟಾಲ್ ", "അൺഇൻസ്റ്റാൾ ", "ଅନଇନଷ୍ଟଲ ", "ان انسٹال "
+    )
+
+    private val UNINSTALL_VERBS_SUFFIX = listOf(
+        " uninstall karo", " uninstall kar do", " uninstall kardo", " uninstall",
+        " ko uninstall karo", " ko uninstall kar do", " ko uninstall kardo", " ko uninstall",
+        " app uninstall karo", " app uninstall kar do", " app delete karo", " app delete kar do",
+        " को अनइंस्टॉल कर दो", " को अनइंस्टॉल करो", " को अनइंस्टॉल",
+        " अनइंस्टॉल कर दो", " अनइंस्टॉल करो", " अनइंस्टॉल",
+        " अनइंस्टाल कर दो", " अनइंस्टाल करो",
+        " আনইনস্টল করো", " আনইনস্টল", " ডিলিট করো",
+        " அன்இன்ஸ்டால் செய்", " அன்இன்ஸ்டால்",
+        " అన్‌ఇన్‌స్టాల్ చేయి", " అన్‌ఇన్‌స్టాల్",
+        " अनइन्स्टॉल करा", " काढून टाका",
+        " અનઇન્સ્ટોલ કરો", " અનઇન્સ્ટોલ",
+        " ਅਨਇੰਸਟਾਲ ਕਰੋ", " ਅਨਇੰਸਟਾਲ",
+        " ಅನ್‌ಇನ್‌ಸ್ಟಾಲ್ ಮಾಡಿ", " ಅನ್‌ಇನ್‌ಸ್ಟಾಲ್",
+        " അൺഇൻസ്റ്റാൾ ചെയ്യൂ", " അൺഇൻസ്റ്റാൾ",
+        " ଅନଇନଷ୍ଟଲ କର", " ଅନଇନଷ୍ଟଲ",
+        " ان انسٹال کرو", " ان انسٹال"
     )
 }

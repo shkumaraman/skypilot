@@ -35,17 +35,17 @@
 | Package / File | Responsibility |
 | :--- | :--- |
 | `SkyPilotApp.kt` | Manual DI container; wires config, AI client, web search client, overlay, agent loop, TTS, STT, and local command router |
-| `agent/` | `AgentLoopController` (step loop, optional task plan, barge-in cancel, confirm/answer gates), `LocalCommandRouter` (0-token offline device commands), `AppSkillCache` |
+| `agent/` | `AgentLoopController` (unlimited or capped step loop with stuck detection, optional task plan, barge-in cancel, confirm/answer gates), `LocalCommandRouter` (0-token offline device commands), `AppSkillCache` |
 | `network/` | `ByokAiClient` (OkHttp OpenAI-compatible & Gemini native REST), `WebSearchClient` (zero-key web search & URL reader), `PromptBuilder`, `PromptRagEngine`, `MultilingualKeywords` (22 Indian languages), `ActionJsonParser` |
-| `accessibility/` | `SkyPilotAccessibilityService` (gestures, text, global actions), `UiTreeExtractor` (max 110 nodes) |
+| `accessibility/` | `SkyPilotAccessibilityService` (gestures, text, global actions, `ACTION_SCROLL` fallback), `KeyboardSafeGestureHelper` (IME-window-aware swipe/scroll clamping), `UiTreeExtractor` (max 110 nodes) |
 | `capture/` | `ScreenCaptureService` (`MediaProjection` JPEG frames) |
 | `voice/` | `SpeechInputController` (`AudioRecord` + RMS VAD), `IndicConformerEngine` (`sherpa-onnx` NeMo-CTC), `IndicModelManager`, `VoiceSpeaker` (TTS) |
 | `device/` | `DeviceControlHelper` (app index/TTL, torch, brightness, DND), `ContactsAndCallHelper`, `CanvasDrawingHelper` |
 | `notifications/` | `SkyPilotNotificationListenerService` (read, dismiss, `RemoteInput` reply) |
-| `overlay/` | `OverlayManager` (floating orb, task plan / confirm card, gesture visuals), `OverlayAnnotationView` |
-| `ui/` | Native Material 3 Compose UI: slide-out drawer (`Settings` theme & dynamic color, `Help & Feedback` with device diagnostics), `Preferences`, `Console`, `Setup`, and `API` |
+| `overlay/` | `OverlayManager` (Material 3 floating orb with gesture pass-through protection, light/dark & dynamic color, task plan / confirm card, gesture visuals), `OverlayAnnotationView` |
+| `ui/` | Native Material 3 Compose UI: slide-out drawer (`Settings` theme & dynamic color, `Help & Feedback` with device diagnostics), `Preferences` (`5`–`60`–`∞` step slider), `Console`, `Setup`, and `API` |
 | `config/` | `EncryptedConfigStore` (`AES/GCM/NoPadding`, `allowBackup="false"`) |
-| `model/` | `AgentModels` (actions, config, `VoiceLanguageMode`, endpoint presets) |
+| `model/` | `AgentModels` (actions, config, `VoiceLanguageMode` — `English (India)` + 22 Indian languages, endpoint presets) |
 
 ## Key Technical Details
 
@@ -62,7 +62,10 @@
 - `ByokAiClient` binds OkHttp calls to coroutine cancellation for instant barge-in abort (1 retry on transient timeout/DNS failure).
 - `PromptBuilder`: `MAX_ENCODED_NODES = 85`, `MAX_PROMPT_HISTORY = 10`, `MAX_MEMORY_CHARS = 3200`. Live frames are gated by `shouldAttachScreenshot`.
 - Persistent RAG `User guidance` keeps mid-task answers/barge-ins active across steps within a `4`-item / `360`-char budget.
-- Optional **Task Plan** lets multi-step tasks return compact `plan` + `plan_step` metadata (0 overhead on single-step tasks); displayed cleanly with an active loading indicator in the Console and floating overlay that clears on completion.
+- Optional **Task Plan** lets multi-step tasks return compact `plan` + `plan_step` metadata (0 overhead on single-step tasks); displayed cleanly in the Console and Material 3 floating overlay with a loading circle for the active step and circle-check marks for completed steps (status label: `Working`).
+- **Unlimited Steps (default `∞`)**: runs until `done` or stopped manually, with a `5`–`60`–`∞` slider in **Preferences** and automatic stuck protection (pauses after 6 unchanged screen steps or 4 repeated failed actions).
+- **Keyboard-safe gestures & overlay pass-through**: detects active `TYPE_INPUT_METHOD` windows to remap swipes/scrolls above the soft keyboard (falling back to `ACTION_SCROLL_*` when space is tight), informs the agent when the keyboard is open, and temporarily sets `FLAG_NOT_TOUCHABLE` on the floating orb during synthetic gestures so the agent never taps its own close/pause controls.
+- **Safe voice control & idle auto-close**: active tasks respond to `pause`/`ruko`/`resume` phrases by voice (never hard-cancelling mid-task from voice; hard stop is via `×` or Console), and sessions automatically close after 30 s when neither working, listening, nor speaking.
 - `ScreenCaptureService`: `MAX_FRAME_EDGE = 720`, `JPEG_QUALITY = 78`, `THROTTLE_MS = 1000`, `IDLE_THROTTLE_MS = 5000`.
 - `LocalCommandRouter` intercepts single-step device actions (torch, volume, brightness, DND, speaker, media, camera, settings, exact app launch, nav, time/date) before calling the LLM; skips multi-step/negation/question inputs.
 
@@ -77,4 +80,4 @@
 - Optional: `POST_NOTIFICATIONS` (API 33+), `READ_CONTACTS`, `CALL_PHONE`, Notification Listener, `WRITE_SETTINGS`, `ACCESS_NOTIFICATION_POLICY`, `MediaProjection`.
 - `call_contact`, `reply_notification`, and `ask_confirm` always block at `AgentPhase.AwaitingConfirm`.
 - Sideloaded APKs on Android 13+ require **App info → ⋮ → Allow restricted settings** before Accessibility can be enabled.
-- `ActionJsonParserTest.kt` covers parser, task plan metadata, router, prompt gating, web search / `read_url`, 22-language RAG keywords, and STT/VAD helpers via `./gradlew :app:testDebugUnitTest`.
+- Unit tests (`ActionJsonParserTest`, `KeyboardSafeGestureHelperTest`, `UnlimitedStepsTest`) cover parser, task plan metadata, keyboard-safe gesture clamping, unlimited step normalization, router, prompt gating, web search / `read_url`, 22-language RAG keywords, and STT/VAD helpers via `./gradlew :app:testDebugUnitTest`.

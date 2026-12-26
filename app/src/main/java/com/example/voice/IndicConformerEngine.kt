@@ -63,7 +63,8 @@ class IndicConformerEngine {
                 return ""
             }
             return try {
-                stream.acceptWaveform(samples, sampleRate)
+                val prepared = preprocessAudio(samples, sampleRate)
+                stream.acceptWaveform(prepared, sampleRate)
                 rec.decode(stream)
                 sanitizeTranscript(rec.getResult(stream).text)
             } catch (_: Throwable) {
@@ -94,8 +95,45 @@ class IndicConformerEngine {
 
     companion object {
         const val SAMPLE_RATE = 16_000
+        private const val TAIL_PAD_MS = 160
+        private const val TARGET_PEAK = 0.78f
+        private const val MIN_NORMALIZE_PEAK = 0.03f
+        private const val MAX_NORMALIZE_PEAK = 0.75f
+        private const val MIN_NORMALIZE_RMS = 0.012f
+        private const val MAX_GAIN = 6.0f
 
         private val PUNCT_ONLY_REGEX = Regex("^[\\s.,!?;:'\"।\\-–—…]+$")
+
+        internal fun preprocessAudio(samples: FloatArray, sampleRate: Int = SAMPLE_RATE): FloatArray {
+            if (samples.isEmpty()) return samples
+            var sum = 0.0
+            for (s in samples) sum += s
+            val mean = (sum / samples.size).toFloat()
+
+            var peak = 0f
+            var sqSum = 0.0
+            val centered = FloatArray(samples.size)
+            for (i in samples.indices) {
+                val v = samples[i] - mean
+                centered[i] = v
+                val a = kotlin.math.abs(v)
+                if (a > peak) peak = a
+                sqSum += (v * v).toDouble()
+            }
+            val rms = kotlin.math.sqrt(sqSum / samples.size).toFloat()
+            val gain = if (peak in MIN_NORMALIZE_PEAK..MAX_NORMALIZE_PEAK && rms >= MIN_NORMALIZE_RMS) {
+                (TARGET_PEAK / peak).coerceIn(1f, MAX_GAIN)
+            } else {
+                1f
+            }
+
+            val padSamples = ((sampleRate.coerceAtLeast(8_000) * TAIL_PAD_MS) / 1000)
+            val out = FloatArray(centered.size + padSamples)
+            for (i in centered.indices) {
+                out[i] = (centered[i] * gain).coerceIn(-0.99f, 0.99f)
+            }
+            return out
+        }
 
         internal fun sanitizeTranscript(raw: String): String {
             val cleaned = raw
