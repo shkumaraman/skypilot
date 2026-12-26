@@ -362,7 +362,11 @@ private fun ConsoleHeaderRow(
                                 PerceptionMode.UI_TREE -> "UI Tree · On-Demand"
                             }
                             append(modeLabel)
-                            append(" · Step $currentStep/${config.maxSteps}")
+                            if (config.isUnlimitedSteps) {
+                                append(" · Step $currentStep")
+                            } else {
+                                append(" · Step $currentStep/${config.maxSteps}")
+                            }
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.onSurfaceVariant,
@@ -396,11 +400,15 @@ private fun ConsoleHeaderRow(
             }
         }
 
-        if (phase.isActive && config.maxSteps > 0) {
-            LinearProgressIndicator(
-                progress = { (currentStep.toFloat() / config.maxSteps.toFloat()).coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth()
-            )
+        if (phase.isActive) {
+            if (config.isUnlimitedSteps) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            } else {
+                LinearProgressIndicator(
+                    progress = { (currentStep.toFloat() / config.maxSteps.toFloat()).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
     }
 }

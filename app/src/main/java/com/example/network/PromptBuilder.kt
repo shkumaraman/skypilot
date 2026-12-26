@@ -201,7 +201,8 @@ Ex: {"action":"tap","x":540,"y":960,"reason":"Tap send"}
         enableRagMemory: Boolean = false,
         enableUiDelta: Boolean = false,
         taskInstructions: List<String> = emptyList(),
-        taskPlan: List<TaskPlanItem> = emptyList()
+        taskPlan: List<TaskPlanItem> = emptyList(),
+        keyboardTopPx: Int? = null
     ): String {
         val sb = StringBuilder()
         sb.appendLine("Goal: $goal")
@@ -243,7 +244,12 @@ Ex: {"action":"tap","x":540,"y":960,"reason":"Tap send"}
                 sb.appendLine("${idx + 1}. [$stateLabel] ${item.title}")
             }
         }
-        sb.appendLine("Step: $stepNumber/$maxSteps | App: $foregroundPackage")
+        val stepText = if (maxSteps > 0) "$stepNumber/$maxSteps" else "$stepNumber"
+        sb.appendLine("Step: $stepText | App: $foregroundPackage")
+        if (keyboardTopPx != null && keyboardTopPx > 0) {
+            val safeY = (keyboardTopPx - 36).coerceAtLeast(100)
+            sb.appendLine("Keyboard: OPEN (y>=$keyboardTopPx; keep swipes above y=$safeY)")
+        }
         if (canvasBounds != null) {
             sb.appendLine(
                 "Safe draw box (normalized 0..1000 & draw_text): " +

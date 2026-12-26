@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -132,6 +133,15 @@ fun SettingsScreen(
                             testTagPrefix = "perception"
                         )
 
+                        val unlimitedTick = (AgentConfig.MAX_MAX_STEPS + 5).toFloat()
+                        val sliderValue = if (config.isUnlimitedSteps) {
+                            unlimitedTick
+                        } else {
+                            config.maxSteps.coerceIn(
+                                AgentConfig.MIN_MAX_STEPS,
+                                AgentConfig.MAX_MAX_STEPS
+                            ).toFloat()
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -143,18 +153,85 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             TelemetryPill(
-                                text = "${config.maxSteps} steps",
+                                text = if (config.isUnlimitedSteps) {
+                                    stringResource(R.string.settings_steps_unlimited)
+                                } else {
+                                    "${config.maxSteps} steps"
+                                },
                                 accent = MaterialTheme.colorScheme.onPrimaryContainer,
                                 backgroundColor = MaterialTheme.colorScheme.primaryContainer
                             )
                         }
                         Slider(
-                            value = config.maxSteps.toFloat(),
-                            onValueChange = { onMaxStepsChange(it.roundToInt()) },
-                            valueRange = AgentConfig.MIN_MAX_STEPS.toFloat()..AgentConfig.MAX_MAX_STEPS.toFloat(),
-                            steps = 10,
+                            value = sliderValue,
+                            onValueChange = { raw ->
+                                val rounded = raw.roundToInt()
+                                if (rounded >= AgentConfig.MAX_MAX_STEPS + 5) {
+                                    onMaxStepsChange(AgentConfig.UNLIMITED_MAX_STEPS)
+                                } else {
+                                    onMaxStepsChange(rounded.coerceIn(AgentConfig.MIN_MAX_STEPS, AgentConfig.MAX_MAX_STEPS))
+                                }
+                            },
+                            valueRange = AgentConfig.MIN_MAX_STEPS.toFloat()..unlimitedTick,
+                            steps = 11,
                             modifier = Modifier.testTag("max_steps_slider")
                         )
+                        BoxWithConstraints(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp)
+                        ) {
+                            val labelStyle = MaterialTheme.typography.labelSmall
+                            val activeColor = MaterialTheme.colorScheme.primary
+                            val mutedColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            val notch60EndPad = maxOf(22.dp, (maxWidth - 16.dp) / 12f)
+                            val is5 = !config.isUnlimitedSteps && config.maxSteps == AgentConfig.MIN_MAX_STEPS
+                            val is35 = !config.isUnlimitedSteps && config.maxSteps == 35
+                            val is60 = !config.isUnlimitedSteps && config.maxSteps == AgentConfig.MAX_MAX_STEPS
+                            val isInf = config.isUnlimitedSteps
+
+                            Text(
+                                text = "${AgentConfig.MIN_MAX_STEPS}",
+                                style = labelStyle.copy(
+                                    fontWeight = if (is5) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Normal
+                                ),
+                                color = if (is5) activeColor else mutedColor,
+                                modifier = Modifier.align(Alignment.CenterStart)
+                            )
+                            Text(
+                                text = "35",
+                                style = labelStyle.copy(
+                                    fontWeight = if (is35) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Normal
+                                ),
+                                color = if (is35) activeColor else mutedColor,
+                                modifier = Modifier.align(Alignment.Center)
+                            )
+                            Text(
+                                text = "${AgentConfig.MAX_MAX_STEPS}",
+                                style = labelStyle.copy(
+                                    fontWeight = if (is60) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Normal
+                                ),
+                                color = if (is60) activeColor else mutedColor,
+                                modifier = Modifier
+                                    .align(Alignment.CenterEnd)
+                                    .padding(end = notch60EndPad)
+                            )
+                            Text(
+                                text = "∞",
+                                style = labelStyle.copy(
+                                    fontWeight = if (isInf) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Normal
+                                ),
+                                color = if (isInf) activeColor else mutedColor,
+                                modifier = Modifier.align(Alignment.CenterEnd)
+                            )
+                        }
+                        if (config.isUnlimitedSteps) {
+                            Text(
+                                text = stringResource(R.string.settings_unlimited_steps_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
 
                         SettingsToggleRow(
                             title = stringResource(R.string.settings_hands_free_title),

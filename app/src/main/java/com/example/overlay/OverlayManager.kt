@@ -265,12 +265,13 @@ class OverlayManager(
             currentPhase is AgentPhase.Completed || hasSpeechError
         statusPill?.visibility = if (showPill) View.VISIBLE else View.GONE
 
+        val stepPrefix = if (currentMaxSteps > 0) "S$currentStep/$currentMaxSteps" else "S$currentStep"
         statusText?.text = when {
             listeningText.isNotBlank() -> listeningText
             hasSpeechError -> speechErrorText.orEmpty()
             speakingTtsNow -> context.getString(R.string.voice_status_speaking)
-            currentPhase is AgentPhase.Thinking -> "S$currentStep/$currentMaxSteps · Working"
-            currentPhase is AgentPhase.Acting -> "S$currentStep/$currentMaxSteps · ${(currentPhase as AgentPhase.Acting).label}"
+            currentPhase is AgentPhase.Thinking -> "$stepPrefix · Working"
+            currentPhase is AgentPhase.Acting -> "$stepPrefix · ${(currentPhase as AgentPhase.Acting).label}"
             currentPhase is AgentPhase.Paused -> "Paused"
             currentPhase is AgentPhase.AwaitingAnswer -> "Question"
             currentPhase is AgentPhase.AwaitingConfirm -> "Confirm"

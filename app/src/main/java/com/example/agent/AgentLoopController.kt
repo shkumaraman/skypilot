@@ -230,6 +230,7 @@ class AgentLoopController(
 
     private suspend fun runLoop(initialConfig: AgentConfig) {
         val maxSteps = initialConfig.maxSteps
+        val isUnlimited = maxSteps <= 0
         var loggedMissingFrame = false
         var previousFingerprint: String? = null
         var previousPackage: String? = null
@@ -237,6 +238,7 @@ class AgentLoopController(
         var lastExecutedAction: AgentAction? = null
         var lastExecutedOutcome = ""
         var consecutiveRepeats = 0
+        var consecutiveNoProgress = 0
         var recoveryHint: String? = null
         var latestUserAnswer: String? = null
         val taskInstructions = mutableListOf<String>()
@@ -265,7 +267,7 @@ class AgentLoopController(
                             break
                         }
                         val cachedStepNum = idx + 1
-                        if (cachedStepNum > maxSteps) {
+                        if (!isUnlimited && cachedStepNum > maxSteps) {
                             allCachedOk = false
                             break
                         }
@@ -293,7 +295,7 @@ class AgentLoopController(
                         )
                         if (failed) {
                             recoveryHint = "Cached step '${cachedAction.compactSignature()}' failed ($cachedOutcome); adapt from current screen."
-                            startStep = (cachedStepNum + 1).coerceAtMost(maxSteps)
+                            startStep = if (isUnlimited) cachedStepNum + 1 else (cachedStepNum + 1).coerceAtMost(maxSteps)
                             allCachedOk = false
                             break
                         }
@@ -309,13 +311,16 @@ class AgentLoopController(
                 }
             }
 
-            for (step in startStep..maxSteps) {
+            var step = startStep - 1
+            while (isUnlimited || step < maxSteps) {
+                step += 1
                 waitIfPaused()
                 if (resetRepeatTracker) {
                     resetRepeatTracker = false
                     lastExecutedAction = null
                     lastExecutedOutcome = ""
                     consecutiveRepeats = 0
+                    consecutiveNoProgress = 0
                     recoveryHint = null
                     requestedVisualNextStep = false
                 }
@@ -331,12 +336,32 @@ class AgentLoopController(
 
                 val (screenW, screenH) = service.getScreenSize()
                 val (fgPkg, nodes) = service.captureScreenState()
+                val keyboardBounds = service.getKeyboardBounds()
                 val canvasBounds = UiTreeExtractor.inferCanvasBounds(nodes, screenW, screenH)
                 val fingerprint = buildScreenFingerprint(fgPkg, nodes)
                 val screenChanged = previousFingerprint?.let { it != fingerprint }
                 previousFingerprint = fingerprint
 
-                if (screenChanged == false && lastExecutedAction != null && recoveryHint == null) {
+                if (screenChanged == true) {
+                    consecutiveNoProgress = 0
+                } else if (screenChanged == false && lastExecutedAction != null && isScreenChangingAction(lastExecutedAction)) {
+                    consecutiveNoProgress += 1
+                    if (consecutiveNoProgress >= 6) {
+                        finishWithError(
+                            "Stopped: screen did not change for $consecutiveNoProgress steps in a row. Check the screen or guide me.",
+                            step,
+                            maxSteps
+                        )
+                        return
+                    }
+                    if (recoveryHint == null) {
+                        recoveryHint = if (consecutiveNoProgress >= 3) {
+                            "Screen unchanged for $consecutiveNoProgress steps after ${lastExecutedAction.actionName}. Try scrolling, Back, another control, ask_user, or done if finished."
+                        } else {
+                            "Screen did not change after ${lastExecutedAction.actionName}. Check the UI tree/image for other controls, search, tabs, scroll directions, or Back."
+                        }
+                    }
+                } else if (screenChanged == false && lastExecutedAction != null && recoveryHint == null) {
                     if (lastExecutedAction is AgentAction.Tap || lastExecutedAction is AgentAction.TapText || lastExecutedAction is AgentAction.Scroll) {
                         recoveryHint = "Screen did not change after ${lastExecutedAction.actionName}. Check the UI tree/image for other controls, search, tabs, scroll directions, or Back."
                     }
@@ -433,7 +458,8 @@ class AgentLoopController(
                     enableRagMemory = true,
                     enableUiDelta = true,
                     taskInstructions = taskInstructions.toList(),
-                    taskPlan = _taskPlan.value
+                    taskPlan = _taskPlan.value,
+                    keyboardTopPx = keyboardBounds?.top
                 )
                 previousPackage = fgPkg
                 previousNodes = nodes
@@ -519,6 +545,7 @@ class AgentLoopController(
                         usedAskOrBargeIn = true
                         lastExecutedAction = null
                         consecutiveRepeats = 0
+                        consecutiveNoProgress = 0
                         appendLog(step, "QUESTION", action.question, StepStatus.AWAITING_CONFIRM, latency)
                         setPhase(AgentPhase.AwaitingAnswer(action.question, step), step, maxSteps)
                         val deferred = CompletableDeferred<String>()
@@ -546,6 +573,7 @@ class AgentLoopController(
                         usedAskOrBargeIn = true
                         lastExecutedAction = null
                         consecutiveRepeats = 0
+                        consecutiveNoProgress = 0
                         appendLog(step, "CONFIRM", action.reason, StepStatus.AWAITING_CONFIRM, latency)
                         setPhase(AgentPhase.AwaitingConfirm(action.reason, step), step, maxSteps)
                         val deferred = CompletableDeferred<Boolean>()
@@ -618,8 +646,10 @@ class AgentLoopController(
                 }
             }
 
-            val msg = "Reached limit of $maxSteps steps before finishing. Raise Max Steps in Settings or give a follow-up."
-            finishWithError(msg, maxSteps, maxSteps)
+            if (!isUnlimited) {
+                val msg = "Reached limit of $maxSteps steps before finishing. Turn on Unlimited Steps in Settings or give a follow-up."
+                finishWithError(msg, maxSteps, maxSteps)
+            }
         } catch (_: CancellationException) {
         } catch (e: Exception) {
             finishWithError(e.message ?: "Unexpected agent error.", _currentStep.value, maxSteps)
@@ -635,6 +665,29 @@ class AgentLoopController(
         list.add(clean)
         if (list.size > 12) {
             list.removeAt(0)
+        }
+    }
+
+    private fun isScreenChangingAction(action: AgentAction): Boolean {
+        return when (action) {
+            is AgentAction.SearchWeb,
+            is AgentAction.ReadUrl,
+            is AgentAction.Wait,
+            is AgentAction.TakeScreenshot,
+            is AgentAction.RememberFact,
+            is AgentAction.ForgetFact,
+            is AgentAction.SetClipboard,
+            is AgentAction.CopySelection,
+            is AgentAction.Annotate,
+            is AgentAction.ReadNotifications,
+            is AgentAction.DismissNotification,
+            is AgentAction.AdjustVolume,
+            is AgentAction.SetBrightness,
+            is AgentAction.SetDnd,
+            is AgentAction.ToggleTorch,
+            is AgentAction.ToggleSpeaker,
+            is AgentAction.MediaControl -> false
+            else -> true
         }
     }
 
@@ -829,16 +882,43 @@ class AgentLoopController(
                 if (service.longPress(action.x, action.y)) "ok" else "Failed long press"
             }
             is AgentAction.Swipe -> {
-                overlayManager.showVisual(
-                    OverlayVisual.SwipeTrail(
-                        id = idSeq.getAndIncrement(),
-                        x1 = action.x1.toFloat(),
-                        y1 = action.y1.toFloat(),
-                        x2 = action.x2.toFloat(),
-                        y2 = action.y2.toFloat()
+                val safeSwipe = service.resolveKeyboardSafeSwipe(action.x1, action.y1, action.x2, action.y2)
+                if (safeSwipe == null) {
+                    val dy = action.y2 - action.y1
+                    val dx = action.x2 - action.x1
+                    val fallbackDir = if (kotlin.math.abs(dy) >= kotlin.math.abs(dx)) {
+                        if (dy < 0) com.example.model.ScrollDirection.DOWN else com.example.model.ScrollDirection.UP
+                    } else {
+                        if (dx < 0) com.example.model.ScrollDirection.RIGHT else com.example.model.ScrollDirection.LEFT
+                    }
+                    if (service.performAccessibilityScroll(fallbackDir)) {
+                        "scrolled ${fallbackDir.wireName} (avoided keyboard)"
+                    } else {
+                        "Failed: keyboard covers swipe area — press back to hide keyboard or use scroll"
+                    }
+                } else {
+                    overlayManager.showVisual(
+                        OverlayVisual.SwipeTrail(
+                            id = idSeq.getAndIncrement(),
+                            x1 = safeSwipe.x1.toFloat(),
+                            y1 = safeSwipe.y1.toFloat(),
+                            x2 = safeSwipe.x2.toFloat(),
+                            y2 = safeSwipe.y2.toFloat()
+                        )
                     )
-                )
-                if (service.swipe(action.x1, action.y1, action.x2, action.y2)) "ok" else "Failed swipe"
+                    val ok = service.swipe(
+                        safeSwipe.x1,
+                        safeSwipe.y1,
+                        safeSwipe.x2,
+                        safeSwipe.y2,
+                        skipKeyboardGuard = true
+                    )
+                    when {
+                        !ok -> "Failed swipe"
+                        safeSwipe.adjustedForKeyboard -> "ok (shifted above keyboard)"
+                        else -> "ok"
+                    }
+                }
             }
             is AgentAction.Drag -> {
                 overlayManager.showVisual(

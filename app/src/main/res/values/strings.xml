@@ -57,6 +57,8 @@
     <string name="settings_perception_desc">UI Tree grabs screenshots only on demand; Live Frame streams Screen Cast every step.</string>
     <string name="settings_perception_tree">Fast UI Tree</string>
     <string name="settings_perception_frame">Live Frame</string>
+    <string name="settings_steps_unlimited">Unlimited</string>
+    <string name="settings_unlimited_steps_desc">Runs until finished or stopped, with stuck protection.</string>
     <string name="settings_max_steps">Max Steps Limit</string>
     <string name="settings_hands_free_title">Continuous Mic</string>
     <string name="settings_hands_free_desc">Keeps voice listening active automatically.</string>

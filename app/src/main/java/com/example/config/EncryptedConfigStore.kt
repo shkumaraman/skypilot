@@ -36,8 +36,9 @@ class EncryptedConfigStore(context: Context) {
         val perceptionName = prefs.getString(KEY_PERCEPTION_MODE, PerceptionMode.UI_TREE.name)
         val perception = PerceptionMode.entries.firstOrNull { it.name == perceptionName }
             ?: PerceptionMode.UI_TREE
-        val maxSteps = prefs.getInt(KEY_MAX_STEPS, AgentConfig.DEFAULT_MAX_STEPS)
-            .coerceIn(AgentConfig.MIN_MAX_STEPS, AgentConfig.MAX_MAX_STEPS)
+        val maxSteps = AgentConfig.normalizeMaxSteps(
+            prefs.getInt(KEY_MAX_STEPS_V2, AgentConfig.DEFAULT_MAX_STEPS)
+        )
         val decryptedKey = decrypt(prefs.getString(KEY_API_KEY_ENC, null)).orEmpty()
         val handsFreeMic = prefs.getBoolean(KEY_HANDS_FREE_MIC_V2, true)
         val storedBaseUrl = prefs.getString(KEY_BASE_URL, "https://api.openai.com/v1").orEmpty()
@@ -104,8 +105,8 @@ class EncryptedConfigStore(context: Context) {
             .putString(KEY_MODEL_NAME, config.modelName.trim())
             .putString(KEY_PERCEPTION_MODE, config.perceptionMode.name)
             .putInt(
-                KEY_MAX_STEPS,
-                config.maxSteps.coerceIn(AgentConfig.MIN_MAX_STEPS, AgentConfig.MAX_MAX_STEPS)
+                KEY_MAX_STEPS_V2,
+                AgentConfig.normalizeMaxSteps(config.maxSteps)
             )
             .putBoolean(KEY_HANDS_FREE_MIC_V2, config.handsFreeMic)
             .putBoolean(KEY_VERIFIED, config.isVerified)
@@ -240,7 +241,7 @@ class EncryptedConfigStore(context: Context) {
         private const val KEY_API_KEY_ENC = "api_key_enc"
         private const val KEY_MODEL_NAME = "model_name"
         private const val KEY_PERCEPTION_MODE = "perception_mode"
-        private const val KEY_MAX_STEPS = "max_steps"
+        private const val KEY_MAX_STEPS_V2 = "max_steps_v2"
         private const val KEY_HANDS_FREE_MIC_V2 = "hands_free_mic_v2"
         private const val KEY_VERIFIED = "verified"
         private const val KEY_VERIFIED_SIG = "verified_sig"

@@ -27,6 +27,7 @@ import android.view.KeyEvent
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import com.example.device.ContactsAndCallHelper
 import com.example.device.DeviceControlHelper
 import com.example.model.ScreenNode
@@ -125,6 +126,55 @@ class SkyPilotAccessibilityService : AccessibilityService() {
         }
     }
 
+    fun getKeyboardBounds(): ScreenBounds? {
+        val (screenW, screenH) = getScreenSize()
+        val activeWindows = try {
+            windows
+        } catch (_: Exception) {
+            return null
+        } ?: return null
+
+        val rect = Rect()
+        var bestIme: ScreenBounds? = null
+        try {
+            for (win in activeWindows) {
+                if (win.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
+                    win.getBoundsInScreen(rect)
+                    val candidate = ScreenBounds(rect.left, rect.top, rect.right, rect.bottom)
+                    if (KeyboardSafeGestureHelper.isActiveKeyboardBounds(candidate, screenW, screenH)) {
+                        if (bestIme == null || candidate.height > bestIme.height) {
+                            bestIme = candidate
+                        }
+                    }
+                }
+            }
+        } finally {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                for (win in activeWindows) {
+                    try {
+                        @Suppress("DEPRECATION")
+                        win.recycle()
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        }
+        return bestIme
+    }
+
+    fun resolveKeyboardSafeSwipe(x1: Int, y1: Int, x2: Int, y2: Int): SwipeCoords? {
+        val (w, h) = getScreenSize()
+        return KeyboardSafeGestureHelper.adjustSwipeForKeyboard(
+            x1 = x1,
+            y1 = y1,
+            x2 = x2,
+            y2 = y2,
+            screenWidth = w,
+            screenHeight = h,
+            keyboard = getKeyboardBounds()
+        )
+    }
+
     fun extractUiTree(): List<ScreenNode> {
         return captureScreenState().second
     }
@@ -175,10 +225,22 @@ class SkyPilotAccessibilityService : AccessibilityService() {
         return dispatchGestureAsync(GestureDescription.Builder().addStroke(stroke).build())
     }
 
-    suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long = 320L): Boolean {
+    suspend fun swipe(
+        x1: Int,
+        y1: Int,
+        x2: Int,
+        y2: Int,
+        durationMs: Long = 320L,
+        skipKeyboardGuard: Boolean = false
+    ): Boolean {
+        val safeCoords = if (skipKeyboardGuard) {
+            SwipeCoords(x1, y1, x2, y2)
+        } else {
+            resolveKeyboardSafeSwipe(x1, y1, x2, y2) ?: return false
+        }
         val path = Path().apply {
-            moveTo(x1.toFloat(), y1.toFloat())
-            lineTo(x2.toFloat(), y2.toFloat())
+            moveTo(safeCoords.x1.toFloat(), safeCoords.y1.toFloat())
+            lineTo(safeCoords.x2.toFloat(), safeCoords.y2.toFloat())
         }
         val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceIn(120L, 1200L))
         return dispatchGestureAsync(GestureDescription.Builder().addStroke(stroke).build())
@@ -286,11 +348,60 @@ class SkyPilotAccessibilityService : AccessibilityService() {
 
     suspend fun scroll(direction: ScrollDirection): Boolean {
         val (w, h) = getScreenSize()
-        return when (direction) {
-            ScrollDirection.DOWN -> swipe(w / 2, (h * 0.74f).toInt(), w / 2, (h * 0.28f).toInt(), 360L)
-            ScrollDirection.UP -> swipe(w / 2, (h * 0.28f).toInt(), w / 2, (h * 0.74f).toInt(), 360L)
-            ScrollDirection.RIGHT -> swipe((w * 0.80f).toInt(), h / 2, (w * 0.20f).toInt(), h / 2, 320L)
-            ScrollDirection.LEFT -> swipe((w * 0.20f).toInt(), h / 2, (w * 0.80f).toInt(), h / 2, 320L)
+        val keyboard = getKeyboardBounds()
+        val swipeCoords = KeyboardSafeGestureHelper.computeScrollSwipe(direction, w, h, keyboard)
+        if (swipeCoords != null) {
+            val durationMs = if (direction == ScrollDirection.DOWN || direction == ScrollDirection.UP) 360L else 320L
+            return swipe(
+                x1 = swipeCoords.x1,
+                y1 = swipeCoords.y1,
+                x2 = swipeCoords.x2,
+                y2 = swipeCoords.y2,
+                durationMs = durationMs,
+                skipKeyboardGuard = true
+            )
+        }
+        return performAccessibilityScroll(direction)
+    }
+
+    fun performAccessibilityScroll(direction: ScrollDirection): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val actionId = when (direction) {
+            ScrollDirection.DOWN, ScrollDirection.RIGHT -> AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+            ScrollDirection.UP, ScrollDirection.LEFT -> AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        }
+        return try {
+            val candidates = mutableListOf<AccessibilityNodeInfo>()
+            val rect = Rect()
+            fun collectScrollable(node: AccessibilityNodeInfo?, depth: Int) {
+                if (node == null || depth > 24 || candidates.size >= 16) return
+                if (!node.isVisibleToUser) return
+                if (node.isScrollable) {
+                    candidates.add(node)
+                }
+                for (i in 0 until node.childCount) {
+                    val child = node.getChild(i) ?: continue
+                    collectScrollable(child, depth + 1)
+                    if (candidates.none { it === child } && child !== root) {
+                        child.safeRecycle()
+                    }
+                }
+            }
+            collectScrollable(root, 0)
+            val ordered = candidates.sortedByDescending { n ->
+                n.getBoundsInScreen(rect)
+                rect.width().toLong() * rect.height().toLong()
+            }
+            var scrolled = false
+            for (target in ordered) {
+                if (!scrolled && target.performAction(actionId)) {
+                    scrolled = true
+                }
+                if (target !== root) target.safeRecycle()
+            }
+            scrolled
+        } finally {
+            root.safeRecycle()
         }
     }
 

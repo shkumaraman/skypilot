@@ -196,9 +196,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateMaxSteps(steps: Int) {
-        val clamped = steps.coerceIn(AgentConfig.MIN_MAX_STEPS, AgentConfig.MAX_MAX_STEPS)
-        _draftConfig.update { it.copy(maxSteps = clamped) }
-        val updated = app.configState.value.copy(maxSteps = clamped)
+        val normalized = AgentConfig.normalizeMaxSteps(steps)
+        _draftConfig.update { it.copy(maxSteps = normalized) }
+        val updated = app.configState.value.copy(maxSteps = normalized)
         app.updateStoredConfig(updated)
     }
 

@@ -33,7 +33,7 @@ enum class VoiceLanguageMode(
     val languageTag: String
 ) {
     AUTO("Auto (Device)", ""),
-    ENGLISH("English (India) / Hinglish", "en-IN"),
+    ENGLISH("English (India)", "en-IN"),
     HINDI("Hindi — हिन्दी", "hi-IN"),
     ASSAMESE("Assamese — অসমীয়া", "as-IN"),
     BENGALI("Bengali — বাংলা", "bn-IN"),
@@ -151,6 +151,8 @@ data class AgentConfig(
         return "${providerFormat.name}|${baseUrl.trim().trimEnd('/')}|${modelName.trim()}|$digest"
     }
 
+    val isUnlimitedSteps: Boolean get() = maxSteps <= 0
+
     fun isReadyToRun(): Boolean {
         return isVerified &&
             baseUrl.isNotBlank() &&
@@ -159,9 +161,15 @@ data class AgentConfig(
     }
 
     companion object {
-        const val DEFAULT_MAX_STEPS = 25
+        const val UNLIMITED_MAX_STEPS = 0
+        const val DEFAULT_MAX_STEPS = UNLIMITED_MAX_STEPS
+        const val DEFAULT_MANUAL_MAX_STEPS = 25
         const val MIN_MAX_STEPS = 5
         const val MAX_MAX_STEPS = 60
+
+        fun normalizeMaxSteps(steps: Int): Int {
+            return if (steps <= 0) UNLIMITED_MAX_STEPS else steps.coerceIn(MIN_MAX_STEPS, MAX_MAX_STEPS)
+        }
     }
 }
 
