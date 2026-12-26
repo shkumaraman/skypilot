@@ -21,6 +21,7 @@ import com.example.network.ByokAiClient
 import com.example.network.ParseResult
 import com.example.network.PromptBuilder
 import com.example.network.PromptRagEngine
+import com.example.network.WebSearchClient
 import com.example.notifications.SkyPilotNotificationListenerService
 import com.example.overlay.OverlayManager
 import kotlinx.coroutines.CancellationException
@@ -44,7 +45,8 @@ class AgentLoopController(
     private val configProvider: () -> AgentConfig,
     private val onRememberFact: (String) -> Boolean = { false },
     private val onForgetFact: (String) -> Int = { 0 },
-    private val skillCache: AppSkillCache? = null
+    private val skillCache: AppSkillCache? = null,
+    private val webSearchClient: WebSearchClient = WebSearchClient()
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val idSeq = AtomicLong(1L)
@@ -83,7 +85,7 @@ class AgentLoopController(
         if (trimmed.isEmpty()) return
         val config = configProvider()
         if (!config.isReadyToRun()) {
-            setPhase(AgentPhase.Error("Verify your API endpoint in Settings first."), 0, config.maxSteps)
+            setPhase(AgentPhase.Error("Verify your API endpoint in the API tab first."), 0, config.maxSteps)
             return
         }
         if (SkyPilotAccessibilityService.instance == null) {
@@ -188,6 +190,10 @@ class AgentLoopController(
         _logs.value = emptyList()
     }
 
+    fun reportError(message: String) {
+        finishWithError(message, _currentStep.value, configProvider().maxSteps)
+    }
+
     private fun stopInternal(resetPhase: Boolean, hideOrb: Boolean) {
         inFlightAiDeferred?.cancel()
         inFlightAiDeferred = null
@@ -231,9 +237,14 @@ class AgentLoopController(
         val executedActions = mutableListOf<AgentAction>()
         ScreenCaptureService.setAgentActive(true)
         try {
-            val cachedSkill = if (pendingBargeIn == null) skillCache?.findExactReplayableSkill(currentGoal) else null
+            val initService = SkyPilotAccessibilityService.instance
+            val initialPkg = initService?.captureScreenState()?.first.orEmpty()
+            val cachedSkill = if (pendingBargeIn == null) {
+                skillCache?.findExactReplayableSkill(currentGoal, initialPkg)
+            } else {
+                null
+            }
             if (cachedSkill != null) {
-                val initService = SkyPilotAccessibilityService.instance
                 if (initService != null) {
                     val (w0, h0) = initService.getScreenSize()
                     var allCachedOk = true
@@ -470,7 +481,10 @@ class AgentLoopController(
 
                 when (action) {
                     is AgentAction.Done -> {
-                        if (!usedAskOrBargeIn && executedActions.isNotEmpty() && !lastExecutedOutcome.startsWith("Failed")) {
+                        if (!usedAskOrBargeIn && executedActions.isNotEmpty() &&
+                            !lastExecutedOutcome.startsWith("Failed") &&
+                            !isBlockedOrCancelledOutcome(lastExecutedOutcome)
+                        ) {
                             skillCache?.recordSuccessfulFlow(
                                 goal = currentGoal,
                                 targetPackage = fgPkg,
@@ -550,14 +564,20 @@ class AgentLoopController(
                         }
                         lastExecutedAction = action
                         lastExecutedOutcome = outcome
-                        if (!outcome.startsWith("Failed")) {
+                        val isError = outcome.startsWith("Failed")
+                        val isBlockedOrCancelled = isBlockedOrCancelledOutcome(outcome)
+                        if (!isError && !isBlockedOrCancelled) {
                             executedActions.add(action)
                         }
                         if (action is AgentAction.TakeScreenshot) {
                             requestedVisualNextStep = true
                             ScreenCaptureService.requestFreshFrame()
                         }
-                        val status = if (outcome.startsWith("Failed")) StepStatus.ERROR else StepStatus.OK
+                        val status = when {
+                            isError -> StepStatus.ERROR
+                            isBlockedOrCancelled -> StepStatus.SKIPPED
+                            else -> StepStatus.OK
+                        }
                         val detail = action.reason.ifBlank { action.compactSignature() }
                         appendLog(step, action.actionName.uppercase(), "$detail · $outcome", status, latency)
                         recordHistory(step, action.compactSignature(), outcome, action.reason)
@@ -582,6 +602,10 @@ class AgentLoopController(
         } finally {
             ScreenCaptureService.setAgentActive(false)
         }
+    }
+
+    private fun isBlockedOrCancelledOutcome(outcome: String): Boolean {
+        return outcome.startsWith("Cancelled") || outcome.startsWith("Multiple contacts matched")
     }
 
     private fun buildScreenFingerprint(pkg: String, nodes: List<com.example.model.ScreenNode>): String {
@@ -636,6 +660,8 @@ class AgentLoopController(
             is AgentAction.ToggleSpeaker,
             is AgentAction.ReadNotifications,
             is AgentAction.ReplyNotification,
+            is AgentAction.SearchWeb,
+            is AgentAction.ReadUrl,
             is AgentAction.DismissNotification,
             is AgentAction.SetAlarm,
             is AgentAction.SetTimer,
@@ -901,6 +927,29 @@ class AgentLoopController(
             is AgentAction.AdjustVolume -> if (service.adjustVolume(action.direction)) "volume ${action.direction}" else "Failed volume"
             is AgentAction.OpenUrl -> if (service.openUrl(action.url)) "opened url" else "Failed open url"
             is AgentAction.WebSearch -> if (service.webSearch(action.query)) "searching web" else "Failed web search"
+            is AgentAction.SearchWeb -> {
+                if (!configProvider().webSearchEnabled) {
+                    "Failed: Web search is disabled in Preferences."
+                } else {
+                    webSearchClient.search(action.query).fold(
+                        onSuccess = { results -> WebSearchClient.formatResultsForAgent(action.query, results) },
+                        onFailure = { err -> "Failed web search: ${err.message ?: "unavailable"}" }
+                    )
+                }
+            }
+            is AgentAction.ReadUrl -> {
+                if (!configProvider().webSearchEnabled) {
+                    "Failed: Web search is disabled in Preferences."
+                } else {
+                    webSearchClient.readUrl(action.url).fold(
+                        onSuccess = { text ->
+                            if (text.isBlank()) "Page loaded but contained no readable text."
+                            else "Page text (${action.url}): $text"
+                        },
+                        onFailure = { err -> "Failed read_url: ${err.message ?: "unavailable"}" }
+                    )
+                }
+            }
             is AgentAction.OpenSettings -> if (service.openSettings(action.section)) "opened ${action.section} settings" else "Failed settings"
             is AgentAction.Wait -> {
                 interruptibleDelay(action.ms)

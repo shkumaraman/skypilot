@@ -65,13 +65,6 @@ class ScreenCaptureService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stopCaptureInternal(fromCallback = false)
-            stopForegroundCompat()
-            stopSelf()
-            return START_NOT_STICKY
-        }
-
         val notification = buildNotification()
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -328,7 +321,6 @@ class ScreenCaptureService : Service() {
         private const val NOTIFICATION_ID = 4102
         private const val EXTRA_RESULT_CODE = "result_code"
         private const val EXTRA_RESULT_DATA = "result_data"
-        private const val ACTION_STOP = "com.ska.skypilot.capture.STOP"
         private const val MAX_FRAME_EDGE = 720
         private const val JPEG_QUALITY = 78
         private const val THROTTLE_MS = 1000L

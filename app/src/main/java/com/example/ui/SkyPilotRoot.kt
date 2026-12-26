@@ -11,56 +11,86 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.BuildConfig
 import com.example.R
 import com.example.model.AgentPhase
 import com.example.model.AppTab
+import com.example.model.DrawerDestination
+import com.example.ui.components.WebSearchBottomSheet
 import com.example.ui.screens.ApiScreen
+import com.example.ui.screens.AppSettingsScreen
 import com.example.ui.screens.ConsoleScreen
+import com.example.ui.screens.HelpFeedbackScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SetupScreen
-import com.example.ui.theme.BrandBlue
-import com.example.ui.theme.BrandBlueSoft
+import kotlinx.coroutines.launch
 
 private data class NavDestination(
     val tab: AppTab,
@@ -74,12 +104,17 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
     val context = LocalContext.current
     val activity = context as? Activity
     val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
 
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
+    val activeDrawerPage by viewModel.activeDrawerPage.collectAsStateWithLifecycle()
     val savedConfig by viewModel.savedConfig.collectAsStateWithLifecycle()
     val draftConfig by viewModel.draftConfig.collectAsStateWithLifecycle()
     val testState by viewModel.testState.collectAsStateWithLifecycle()
+    val webSearchState by viewModel.webSearchState.collectAsStateWithLifecycle()
     val permissions by viewModel.permissions.collectAsStateWithLifecycle()
+    var showWebSearchSheet by remember { mutableStateOf(false) }
     val phase by viewModel.phase.collectAsStateWithLifecycle()
     val activeGoal by viewModel.activeGoal.collectAsStateWithLifecycle()
     val currentStep by viewModel.currentStep.collectAsStateWithLifecycle()
@@ -108,8 +143,12 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    BackHandler(enabled = selectedTab != AppTab.CONSOLE) {
-        viewModel.selectTab(AppTab.CONSOLE)
+    BackHandler(enabled = drawerState.isOpen || activeDrawerPage != null || selectedTab != AppTab.CONSOLE) {
+        when {
+            drawerState.isOpen -> scope.launch { drawerState.close() }
+            activeDrawerPage != null -> viewModel.closeDrawerPage()
+            else -> viewModel.selectTab(AppTab.CONSOLE)
+        }
     }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
@@ -166,201 +205,317 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
     val destinations = listOf(
         NavDestination(AppTab.CONSOLE, R.string.tab_console, Icons.Filled.Home, Icons.Outlined.Home),
         NavDestination(AppTab.API, R.string.tab_api, Icons.Filled.Key, Icons.Outlined.Key),
-        NavDestination(AppTab.SETTINGS, R.string.tab_settings, Icons.Filled.Settings, Icons.Outlined.Settings),
+        NavDestination(AppTab.SETTINGS, R.string.tab_settings, Icons.Filled.Tune, Icons.Outlined.Tune),
         NavDestination(AppTab.SETUP, R.string.tab_setup, Icons.Filled.Checklist, Icons.Outlined.Checklist)
     )
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useRail = maxWidth >= 600.dp
+    val openDrawer: () -> Unit = {
+        scope.launch { drawerState.open() }
+    }
 
-        Scaffold(
-            modifier = Modifier.fillMaxSize(),
-            containerColor = MaterialTheme.colorScheme.background,
-            contentWindowInsets = WindowInsets.safeDrawing,
-            bottomBar = {
-                if (!useRail) {
-                    NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 2.dp,
-                        windowInsets = WindowInsets.navigationBars
-                    ) {
-                        destinations.forEach { dest ->
-                            val selected = dest.tab == selectedTab
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { viewModel.selectTab(dest.tab) },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) dest.activeIcon else dest.inactiveIcon,
-                                        contentDescription = stringResource(dest.labelRes)
-                                    )
-                                },
-                                label = { Text(text = stringResource(dest.labelRes)) },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = BrandBlue,
-                                    selectedTextColor = BrandBlue,
-                                    indicatorColor = BrandBlueSoft,
-                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                ),
-                                modifier = Modifier.testTag("nav_${dest.tab.name.lowercase()}")
-                            )
-                        }
-                    }
-                }
-            }
-        ) { innerPadding ->
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        gesturesEnabled = activeDrawerPage == null,
+        drawerContent = {
+            ModalDrawerSheet(
+                modifier = Modifier.widthIn(max = 320.dp)
             ) {
-                if (useRail) {
-                    NavigationRail(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh
                     ) {
-                        destinations.forEach { dest ->
-                            val selected = dest.tab == selectedTab
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = { viewModel.selectTab(dest.tab) },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) dest.activeIcon else dest.inactiveIcon,
-                                        contentDescription = stringResource(dest.labelRes)
-                                    )
-                                },
-                                label = { Text(text = stringResource(dest.labelRes)) },
-                                colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = BrandBlue,
-                                    selectedTextColor = BrandBlue,
-                                    indicatorColor = BrandBlueSoft,
-                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                ),
-                                modifier = Modifier.testTag("rail_${dest.tab.name.lowercase()}")
-                            )
-                        }
+                        Image(
+                            painter = painterResource(R.drawable.skypilot_logo),
+                            contentDescription = stringResource(R.string.app_name),
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .padding(7.dp)
+                                .size(30.dp)
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = stringResource(R.string.app_name),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "v${BuildConfig.VERSION_NAME}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
 
-                Box(modifier = Modifier.weight(1f)) {
-                    when (selectedTab) {
-                        AppTab.CONSOLE -> ConsoleScreen(
-                            config = savedConfig,
-                            permissions = permissions,
-                            phase = phase,
-                            activeGoal = activeGoal,
-                            currentStep = currentStep,
-                            commandInput = commandInput,
-                            logs = logs,
-                            isOrbVisible = isOrbVisible,
-                            isListening = isListening,
-                            isMicReady = isMicReady,
-                            isSpeakingTts = isSpeakingTts,
-                            micLevel = micLevel,
-                            partialSpeech = partialSpeech,
-                            speechError = speechError,
-                            onCommandChange = viewModel::updateCommandInput,
-                            onQuickPrompt = viewModel::applyQuickPrompt,
-                            onStartOrSubmit = {
-                                if (phase is AgentPhase.AwaitingAnswer) {
-                                    viewModel.resolveAnswer(commandInput)
-                                } else if (commandInput.isNotBlank()) {
-                                    viewModel.submitCommandOrLaunchOrb {}
-                                } else if (!permissions.overlayEnabled) {
-                                    viewModel.selectTab(AppTab.SETUP)
-                                } else if (!permissions.micGranted) {
-                                    micForOrbLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                } else {
-                                    viewModel.launchFloatingOrbOnly {
-                                        activity?.moveTaskToBack(true)
-                                    }
-                                }
-                            },
-                            onToggleScreenCast = {
-                                if (permissions.mediaProjectionReady) {
-                                    viewModel.stopMediaProjection()
-                                } else {
-                                    val manager = context.getSystemService(MediaProjectionManager::class.java)
-                                    projectionLauncher.launch(manager.createScreenCaptureIntent())
-                                }
-                            },
-                            onMicClick = {
-                                if (permissions.micGranted) {
-                                    viewModel.toggleMic()
-                                } else {
-                                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                }
-                            },
-                            onClearSpeechError = viewModel::clearSpeechError,
-                            onTogglePause = viewModel::togglePause,
-                            onStop = viewModel::stopAgent,
-                            onConfirmApprove = { viewModel.resolveConfirm(true) },
-                            onConfirmCancel = { viewModel.resolveConfirm(false) },
-                            onClearLogs = viewModel::clearLogs,
-                            onOpenApi = { viewModel.selectTab(AppTab.API) },
-                            onOpenSetup = { viewModel.selectTab(AppTab.SETUP) },
-                            onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) }
-                        )
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+                Spacer(modifier = Modifier.height(12.dp))
 
-                        AppTab.API -> ApiScreen(
-                            config = draftConfig,
-                            testState = testState,
-                            onApplyPreset = viewModel::applyPreset,
-                            onFormatChange = viewModel::updateProviderFormat,
-                            onBaseUrlChange = viewModel::updateBaseUrl,
-                            onApiKeyChange = viewModel::updateApiKey,
-                            onModelNameChange = viewModel::updateModelName,
-                            onTestAndSave = viewModel::testAndSaveConfig
+                NavigationDrawerItem(
+                    label = { Text(text = stringResource(R.string.drawer_settings)) },
+                    icon = {
+                        Icon(
+                            imageVector = if (activeDrawerPage == DrawerDestination.APP_SETTINGS) {
+                                Icons.Filled.Settings
+                            } else {
+                                Icons.Outlined.Settings
+                            },
+                            contentDescription = null
                         )
+                    },
+                    selected = activeDrawerPage == DrawerDestination.APP_SETTINGS,
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        viewModel.openDrawerPage(DrawerDestination.APP_SETTINGS)
+                    },
+                    modifier = Modifier
+                        .padding(NavigationDrawerItemDefaults.ItemPadding)
+                        .testTag("drawer_settings")
+                )
 
-                        AppTab.SETTINGS -> SettingsScreen(
-                            config = draftConfig,
-                            onPerceptionModeChange = viewModel::updatePerceptionMode,
-                            onMaxStepsChange = viewModel::updateMaxSteps,
-                            onHandsFreeMicChange = viewModel::updateHandsFreeMic,
-                            onSpokenRepliesChange = viewModel::updateSpokenRepliesEnabled,
-                            onFastThinkingChange = viewModel::updateFastThinkingEnabled,
-                            onVoiceLanguageChange = viewModel::updateVoiceLanguage,
-                            voiceModelState = voiceModelState,
-                            onDownloadVoiceModel = viewModel::downloadVoiceModel,
-                            onCancelVoiceModelDownload = viewModel::cancelVoiceModelDownload,
-                            onDeleteVoiceModel = viewModel::deleteVoiceModel,
-                            onCustomInstructionsChange = viewModel::updateCustomInstructions,
-                            onRemoveMemoryFactAt = viewModel::removeMemoryFactAt,
-                            onClearMemoryFacts = viewModel::clearMemoryFacts
-                        )
+                Spacer(modifier = Modifier.height(4.dp))
 
-                        AppTab.SETUP -> SetupScreen(
-                            permissions = permissions,
-                            onOpenAccessibilitySettings = { openAccessibilitySettings(context) },
-                            onOpenOverlaySettings = { openOverlaySettings(context) },
-                            onPreviewOverlay = viewModel::previewOverlay,
-                            onRequestMicPermission = {
-                                micOnlyLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                NavigationDrawerItem(
+                    label = { Text(text = stringResource(R.string.drawer_help_feedback)) },
+                    icon = {
+                        Icon(
+                            imageVector = if (activeDrawerPage == DrawerDestination.HELP_FEEDBACK) {
+                                Icons.AutoMirrored.Filled.HelpOutline
+                            } else {
+                                Icons.AutoMirrored.Outlined.HelpOutline
                             },
-                            onRequestNotificationsPermission = {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                    notificationsLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                }
-                            },
-                            onRequestContactsPermission = {
-                                contactsLauncher.launch(Manifest.permission.READ_CONTACTS)
-                            },
-                            onRequestCallPhonePermission = {
-                                callPhoneLauncher.launch(Manifest.permission.CALL_PHONE)
-                            },
-                            onOpenNotificationListenerSettings = { openNotificationListenerSettings(context) },
-                            onOpenWriteSettings = { openWriteSettings(context) },
-                            onOpenDndPolicySettings = { openDndPolicySettings(context) },
-                            onOpenAppInfo = { openAppInfo(context) }
+                            contentDescription = null
                         )
+                    },
+                    selected = activeDrawerPage == DrawerDestination.HELP_FEEDBACK,
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        viewModel.openDrawerPage(DrawerDestination.HELP_FEEDBACK)
+                    },
+                    modifier = Modifier
+                        .padding(NavigationDrawerItemDefaults.ItemPadding)
+                        .testTag("drawer_help_feedback")
+                )
+            }
+        }
+    ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useRail = maxWidth >= 600.dp
+            val showPrimaryNav = activeDrawerPage == null
+
+            Scaffold(
+                modifier = Modifier.fillMaxSize(),
+                containerColor = MaterialTheme.colorScheme.background,
+                contentWindowInsets = WindowInsets.safeDrawing,
+                bottomBar = {
+                    if (showPrimaryNav && !useRail) {
+                        NavigationBar(
+                            windowInsets = WindowInsets.navigationBars
+                        ) {
+                            destinations.forEach { dest ->
+                                val selected = dest.tab == selectedTab
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { viewModel.selectTab(dest.tab) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) dest.activeIcon else dest.inactiveIcon,
+                                            contentDescription = stringResource(dest.labelRes)
+                                        )
+                                    },
+                                    label = { Text(text = stringResource(dest.labelRes)) },
+                                    modifier = Modifier.testTag("nav_${dest.tab.name.lowercase()}")
+                                )
+                            }
+                        }
+                    }
+                }
+            ) { innerPadding ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    if (showPrimaryNav && useRail) {
+                        NavigationRail(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
+                        ) {
+                            destinations.forEach { dest ->
+                                val selected = dest.tab == selectedTab
+                                NavigationRailItem(
+                                    selected = selected,
+                                    onClick = { viewModel.selectTab(dest.tab) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) dest.activeIcon else dest.inactiveIcon,
+                                            contentDescription = stringResource(dest.labelRes)
+                                        )
+                                    },
+                                    label = { Text(text = stringResource(dest.labelRes)) },
+                                    modifier = Modifier.testTag("rail_${dest.tab.name.lowercase()}")
+                                )
+                            }
+                        }
+                    }
+
+                    Box(modifier = Modifier.weight(1f)) {
+                        when (activeDrawerPage) {
+                            DrawerDestination.APP_SETTINGS -> AppSettingsScreen(
+                                config = draftConfig,
+                                onThemeModeChange = viewModel::updateThemeMode,
+                                onDynamicColorChange = viewModel::updateDynamicColorEnabled,
+                                onBack = viewModel::closeDrawerPage
+                            )
+
+                            DrawerDestination.HELP_FEEDBACK -> HelpFeedbackScreen(
+                                config = savedConfig,
+                                permissions = permissions,
+                                onBack = viewModel::closeDrawerPage
+                            )
+
+                            null -> when (selectedTab) {
+                                AppTab.CONSOLE -> ConsoleScreen(
+                                    config = savedConfig,
+                                    permissions = permissions,
+                                    phase = phase,
+                                    activeGoal = activeGoal,
+                                    currentStep = currentStep,
+                                    commandInput = commandInput,
+                                    logs = logs,
+                                    isOrbVisible = isOrbVisible,
+                                    isListening = isListening,
+                                    isMicReady = isMicReady,
+                                    isSpeakingTts = isSpeakingTts,
+                                    micLevel = micLevel,
+                                    partialSpeech = partialSpeech,
+                                    speechError = speechError,
+                                    onCommandChange = viewModel::updateCommandInput,
+                                    onQuickPrompt = viewModel::applyQuickPrompt,
+                                    onStartOrSubmit = {
+                                        if (phase is AgentPhase.AwaitingAnswer) {
+                                            viewModel.resolveAnswer(commandInput)
+                                        } else if (commandInput.isNotBlank()) {
+                                            viewModel.submitCommandOrLaunchOrb {}
+                                        } else if (!permissions.overlayEnabled) {
+                                            viewModel.selectTab(AppTab.SETUP)
+                                        } else if (!permissions.micGranted) {
+                                            micForOrbLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        } else {
+                                            viewModel.launchFloatingOrbOnly {
+                                                activity?.moveTaskToBack(true)
+                                            }
+                                        }
+                                    },
+                                    onToggleScreenCast = {
+                                        if (permissions.mediaProjectionReady) {
+                                            viewModel.stopMediaProjection()
+                                        } else {
+                                            val manager = context.getSystemService(MediaProjectionManager::class.java)
+                                            projectionLauncher.launch(manager.createScreenCaptureIntent())
+                                        }
+                                    },
+                                    onMicClick = {
+                                        if (permissions.micGranted) {
+                                            viewModel.toggleMic()
+                                        } else {
+                                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        }
+                                    },
+                                    onClearSpeechError = viewModel::clearSpeechError,
+                                    onTogglePause = viewModel::togglePause,
+                                    onStop = viewModel::stopAgent,
+                                    onConfirmApprove = { viewModel.resolveConfirm(true) },
+                                    onConfirmCancel = { viewModel.resolveConfirm(false) },
+                                    onClearLogs = viewModel::clearLogs,
+                                    onOpenApi = { viewModel.selectTab(AppTab.API) },
+                                    onOpenSetup = { viewModel.selectTab(AppTab.SETUP) },
+                                    onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
+                                    onOpenWebSearch = { showWebSearchSheet = true },
+                                    onMenuClick = openDrawer
+                                )
+
+                                AppTab.API -> ApiScreen(
+                                    config = draftConfig,
+                                    testState = testState,
+                                    onApplyPreset = viewModel::applyPreset,
+                                    onFormatChange = viewModel::updateProviderFormat,
+                                    onBaseUrlChange = viewModel::updateBaseUrl,
+                                    onApiKeyChange = viewModel::updateApiKey,
+                                    onModelNameChange = viewModel::updateModelName,
+                                    onTestAndSave = viewModel::testAndSaveConfig,
+                                    onMenuClick = openDrawer
+                                )
+
+                                AppTab.SETTINGS -> SettingsScreen(
+                                    config = draftConfig,
+                                    onPerceptionModeChange = viewModel::updatePerceptionMode,
+                                    onMaxStepsChange = viewModel::updateMaxSteps,
+                                    onHandsFreeMicChange = viewModel::updateHandsFreeMic,
+                                    onSpokenRepliesChange = viewModel::updateSpokenRepliesEnabled,
+                                    onFastThinkingChange = viewModel::updateFastThinkingEnabled,
+                                    onWebSearchChange = viewModel::updateWebSearchEnabled,
+                                    onVoiceLanguageChange = viewModel::updateVoiceLanguage,
+                                    voiceModelState = voiceModelState,
+                                    onDownloadVoiceModel = viewModel::downloadVoiceModel,
+                                    onCancelVoiceModelDownload = viewModel::cancelVoiceModelDownload,
+                                    onDeleteVoiceModel = viewModel::deleteVoiceModel,
+                                    onCustomInstructionsChange = viewModel::updateCustomInstructions,
+                                    onRemoveMemoryFactAt = viewModel::removeMemoryFactAt,
+                                    onClearMemoryFacts = viewModel::clearMemoryFacts,
+                                    onMenuClick = openDrawer
+                                )
+
+                                AppTab.SETUP -> SetupScreen(
+                                    permissions = permissions,
+                                    onOpenAccessibilitySettings = { openAccessibilitySettings(context) },
+                                    onOpenOverlaySettings = { openOverlaySettings(context) },
+                                    onPreviewOverlay = viewModel::previewOverlay,
+                                    onRequestMicPermission = {
+                                        micOnlyLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    },
+                                    onRequestNotificationsPermission = {
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                            notificationsLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        }
+                                    },
+                                    onRequestContactsPermission = {
+                                        contactsLauncher.launch(Manifest.permission.READ_CONTACTS)
+                                    },
+                                    onRequestCallPhonePermission = {
+                                        callPhoneLauncher.launch(Manifest.permission.CALL_PHONE)
+                                    },
+                                    onOpenNotificationListenerSettings = { openNotificationListenerSettings(context) },
+                                    onOpenWriteSettings = { openWriteSettings(context) },
+                                    onOpenDndPolicySettings = { openDndPolicySettings(context) },
+                                    onOpenAppInfo = { openAppInfo(context) },
+                                    onMenuClick = openDrawer
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+
+    if (showWebSearchSheet) {
+        WebSearchBottomSheet(
+            state = webSearchState,
+            onQueryChange = viewModel::updateWebSearchQuery,
+            onSearch = { viewModel.runInAppWebSearch() },
+            onClear = viewModel::clearWebSearch,
+            onDismiss = { showWebSearchSheet = false }
+        )
     }
 }
 

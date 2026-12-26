@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,7 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
@@ -27,7 +25,6 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -38,7 +35,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -60,13 +56,7 @@ import com.example.model.ProviderFormat
 import com.example.ui.ConnectionTestUiState
 import com.example.ui.components.CompactScreenHeader
 import com.example.ui.components.StudioSectionCard
-import com.example.ui.theme.BrandBlue
-import com.example.ui.theme.CoralCrimson
-import com.example.ui.theme.CrimsonSoft
-import com.example.ui.theme.EmeraldSoft
-import com.example.ui.theme.InkPrimary
-import com.example.ui.theme.MintEmerald
-import com.example.ui.theme.PureWhite
+import com.example.ui.theme.semanticColors
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -79,14 +69,19 @@ fun ApiScreen(
     onApiKeyChange: (String) -> Unit,
     onModelNameChange: (String) -> Unit,
     onTestAndSave: () -> Unit,
+    onMenuClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var presetMenuExpanded by remember { mutableStateOf(false) }
     var formatMenuExpanded by remember { mutableStateOf(false) }
     var showApiKey by remember { mutableStateOf(false) }
+    val semantic = MaterialTheme.semanticColors
 
     Column(modifier = modifier.fillMaxSize()) {
-        CompactScreenHeader(title = stringResource(R.string.tab_api))
+        CompactScreenHeader(
+            title = stringResource(R.string.tab_api),
+            onMenuClick = onMenuClick
+        )
 
         Box(
             modifier = Modifier
@@ -106,12 +101,7 @@ fun ApiScreen(
                         Text(
                             text = stringResource(R.string.settings_connection_group),
                             style = MaterialTheme.typography.titleMedium,
-                            color = InkPrimary
-                        )
-                        Text(
-                            text = stringResource(R.string.settings_presets),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurface
                         )
 
                         val selectedPreset = EndpointPreset.ALL.firstOrNull { preset ->
@@ -127,19 +117,18 @@ fun ApiScreen(
                                 onValueChange = {},
                                 readOnly = true,
                                 singleLine = true,
+                                label = { Text(text = stringResource(R.string.settings_presets)) },
                                 leadingIcon = {
                                     Icon(
                                         imageVector = Icons.Default.Tune,
                                         contentDescription = null,
-                                        tint = BrandBlue,
-                                        modifier = Modifier.size(18.dp)
+                                        tint = MaterialTheme.colorScheme.primary
                                     )
                                 },
                                 trailingIcon = {
                                     ExposedDropdownMenuDefaults.TrailingIcon(expanded = presetMenuExpanded)
                                 },
-                                shape = RoundedCornerShape(12.dp),
-                                colors = apiFieldColors(),
+                                shape = MaterialTheme.shapes.medium,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
@@ -157,11 +146,15 @@ fun ApiScreen(
                                             Column {
                                                 Text(
                                                     text = preset.label,
-                                                    color = if (isSelected) BrandBlue else InkPrimary
+                                                    color = if (isSelected) {
+                                                        MaterialTheme.colorScheme.primary
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurface
+                                                    }
                                                 )
                                                 Text(
                                                     text = preset.modelName,
-                                                    style = MaterialTheme.typography.labelSmall,
+                                                    style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                             }
@@ -171,7 +164,7 @@ fun ApiScreen(
                                                 Icon(
                                                     imageVector = Icons.Default.Check,
                                                     contentDescription = null,
-                                                    tint = BrandBlue,
+                                                    tint = MaterialTheme.colorScheme.primary,
                                                     modifier = Modifier.size(18.dp)
                                                 )
                                             }
@@ -189,11 +182,6 @@ fun ApiScreen(
                             }
                         }
 
-                        Text(
-                            text = stringResource(R.string.settings_provider_format),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                         ExposedDropdownMenuBox(
                             expanded = formatMenuExpanded,
                             onExpandedChange = { formatMenuExpanded = it }
@@ -202,11 +190,11 @@ fun ApiScreen(
                                 value = config.providerFormat.label,
                                 onValueChange = {},
                                 readOnly = true,
+                                label = { Text(text = stringResource(R.string.settings_provider_format)) },
                                 trailingIcon = {
                                     ExposedDropdownMenuDefaults.TrailingIcon(expanded = formatMenuExpanded)
                                 },
-                                shape = RoundedCornerShape(12.dp),
-                                colors = apiFieldColors(),
+                                shape = MaterialTheme.shapes.medium,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
@@ -236,9 +224,7 @@ fun ApiScreen(
                             onValueChange = onBaseUrlChange,
                             label = { Text(text = stringResource(R.string.settings_base_url)) },
                             singleLine = true,
-                            textStyle = MaterialTheme.typography.labelMedium.copy(color = InkPrimary),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = apiFieldColors(),
+                            shape = MaterialTheme.shapes.medium,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("base_url_input")
@@ -252,8 +238,7 @@ fun ApiScreen(
                                 Icon(
                                     imageVector = Icons.Default.Key,
                                     contentDescription = null,
-                                    tint = BrandBlue,
-                                    modifier = Modifier.size(18.dp)
+                                    tint = MaterialTheme.colorScheme.primary
                                 )
                             },
                             trailingIcon = {
@@ -263,16 +248,13 @@ fun ApiScreen(
                                 ) {
                                     Icon(
                                         imageVector = if (showApiKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                        contentDescription = if (showApiKey) "Hide API key" else "Show API key",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp)
+                                        contentDescription = if (showApiKey) "Hide API key" else "Show API key"
                                     )
                                 }
                             },
                             visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
                             singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = apiFieldColors(),
+                            shape = MaterialTheme.shapes.medium,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("api_key_input")
@@ -283,9 +265,7 @@ fun ApiScreen(
                             onValueChange = onModelNameChange,
                             label = { Text(text = stringResource(R.string.settings_model_name)) },
                             singleLine = true,
-                            textStyle = MaterialTheme.typography.labelMedium.copy(color = InkPrimary),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = apiFieldColors(),
+                            shape = MaterialTheme.shapes.medium,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("model_name_input")
@@ -294,11 +274,6 @@ fun ApiScreen(
                         Button(
                             onClick = onTestAndSave,
                             enabled = !testState.isTesting,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = BrandBlue,
-                                contentColor = PureWhite
-                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 50.dp)
@@ -307,7 +282,7 @@ fun ApiScreen(
                             if (testState.isTesting) {
                                 CircularProgressIndicator(
                                     strokeWidth = 2.dp,
-                                    color = PureWhite,
+                                    color = MaterialTheme.colorScheme.onPrimary,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
@@ -324,30 +299,36 @@ fun ApiScreen(
                         }
 
                         testState.statusMessage?.let { message ->
+                            val container = if (testState.isError) {
+                                MaterialTheme.colorScheme.errorContainer
+                            } else {
+                                semantic.successContainer
+                            }
+                            val content = if (testState.isError) {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            } else {
+                                semantic.onSuccessContainer
+                            }
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (testState.isError) CrimsonSoft else EmeraldSoft,
-                                border = BorderStroke(
-                                    1.dp,
-                                    (if (testState.isError) CoralCrimson else MintEmerald).copy(alpha = 0.5f)
-                                )
+                                shape = MaterialTheme.shapes.medium,
+                                color = container
                             ) {
                                 Row(
                                     modifier = Modifier.padding(12.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
                                         imageVector = if (testState.isError) Icons.Default.ErrorOutline else Icons.Default.CheckCircle,
                                         contentDescription = null,
-                                        tint = if (testState.isError) CoralCrimson else MintEmerald,
-                                        modifier = Modifier.size(18.dp)
+                                        tint = if (testState.isError) MaterialTheme.colorScheme.error else semantic.success,
+                                        modifier = Modifier.size(20.dp)
                                     )
                                     Text(
                                         text = message,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = InkPrimary
+                                        color = content
                                     )
                                 }
                             }
@@ -362,13 +343,3 @@ fun ApiScreen(
         }
     }
 }
-
-@Composable
-private fun apiFieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedBorderColor = BrandBlue,
-    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-    focusedContainerColor = MaterialTheme.colorScheme.background,
-    unfocusedContainerColor = MaterialTheme.colorScheme.background,
-    cursorColor = BrandBlue,
-    focusedLabelColor = BrandBlue
-)

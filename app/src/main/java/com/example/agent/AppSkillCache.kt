@@ -75,12 +75,22 @@ class AppSkillCache(
         }
     }
 
-    fun findExactReplayableSkill(goal: String): CachedSkill? {
+    fun findExactReplayableSkill(goal: String, foregroundPackage: String = ""): CachedSkill? {
         val norm = normalizeGoal(goal)
         if (norm.isEmpty()) return null
         return synchronized(lock) {
-            val hit = skills[norm]
-            if (hit != null && hit.replayableZeroToken && hit.replayJsonSteps.isNotEmpty()) hit else null
+            val hit = skills[norm] ?: return@synchronized null
+            if (!hit.replayableZeroToken || hit.replayJsonSteps.isEmpty()) return@synchronized null
+            val firstSig = hit.stepSignatures.firstOrNull().orEmpty()
+            val startsSelfContained = SELF_CONTAINED_START_PREFIXES.any { firstSig.startsWith(it) }
+            if (!startsSelfContained &&
+                foregroundPackage.isNotBlank() &&
+                hit.targetPackage.isNotBlank() &&
+                hit.targetPackage != foregroundPackage
+            ) {
+                return@synchronized null
+            }
+            hit
         }
     }
 
@@ -279,5 +289,17 @@ class AppSkillCache(
         private const val KEY_SKILLS_JSON = "skills_v1"
         private const val MAX_SKILLS = 40
         private const val MAX_CACHED_STEPS = 8
+        private val SELF_CONTAINED_START_PREFIXES = listOf(
+            "open_app(",
+            "open_settings(",
+            "open_url(",
+            "web_search(",
+            "toggle_torch(",
+            "media_control(",
+            "volume(",
+            "set_brightness(",
+            "set_dnd(",
+            "home("
+        )
     }
 }

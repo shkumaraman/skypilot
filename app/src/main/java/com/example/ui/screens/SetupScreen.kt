@@ -2,7 +2,6 @@ package com.example.ui.screens
 
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,10 +17,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.AdminPanelSettings
@@ -37,10 +35,12 @@ import androidx.compose.material.icons.filled.MarkChatUnread
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -61,14 +61,7 @@ import com.example.R
 import com.example.model.PermissionSnapshot
 import com.example.ui.components.CompactScreenHeader
 import com.example.ui.components.TelemetryPill
-import com.example.ui.theme.AmberSoft
-import com.example.ui.theme.BrandBlue
-import com.example.ui.theme.BrandBlueSoft
-import com.example.ui.theme.EmeraldSoft
-import com.example.ui.theme.InkPrimary
-import com.example.ui.theme.MintEmerald
-import com.example.ui.theme.PureWhite
-import com.example.ui.theme.SignalAmber
+import com.example.ui.theme.semanticColors
 
 private data class PermissionTileData(
     val icon: ImageVector,
@@ -98,6 +91,7 @@ fun SetupScreen(
     onOpenWriteSettings: () -> Unit,
     onOpenDndPolicySettings: () -> Unit,
     onOpenAppInfo: () -> Unit,
+    onMenuClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val coreTiles = buildList {
@@ -202,7 +196,10 @@ fun SetupScreen(
     )
 
     Column(modifier = modifier.fillMaxSize()) {
-        CompactScreenHeader(title = stringResource(R.string.setup_title))
+        CompactScreenHeader(
+            title = stringResource(R.string.setup_title),
+            onMenuClick = onMenuClick
+        )
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -213,15 +210,14 @@ fun SetupScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .widthIn(max = 680.dp),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 item {
                     Text(
                         text = stringResource(R.string.setup_subtitle),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 2.dp)
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
@@ -232,9 +228,9 @@ fun SetupScreen(
                 item {
                     Text(
                         text = stringResource(R.string.setup_copilot_section),
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 2.dp, top = 4.dp)
+                        modifier = Modifier.padding(top = 4.dp)
                     )
                 }
 
@@ -259,14 +255,14 @@ fun SetupScreen(
 
 @Composable
 private fun PermissionGrid(tiles: List<PermissionTileData>) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         tiles.chunked(2).forEach { rowItems ->
             if (rowItems.size == 2) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(IntrinsicSize.Max),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     PermissionGridTile(
                         tile = rowItems[0],
@@ -282,7 +278,6 @@ private fun PermissionGrid(tiles: List<PermissionTileData>) {
                     )
                 }
             } else {
-                // Span the single remaining item horizontally so no blank gap appears
                 PermissionWideRowTile(tile = rowItems[0])
             }
         }
@@ -294,31 +289,26 @@ private fun PermissionGridTile(
     tile: PermissionTileData,
     modifier: Modifier = Modifier
 ) {
+    val semantic = MaterialTheme.semanticColors
     val (statusText, statusAccent, statusBg) = statusVisuals(tile)
-    val shape = RoundedCornerShape(16.dp)
-    val borderColor = if (tile.isGranted) {
-        MintEmerald.copy(alpha = 0.45f)
-    } else if (!tile.isOptional) {
-        SignalAmber.copy(alpha = 0.35f)
+    val cardColor = if (tile.isGranted) {
+        semantic.successContainer.copy(alpha = 0.45f)
     } else {
-        MaterialTheme.colorScheme.outlineVariant
+        MaterialTheme.colorScheme.surfaceContainerLow
     }
 
-    Surface(
+    Card(
+        onClick = tile.onAction,
         modifier = modifier
-            .heightIn(min = 96.dp)
-            .clip(shape)
-            .clickable(onClick = tile.onAction)
+            .heightIn(min = 104.dp)
             .testTag(tile.tag),
-        shape = shape,
-        color = PureWhite,
-        border = BorderStroke(1.dp, borderColor),
-        tonalElevation = 1.dp
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = cardColor)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(14.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
@@ -327,15 +317,15 @@ private fun PermissionGridTile(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (tile.isGranted) EmeraldSoft else BrandBlueSoft
+                    shape = MaterialTheme.shapes.medium,
+                    color = if (tile.isGranted) semantic.successContainer else MaterialTheme.colorScheme.primaryContainer
                 ) {
                     Icon(
                         imageVector = if (tile.isGranted) Icons.Default.CheckCircle else tile.icon,
                         contentDescription = null,
-                        tint = if (tile.isGranted) MintEmerald else BrandBlue,
+                        tint = if (tile.isGranted) semantic.success else MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier
-                            .padding(7.dp)
+                            .padding(8.dp)
                             .size(18.dp)
                     )
                 }
@@ -348,8 +338,8 @@ private fun PermissionGridTile(
                         Icon(
                             imageVector = tile.secondaryIcon,
                             contentDescription = tile.secondaryDesc,
-                            tint = BrandBlue,
-                            modifier = Modifier.size(18.dp)
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 } else {
@@ -362,19 +352,19 @@ private fun PermissionGridTile(
             }
 
             Column(
-                modifier = Modifier.padding(top = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(1.dp)
+                modifier = Modifier.padding(top = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
                     text = tile.title,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = InkPrimary,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = tile.subtitle,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -386,43 +376,40 @@ private fun PermissionGridTile(
 
 @Composable
 private fun PermissionWideRowTile(tile: PermissionTileData) {
+    val semantic = MaterialTheme.semanticColors
     val (statusText, statusAccent, statusBg) = statusVisuals(tile)
-    val shape = RoundedCornerShape(16.dp)
-    val borderColor = if (tile.isGranted) {
-        MintEmerald.copy(alpha = 0.45f)
+    val cardColor = if (tile.isGranted) {
+        semantic.successContainer.copy(alpha = 0.45f)
     } else {
-        MaterialTheme.colorScheme.outlineVariant
+        MaterialTheme.colorScheme.surfaceContainerLow
     }
 
-    Surface(
+    Card(
+        onClick = tile.onAction,
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 58.dp)
-            .clip(shape)
-            .clickable(onClick = tile.onAction)
+            .heightIn(min = 64.dp)
             .testTag(tile.tag),
-        shape = shape,
-        color = PureWhite,
-        border = BorderStroke(1.dp, borderColor),
-        tonalElevation = 1.dp
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = cardColor)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = if (tile.isGranted) EmeraldSoft else BrandBlueSoft
+                shape = MaterialTheme.shapes.medium,
+                color = if (tile.isGranted) semantic.successContainer else MaterialTheme.colorScheme.primaryContainer
             ) {
                 Icon(
                     imageVector = if (tile.isGranted) Icons.Default.CheckCircle else tile.icon,
                     contentDescription = null,
-                    tint = if (tile.isGranted) MintEmerald else BrandBlue,
+                    tint = if (tile.isGranted) semantic.success else MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier
-                        .padding(7.dp)
+                        .padding(8.dp)
                         .size(18.dp)
                 )
             }
@@ -432,14 +419,14 @@ private fun PermissionWideRowTile(tile: PermissionTileData) {
             ) {
                 Text(
                     text = tile.title,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = InkPrimary,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = tile.subtitle,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -455,10 +442,25 @@ private fun PermissionWideRowTile(tile: PermissionTileData) {
 }
 
 @Composable
-private fun statusVisuals(tile: PermissionTileData) = when {
-    tile.isGranted -> Triple(stringResource(R.string.setup_status_enabled), MintEmerald, EmeraldSoft)
-    tile.isOptional -> Triple(stringResource(R.string.setup_status_optional), BrandBlue, BrandBlueSoft)
-    else -> Triple(stringResource(R.string.setup_status_needed), SignalAmber, AmberSoft)
+private fun statusVisuals(tile: PermissionTileData): Triple<String, androidx.compose.ui.graphics.Color, androidx.compose.ui.graphics.Color> {
+    val semantic = MaterialTheme.semanticColors
+    return when {
+        tile.isGranted -> Triple(
+            stringResource(R.string.setup_status_enabled),
+            semantic.onSuccessContainer,
+            semantic.successContainer
+        )
+        tile.isOptional -> Triple(
+            stringResource(R.string.setup_status_optional),
+            MaterialTheme.colorScheme.onSecondaryContainer,
+            MaterialTheme.colorScheme.secondaryContainer
+        )
+        else -> Triple(
+            stringResource(R.string.setup_status_needed),
+            semantic.onWarningContainer,
+            semantic.warningContainer
+        )
+    }
 }
 
 @Composable
@@ -466,6 +468,7 @@ private fun RestrictedSettingsGuideCard(
     initiallyExpanded: Boolean,
     onOpenAppInfo: () -> Unit
 ) {
+    val semantic = MaterialTheme.semanticColors
     var expanded by remember(initiallyExpanded) { mutableStateOf(initiallyExpanded) }
     val steps = listOf(
         stringResource(R.string.setup_restricted_step_1),
@@ -473,36 +476,35 @@ private fun RestrictedSettingsGuideCard(
         stringResource(R.string.setup_restricted_step_3),
         stringResource(R.string.setup_restricted_step_4)
     )
-    val shape = RoundedCornerShape(16.dp)
 
-    Surface(
+    Card(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("restricted_settings_guide_card"),
-        shape = shape,
-        color = AmberSoft,
-        border = BorderStroke(1.dp, SignalAmber.copy(alpha = 0.3f))
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = semantic.warningContainer)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 48.dp)
+                    .heightIn(min = 52.dp)
+                    .clip(MaterialTheme.shapes.large)
                     .clickable { expanded = !expanded }
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.AdminPanelSettings,
                     contentDescription = null,
-                    tint = SignalAmber,
-                    modifier = Modifier.size(18.dp)
+                    tint = semantic.warning,
+                    modifier = Modifier.size(20.dp)
                 )
                 Text(
                     text = stringResource(R.string.setup_restricted_title),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = SignalAmber,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = semantic.onWarningContainer,
                     modifier = Modifier.weight(1f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -510,7 +512,7 @@ private fun RestrictedSettingsGuideCard(
                 Icon(
                     imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                     contentDescription = null,
-                    tint = SignalAmber,
+                    tint = semantic.onWarningContainer,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -519,8 +521,8 @@ private fun RestrictedSettingsGuideCard(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     steps.chunked(2).forEachIndexed { rowIdx, pair ->
                         Row(
@@ -531,24 +533,24 @@ private fun RestrictedSettingsGuideCard(
                                 val num = rowIdx * 2 + colIdx + 1
                                 Row(
                                     modifier = Modifier.weight(1f),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = PureWhite
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surfaceContainerLowest
                                     ) {
                                         Text(
                                             text = "$num",
                                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = SignalAmber,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            color = semantic.warning,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                         )
                                     }
                                     Text(
                                         text = stepText,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = InkPrimary,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = semantic.onWarningContainer,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -557,24 +559,14 @@ private fun RestrictedSettingsGuideCard(
                         }
                     }
 
-                    OutlinedButton(
+                    FilledTonalButton(
                         onClick = onOpenAppInfo,
-                        shape = RoundedCornerShape(10.dp),
-                        colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
-                            containerColor = PureWhite,
-                            contentColor = InkPrimary
-                        ),
-                        border = BorderStroke(1.dp, SignalAmber.copy(alpha = 0.4f)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
                             .testTag("setup_app_info_button")
                     ) {
-                        Text(
-                            text = stringResource(R.string.setup_action_app_info),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = InkPrimary
-                        )
+                        Text(text = stringResource(R.string.setup_action_app_info))
                     }
                 }
             }

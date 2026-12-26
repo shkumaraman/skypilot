@@ -257,8 +257,8 @@ object LocalCommandRouter {
 
     private val VOLUME_KEYWORDS = listOf(
         "volume", "sound", "awaz", "awaaz", "aawaz",
-        "वॉल्यूम", "वाल्यूम", "आवाज़", "आवाज", "साउंड", "ध्वनि", "आवाज",
-        "ভলিউম", "আওয়াজ", "শব্দ", "ভলিউম",
+        "वॉल्यूम", "वाल्यूम", "आवाज़", "आवाज", "साउंड", "ध्वनि",
+        "ভলিউম", "আওয়াজ", "শব্দ",
         "வால்யூம்", "ஒலி", "சத்தம்",
         "వాల్యూమ్", "శబ్దం", "ధ్వని",
         "વોલ્યુમ", "અવાજ", "સાઉન્ડ",
@@ -266,8 +266,8 @@ object LocalCommandRouter {
         "ವಾಲಿಯಂ", "ವಾಲ್ಯೂಮ್", "ಧ್ವನಿ", "ಶಬ್ದ",
         "വോളിയം", "ശബ്ദം",
         "ଭଲ୍ୟୁମ୍", "ଶବ୍ଦ", "ଆୱାଜ୍",
-        "والیوم", "آواز", "ساؤنڈ", "آواز",
-        "ভলিউম", "ꯚꯣꯂ꯭ꯌꯨꯝ", "ᱵᱷᱚᱞᱤᱭᱩᱢ"
+        "والیوم", "آواز", "ساؤنڈ",
+        "ꯚꯣꯂ꯭ꯌꯨꯝ", "ᱵᱷᱚᱞᱤᱭᱩᱢ"
     )
 
     private val BRIGHTNESS_KEYWORDS = listOf(
@@ -411,7 +411,7 @@ object LocalCommandRouter {
         "open ", "launch ", "start ", "run ", "kholo ", "khol ", "chalao ", "chalu karo ",
         "खोलो ", "खोलें ", "खोलिए ", "चलाओ ", "चालू करो ", "उघडा ", "उघड ",
         "খোলো ", "খুলুন ", "খোল ", "চালু করো ", "চালাও ",
-        "திற ", "திறக்கவும் ", "தெరువు ", "తెరువు ", "తెరవండి ", "ತೆರೆ ", "ತೆರೆಯಿರಿ ", "തുറക്കൂ ", "തുറക്കുക ",
+        "திற ", "திறக்கவும் ", "తెరువు ", "తెరవండి ", "ತೆರೆ ", "ತೆರೆಯಿರಿ ", "തുറക്കൂ ", "തുറക്കുക ",
         "ખોલો ", "ਖੋਲ੍ਹੋ ", "ਖੋਲੋ ", "ଖୋଲ ", "ଖୋଲନ୍ତୁ ", "کھولو ", "کھولیں ", "کول ",
         "उद्घाटय ", "खोल्नुहोस् ", "ᱡᱷᱤᱡ ᱢᱮ ", "ꯍꯥꯡꯗꯣꯀꯎ "
     )
@@ -452,7 +452,7 @@ object LocalCommandRouter {
         val yt = listOf(
             "youtube", "you tube", "yt",
             "यूट्यूब", "युट्यूब", "यू ट्यूब", "यूटुब", "युटुब",
-            "ইউটিউব", "ইউ টিউব", "यूटिउब",
+            "ইউটিউব", "ইউ টিউব",
             "યૂટ્યુબ", "યુટ્યુબ", "યુ ટ્યુબ",
             "ਯੂਟਿਊਬ", "ਯੂ ਟਿਊਬ",
             "யூடியூப்", "யூ டியூப்",
@@ -602,27 +602,7 @@ object LocalCommandRouter {
         // 2. Navigation / System instant commands
         matchSystemNavigation(stripped)?.let { return it }
 
-        // 3. Torch / Flashlight
-        if (containsAny(stripped, TORCH_KEYWORDS)) {
-            val mode = resolveOnOffToggle(words, stripped)
-            if (mode != null || words.size <= 2) {
-                return LocalCommand.Torch(mode ?: "toggle")
-            }
-        }
-
-        // 4. DND / Silent Mode
-        if (containsAny(stripped, DND_KEYWORDS)) {
-            val mode = resolveOnOffToggle(words, stripped) ?: "toggle"
-            return LocalCommand.Dnd(mode)
-        }
-
-        // 5. Speakerphone
-        if (containsAny(stripped, SPEAKER_KEYWORDS)) {
-            val mode = resolveOnOffToggle(words, stripped) ?: "toggle"
-            return LocalCommand.Speaker(mode)
-        }
-
-        // 6. Brightness (supports %, auto, up/down)
+        // 3. Brightness (before Torch so "screen light on" doesn't trigger flashlight)
         if (containsAny(stripped, BRIGHTNESS_KEYWORDS)) {
             if (words.any { it in AUTO_WORDS }) {
                 return LocalCommand.Brightness(auto = true)
@@ -637,7 +617,21 @@ object LocalCommandRouter {
             return LocalCommand.SettingsSection("display")
         }
 
-        // 7. Volume (up / down / mute)
+        // 4. Torch / Flashlight
+        if (containsAny(stripped, TORCH_KEYWORDS)) {
+            val mode = resolveOnOffToggle(words, stripped)
+            if (mode != null || words.size <= 2) {
+                return LocalCommand.Torch(mode ?: "toggle")
+            }
+        }
+
+        // 5. DND / Silent Mode
+        if (containsAny(stripped, DND_KEYWORDS)) {
+            val mode = resolveOnOffToggle(words, stripped) ?: "toggle"
+            return LocalCommand.Dnd(mode)
+        }
+
+        // 6. Volume (before Speakerphone so "speaker volume up" adjusts volume)
         if (containsAny(stripped, VOLUME_KEYWORDS)) {
             if (words.any { it in MUTE_WORDS } || words.any { it in OFF_VERBS }) {
                 return LocalCommand.Volume("mute")
@@ -647,6 +641,12 @@ object LocalCommandRouter {
         }
         if (stripped in MUTE_WORDS || stripped == "mute phone" || stripped == "phone mute" || stripped == "phone silent") {
             return LocalCommand.Volume("mute")
+        }
+
+        // 7. Speakerphone
+        if (containsAny(stripped, SPEAKER_KEYWORDS)) {
+            val mode = resolveOnOffToggle(words, stripped) ?: "toggle"
+            return LocalCommand.Speaker(mode)
         }
 
         // 8. Unambiguous Media control
@@ -803,8 +803,15 @@ object LocalCommandRouter {
     }
 
     private fun resolveOnOffToggle(words: List<String>, fullText: String): String? {
-        val hasOn = words.any { it in ON_VERBS } || fullText.contains("turn on") || fullText.contains("chalu") || fullText.contains("चालू")
-        val hasOff = words.any { it in OFF_VERBS } || fullText.contains("turn off") || fullText.contains("band") || fullText.contains("बंद")
+        val padded = " $fullText "
+        val hasOn = words.any { it in ON_VERBS } ||
+            padded.contains(" turn on ") ||
+            padded.contains(" chalu ") ||
+            padded.contains(" चालू ")
+        val hasOff = words.any { it in OFF_VERBS } ||
+            padded.contains(" turn off ") ||
+            padded.contains(" band ") ||
+            padded.contains(" बंद ")
         return when {
             hasOn && !hasOff -> "on"
             hasOff && !hasOn -> "off"

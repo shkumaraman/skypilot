@@ -107,15 +107,22 @@ class SpeechInputController(
         toggleListening()
     }
 
-    fun enableContinuousListening(startImmediately: Boolean = true) {
+    fun enableContinuousListening(
+        startImmediately: Boolean = true,
+        reportErrors: Boolean = true
+    ) {
         mainHandler.post {
             val lang = voiceLanguageProvider()
             if (!hasMicPermission()) {
-                failWithoutLoop("Microphone permission required.")
+                if (reportErrors) failWithoutLoop("Microphone permission required.")
                 return@post
             }
             if (!modelManager.isModelReady(lang)) {
-                failWithoutLoop(modelManager.getMissingModelMessage(lang))
+                if (reportErrors) {
+                    failWithoutLoop(modelManager.getMissingModelMessage(lang))
+                } else {
+                    stopListeningInternal(unloadModel = false)
+                }
                 return@post
             }
             if (!handsFreeProvider()) {
@@ -179,7 +186,7 @@ class SpeechInputController(
      * While TTS speaks, the AudioRecord loop automatically discards frames
      * without closing the continuous session.
      */
-    fun pauseForTtsIfActive() {
+    fun clearUiForTtsIfActive() {
         _partialText.value = ""
         _micLevel.value = 0f
     }
@@ -421,6 +428,7 @@ class SpeechInputController(
                 var speechTriggerCount = 0
                 var silenceFrames = 0
                 var speechFrames = 0
+                var idleFrames = 0
 
                 while (isActive && isRecordingActive) {
                     if (!manualOverrideDuringCall && _continuousMode.value && isExternalMediaActive()) {
@@ -473,6 +481,7 @@ class SpeechInputController(
                             speechTriggerCount += 1
                             if (speechTriggerCount >= SPEECH_START_FRAMES) {
                                 inSpeech = true
+                                idleFrames = 0
                                 speechTriggerCount = 0
                                 silenceFrames = 0
                                 speechFrames = 0
@@ -488,6 +497,18 @@ class SpeechInputController(
                             }
                         } else {
                             speechTriggerCount = 0
+                            if (singleUtterance) {
+                                idleFrames += 1
+                                if (idleFrames >= SINGLE_UTTERANCE_IDLE_FRAMES) {
+                                    isRecordingActive = false
+                                    mainScope.launch {
+                                        _isListening.value = false
+                                        _isReady.value = false
+                                        _partialText.value = ""
+                                    }
+                                    break
+                                }
+                            }
                         }
                     } else {
                         for (s in floatFrame) speechSamples.add(s)
@@ -534,6 +555,18 @@ class SpeechInputController(
                                     break
                                 }
                             } else {
+                                if (singleUtterance) {
+                                    idleFrames += SILENCE_END_FRAMES
+                                    if (idleFrames >= SINGLE_UTTERANCE_IDLE_FRAMES) {
+                                        isRecordingActive = false
+                                        mainScope.launch {
+                                            _isListening.value = false
+                                            _isReady.value = false
+                                            _partialText.value = ""
+                                        }
+                                        break
+                                    }
+                                }
                                 mainScope.launch {
                                     if (isRecordingActive) _partialText.value = ""
                                 }
@@ -596,14 +629,6 @@ class SpeechInputController(
         mediaMonitorJob = null
     }
 
-    private fun isMusicActiveSafe(): Boolean {
-        return try {
-            audioManager?.isMusicActive == true
-        } catch (_: Exception) {
-            false
-        }
-    }
-
     private fun isInCallAudioMode(): Boolean {
         return try {
             val mode = audioManager?.mode ?: AudioManager.MODE_NORMAL
@@ -616,11 +641,7 @@ class SpeechInputController(
     }
 
     private fun isExternalMediaActive(): Boolean {
-        return shouldYieldMicForMedia(
-            isTtsSpeaking = isEchoBlockedProvider(),
-            isMusicActive = isMusicActiveSafe(),
-            isInCallMode = isInCallAudioMode()
-        )
+        return shouldYieldMicForCall(isInCallMode = isInCallAudioMode())
     }
 
     private fun hasMicPermission(): Boolean {
@@ -646,6 +667,7 @@ class SpeechInputController(
 
         private const val MEDIA_CHECK_POLL_MS = 1200L
         private const val MEDIA_RESUME_DEBOUNCE_MS = 3_500L
+        private const val SINGLE_UTTERANCE_IDLE_FRAMES = (10_000 / FRAME_MS) // ~10s silence timeout
 
         internal fun computeVadThreshold(noiseFloor: Float): Float {
             return (noiseFloor * 2.8f).coerceIn(0.022f, 0.14f)
@@ -656,11 +678,7 @@ class SpeechInputController(
             return blended.coerceIn(MIN_NOISE_FLOOR, MAX_NOISE_FLOOR)
         }
 
-        internal fun shouldYieldMicForMedia(
-            isTtsSpeaking: Boolean,
-            isMusicActive: Boolean,
-            isInCallMode: Boolean
-        ): Boolean {
+        internal fun shouldYieldMicForCall(isInCallMode: Boolean): Boolean {
             // AudioRecord + IndicConformer does not steal audio focus or beep,
             // so keep listening during videos/music and only yield for phone/VoIP calls.
             return isInCallMode

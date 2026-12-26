@@ -614,18 +614,8 @@ class SkyPilotAccessibilityService : AccessibilityService() {
                 ?: findFirstEditable(root)
                 ?: return false
             val ok = focused.performAction(AccessibilityNodeInfo.ACTION_COPY)
-            if (!ok) {
-                val text = focused.text?.toString().orEmpty()
-                if (text.isNotEmpty()) {
-                    setClipboard(text)
-                } else {
-                    false
-                }
-            } else {
-                true
-            }.also {
-                if (focused !== root) focused.safeRecycle()
-            }
+            if (focused !== root) focused.safeRecycle()
+            ok
         } finally {
             root.safeRecycle()
         }
@@ -636,26 +626,7 @@ class SkyPilotAccessibilityService : AccessibilityService() {
         return try {
             val focused = findEditableNode(root) ?: return false
             focused.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-            val pasted = focused.performAction(AccessibilityNodeInfo.ACTION_PASTE)
-            val ok = if (pasted) {
-                true
-            } else {
-                val clip = getSystemService(ClipboardManager::class.java)
-                    ?.primaryClip
-                    ?.takeIf { it.itemCount > 0 }
-                    ?.getItemAt(0)
-                    ?.coerceToText(this)
-                    ?.toString()
-                    .orEmpty()
-                if (clip.isEmpty()) {
-                    false
-                } else {
-                    val args = Bundle().apply {
-                        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, clip)
-                    }
-                    focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-                }
-            }
+            val ok = focused.performAction(AccessibilityNodeInfo.ACTION_PASTE)
             if (focused !== root) focused.safeRecycle()
             ok
         } finally {
@@ -759,22 +730,7 @@ class SkyPilotAccessibilityService : AccessibilityService() {
         }
     }
 
-    fun adjustVolume(direction: String): Boolean {
-        return try {
-            val audio = getSystemService(AudioManager::class.java) ?: return false
-            val flag = when (direction.trim().lowercase()) {
-                "up" -> AudioManager.ADJUST_RAISE
-                "down" -> AudioManager.ADJUST_LOWER
-                "mute" -> AudioManager.ADJUST_MUTE
-                "unmute" -> AudioManager.ADJUST_UNMUTE
-                else -> return false
-            }
-            audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, flag, AudioManager.FLAG_SHOW_UI)
-            true
-        } catch (_: Exception) {
-            false
-        }
-    }
+    fun adjustVolume(direction: String): Boolean = DeviceControlHelper.adjustVolume(this, direction)
 
     fun openUrl(url: String): Boolean {
         val cleaned = url.trim()
@@ -800,81 +756,19 @@ class SkyPilotAccessibilityService : AccessibilityService() {
         return openUrl("https://www.google.com/search?q=$encoded")
     }
 
-    fun openSettings(section: String): Boolean {
-        val action = when (section.trim().lowercase()) {
-            "wifi", "wi-fi" -> Settings.ACTION_WIFI_SETTINGS
-            "bluetooth", "bt" -> Settings.ACTION_BLUETOOTH_SETTINGS
-            "display", "brightness" -> Settings.ACTION_DISPLAY_SETTINGS
-            "sound", "volume" -> Settings.ACTION_SOUND_SETTINGS
-            "battery" -> Settings.ACTION_BATTERY_SAVER_SETTINGS
-            "apps", "applications" -> Settings.ACTION_APPLICATION_SETTINGS
-            "storage" -> Settings.ACTION_INTERNAL_STORAGE_SETTINGS
-            "accessibility" -> Settings.ACTION_ACCESSIBILITY_SETTINGS
-            else -> Settings.ACTION_SETTINGS
-        }
-        return try {
-            val intent = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            startActivity(intent)
-            true
-        } catch (_: Exception) {
-            false
-        }
-    }
+    fun openSettings(section: String): Boolean = DeviceControlHelper.openSettings(this, section)
 
     fun openApp(nameOrPackage: String): Boolean {
         val query = nameOrPackage.trim()
         if (query.isEmpty()) return false
-        val pm = packageManager
-        val directIntent = pm.getLaunchIntentForPackage(query)
-        if (directIntent != null) {
-            return try {
-                directIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                startActivity(directIntent)
-                true
-            } catch (_: Exception) {
-                false
-            }
+        if (DeviceControlHelper.launchPackage(this, query)) {
+            return true
         }
         val bestMatch = DeviceControlHelper.findBestApp(this, query)
-        if (bestMatch != null) {
-            val intent = pm.getLaunchIntentForPackage(bestMatch.packageName)
-            if (intent != null) {
-                return try {
-                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    startActivity(intent)
-                    true
-                } catch (_: Exception) {
-                    false
-                }
-            }
+        if (bestMatch != null && DeviceControlHelper.launchPackage(this, bestMatch.packageName)) {
+            return true
         }
-        val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val launchables = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pm.queryIntentActivities(mainIntent, PackageManager.ResolveInfoFlags.of(0L))
-        } else {
-            @Suppress("DEPRECATION")
-            pm.queryIntentActivities(mainIntent, 0)
-        }
-        val match = launchables.firstOrNull { info ->
-            val label = info.loadLabel(pm).toString()
-            label.equals(query, ignoreCase = true) ||
-                info.activityInfo.packageName.equals(query, ignoreCase = true)
-        } ?: launchables.firstOrNull { info ->
-            val label = info.loadLabel(pm).toString()
-            label.contains(query, ignoreCase = true) ||
-                info.activityInfo.packageName.contains(query, ignoreCase = true)
-        }
-        if (match == null) {
-            return DeviceControlHelper.launchKnownAppFallback(this, query) != null
-        }
-        val intent = pm.getLaunchIntentForPackage(match.activityInfo.packageName) ?: return false
-        return try {
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            startActivity(intent)
-            true
-        } catch (_: Exception) {
-            false
-        }
+        return DeviceControlHelper.launchKnownAppFallback(this, query) != null
     }
 
     fun dialNumber(target: String): String {
@@ -1022,44 +916,9 @@ class SkyPilotAccessibilityService : AccessibilityService() {
         return DeviceControlHelper.toggleTorch(this, mode)
     }
 
-    fun mediaControl(command: String): String {
-        val keyCode = when (command.trim().lowercase()) {
-            "play_pause" -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
-            "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
-            "previous" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
-            "stop" -> KeyEvent.KEYCODE_MEDIA_STOP
-            else -> return "Failed: unknown media command"
-        }
-        return try {
-            val audio = getSystemService(AudioManager::class.java) ?: return "Failed: AudioManager unavailable"
-            audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
-            audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
-            "media $command"
-        } catch (_: Exception) {
-            "Failed media control"
-        }
-    }
+    fun mediaControl(command: String): String = DeviceControlHelper.dispatchMediaKey(this, command)
 
-    fun openCamera(mode: String): String {
-        return try {
-            val action = if (mode.equals("video", ignoreCase = true)) {
-                MediaStore.INTENT_ACTION_VIDEO_CAMERA
-            } else {
-                MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA
-            }
-            val intent = Intent(action).apply {
-                if (mode.equals("selfie", ignoreCase = true)) {
-                    putExtra("android.intent.extras.CAMERA_FACING", 1)
-                    putExtra("android.intent.extras.LENS_FACING_FRONT", 1)
-                }
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            startActivity(intent)
-            "opened camera ($mode)"
-        } catch (_: Exception) {
-            "Failed: Camera app unavailable"
-        }
-    }
+    fun openCamera(mode: String): String = DeviceControlHelper.openCamera(this, mode)
 
     private fun findMatchInNodes(nodes: List<ScreenNode>, needle: String): ScreenNode? {
         val q = needle.trim().lowercase()

@@ -153,11 +153,17 @@ object PromptRagEngine {
             stepNumber == 1 ||
             isOwnOrLauncher ||
             tokens.any {
-                it in setOf("open", "launch", "app", "url", "web", "google", "search", "browser", "youtube", "recents", "switch")
+                it in setOf(
+                    "open", "launch", "app", "url", "web", "google", "search", "browser",
+                    "youtube", "recents", "switch", "news", "weather", "score", "price",
+                    "latest", "today", "who", "what", "when", "find", "lookup", "read", "article", "chrome"
+                )
             } ||
-            lowerGoal.contains("http")
+            lowerGoal.contains("http") ||
+            lowerGoal.contains("batao") ||
+            lowerGoal.contains("kya hai")
         if (needsAppOrWeb) {
-            lines += "open_app{name_or_package} | open_url{url} | web_search{query} | recents"
+            lines += "open_app{name_or_package} | open_url{url} | web_search{query} | search_web{query} | read_url{url} | recents"
         }
 
         if (hasCanvas || needsDrawing(goal, foregroundPackage)) {

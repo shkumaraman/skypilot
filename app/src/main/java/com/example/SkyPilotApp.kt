@@ -1,11 +1,6 @@
 package com.example
 
 import android.app.Application
-import android.content.Intent
-import android.media.AudioManager
-import android.provider.MediaStore
-import android.provider.Settings
-import android.view.KeyEvent
 import com.example.accessibility.SkyPilotAccessibilityService
 import com.example.agent.AgentLoopController
 import com.example.agent.LocalCommandRouter
@@ -41,6 +36,9 @@ class SkyPilotApp : Application() {
         private set
 
     lateinit var aiClient: ByokAiClient
+        private set
+
+    lateinit var webSearchClient: com.example.network.WebSearchClient
         private set
 
     lateinit var overlayManager: OverlayManager
@@ -79,9 +77,11 @@ class SkyPilotApp : Application() {
         DeviceControlHelper.ensureTorchCallbackRegistered(this)
 
         aiClient = ByokAiClient()
+        webSearchClient = com.example.network.WebSearchClient()
         voiceSpeaker = VoiceSpeaker(
             context = this,
-            enabledProvider = { _configState.value.spokenRepliesEnabled }
+            enabledProvider = { _configState.value.spokenRepliesEnabled },
+            preferredLanguageTagProvider = { _configState.value.voiceLanguage.languageTag }
         )
         indicModelManager = IndicModelManager(
             context = this,
@@ -123,7 +123,8 @@ class SkyPilotApp : Application() {
             configProvider = { _configState.value },
             onRememberFact = { fact -> addRememberedFact(fact) },
             onForgetFact = { query -> forgetRememberedFacts(query) },
-            skillCache = com.example.agent.AppSkillCache(this)
+            skillCache = com.example.agent.AppSkillCache(this),
+            webSearchClient = webSearchClient
         )
 
         appScope.launch {
@@ -152,7 +153,7 @@ class SkyPilotApp : Application() {
                 )
             }.collect { state ->
                 if (state.speakingTts && state.listening) {
-                    speechController.pauseForTtsIfActive()
+                    speechController.clearUiForTtsIfActive()
                 }
                 overlayManager.updateListening(
                     continuousMode = state.continuous,
@@ -184,6 +185,11 @@ class SkyPilotApp : Application() {
         when (phase) {
             is AgentPhase.Idle -> {
                 lastSpokenPhaseKey = ""
+            }
+            is AgentPhase.Thinking -> {
+                if (phase.step == 1) {
+                    lastSpokenPhaseKey = ""
+                }
             }
             is AgentPhase.AwaitingAnswer -> {
                 val key = "ask:${phase.step}:${phase.question}"
@@ -294,12 +300,18 @@ class SkyPilotApp : Application() {
         )
     }
 
-    fun ensureContinuousMicActive(startImmediately: Boolean = false) {
+    fun ensureContinuousMicActive(
+        startImmediately: Boolean = false,
+        reportErrors: Boolean = true
+    ) {
         if (_configState.value.handsFreeMic &&
             !_userMutedMic.value &&
             agentController.phase.value !is AgentPhase.Paused
         ) {
-            speechController.enableContinuousListening(startImmediately = startImmediately)
+            speechController.enableContinuousListening(
+                startImmediately = startImmediately,
+                reportErrors = reportErrors
+            )
         }
     }
 
@@ -373,7 +385,11 @@ class SkyPilotApp : Application() {
         }
     }
 
-    fun launchFloatingPilot(autoListen: Boolean) {
+    fun launchFloatingPilot(autoListen: Boolean): Boolean {
+        if (!overlayManager.canDrawOverlays()) {
+            agentController.reportError("Enable Display over other apps in Setup first.")
+            return false
+        }
         overlayManager.show()
         if (autoListen) {
             _userMutedMic.value = false
@@ -383,6 +399,7 @@ class SkyPilotApp : Application() {
                 speechController.startSingleUtterance()
             }
         }
+        return true
     }
 
     fun togglePause() {
@@ -488,6 +505,7 @@ class SkyPilotApp : Application() {
 
         // Try zero-token local execution first when idle
         if (!currentPhase.isActive) {
+            lastSpokenPhaseKey = ""
             val localCmd = LocalCommandRouter.match(cleaned)
             if (localCmd != null && executeLocalCommand(localCmd, cleaned)) {
                 if (emitSpokenEvent) _spokenCommandEvents.tryEmit(cleaned to true)
@@ -500,6 +518,7 @@ class SkyPilotApp : Application() {
         if (agentController.phase.value.isActive) {
             agentController.submitBargeIn(cleaned)
         } else {
+            lastSpokenPhaseKey = ""
             agentController.start(cleaned)
         }
     }
@@ -515,7 +534,7 @@ class SkyPilotApp : Application() {
                 if (msg.startsWith("Failed")) null else "TORCH" to msg
             }
             is LocalCommandRouter.LocalCommand.Volume -> {
-                val ok = service?.adjustVolume(cmd.direction) ?: adjustVolumeDirect(cmd.direction)
+                val ok = service?.adjustVolume(cmd.direction) ?: DeviceControlHelper.adjustVolume(this, cmd.direction)
                 if (ok) "VOLUME" to "Volume ${cmd.direction}" else null
             }
             is LocalCommandRouter.LocalCommand.Brightness -> {
@@ -533,21 +552,21 @@ class SkyPilotApp : Application() {
                 if (msg.startsWith("Failed")) null else "SPEAKER" to msg
             }
             is LocalCommandRouter.LocalCommand.Media -> {
-                val msg = service?.mediaControl(cmd.command) ?: dispatchMediaKeyDirect(cmd.command)
+                val msg = service?.mediaControl(cmd.command) ?: DeviceControlHelper.dispatchMediaKey(this, cmd.command)
                 if (msg.startsWith("Failed")) null else "MEDIA" to msg
             }
             is LocalCommandRouter.LocalCommand.Camera -> {
-                val msg = service?.openCamera(cmd.mode) ?: openCameraDirect(cmd.mode)
+                val msg = service?.openCamera(cmd.mode) ?: DeviceControlHelper.openCamera(this, cmd.mode)
                 if (msg.startsWith("Failed")) null else "CAMERA" to msg
             }
             is LocalCommandRouter.LocalCommand.SettingsSection -> {
-                val ok = service?.openSettings(cmd.section) ?: openSettingsDirect(cmd.section)
+                val ok = service?.openSettings(cmd.section) ?: DeviceControlHelper.openSettings(this, cmd.section)
                 if (ok) "SETTINGS" to "Opened ${cmd.section} settings" else null
             }
             is LocalCommandRouter.LocalCommand.OpenApp -> {
                 val match = DeviceControlHelper.findBestApp(this, cmd.target)
                 if (match != null) {
-                    val ok = service?.openApp(match.packageName) ?: launchPackageDirect(match.packageName)
+                    val ok = service?.openApp(match.packageName) ?: DeviceControlHelper.launchPackage(this, match.packageName)
                     if (ok) "OPEN_APP" to "Opened ${match.label}" else null
                 } else {
                     val fallbackLabel = DeviceControlHelper.launchKnownAppFallback(this, cmd.target)
@@ -592,92 +611,6 @@ class SkyPilotApp : Application() {
             summary = detail
         )
         return true
-    }
-
-    private fun adjustVolumeDirect(direction: String): Boolean {
-        return try {
-            val audio = getSystemService(AudioManager::class.java) ?: return false
-            val flag = when (direction) {
-                "up" -> AudioManager.ADJUST_RAISE
-                "down" -> AudioManager.ADJUST_LOWER
-                "mute" -> AudioManager.ADJUST_MUTE
-                else -> return false
-            }
-            audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, flag, AudioManager.FLAG_SHOW_UI)
-            true
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    private fun dispatchMediaKeyDirect(command: String): String {
-        val keyCode = when (command) {
-            "play_pause" -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
-            "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
-            "previous" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
-            "stop" -> KeyEvent.KEYCODE_MEDIA_STOP
-            else -> return "Failed: unknown media command"
-        }
-        return try {
-            val audio = getSystemService(AudioManager::class.java) ?: return "Failed: AudioManager unavailable"
-            audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
-            audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
-            "Media $command"
-        } catch (_: Exception) {
-            "Failed media control"
-        }
-    }
-
-    private fun openCameraDirect(mode: String): String {
-        return try {
-            val action = if (mode == "video") {
-                MediaStore.INTENT_ACTION_VIDEO_CAMERA
-            } else {
-                MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA
-            }
-            val intent = Intent(action).apply {
-                if (mode == "selfie") {
-                    putExtra("android.intent.extras.CAMERA_FACING", 1)
-                    putExtra("android.intent.extras.LENS_FACING_FRONT", 1)
-                }
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            startActivity(intent)
-            "Opened $mode camera"
-        } catch (_: Exception) {
-            "Failed opening camera"
-        }
-    }
-
-    private fun openSettingsDirect(section: String): Boolean {
-        val action = when (section) {
-            "wifi" -> Settings.ACTION_WIFI_SETTINGS
-            "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
-            "display" -> Settings.ACTION_DISPLAY_SETTINGS
-            "sound" -> Settings.ACTION_SOUND_SETTINGS
-            "battery" -> Settings.ACTION_BATTERY_SAVER_SETTINGS
-            "apps" -> Settings.ACTION_APPLICATION_SETTINGS
-            "storage" -> Settings.ACTION_INTERNAL_STORAGE_SETTINGS
-            "accessibility" -> Settings.ACTION_ACCESSIBILITY_SETTINGS
-            else -> Settings.ACTION_SETTINGS
-        }
-        return try {
-            startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            true
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    private fun launchPackageDirect(packageName: String): Boolean {
-        return try {
-            val intent = packageManager.getLaunchIntentForPackage(packageName) ?: return false
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            startActivity(intent)
-            true
-        } catch (_: Exception) {
-            false
-        }
     }
 
     private data class BaseVoiceOverlayState(

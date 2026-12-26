@@ -13,7 +13,8 @@ import java.util.concurrent.atomic.AtomicLong
 
 class VoiceSpeaker(
     context: Context,
-    private val enabledProvider: () -> Boolean
+    private val enabledProvider: () -> Boolean,
+    private val preferredLanguageTagProvider: () -> String = { "" }
 ) {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -156,7 +157,7 @@ class VoiceSpeaker(
 
     private fun applyBestLocaleForText(engine: TextToSpeech, text: String) {
         try {
-            val primaryTag = detectSpeechLanguageTag(text)
+            val primaryTag = detectSpeechLanguageTag(text, preferredLanguageTagProvider())
             val candidates = listOf(
                 Locale.forLanguageTag(primaryTag),
                 Locale.forLanguageTag("en-IN"),
@@ -207,7 +208,10 @@ class VoiceSpeaker(
         private const val ECHO_TAIL_COOLDOWN_MS = 280L
         private const val MAX_SPEECH_LOCK_MS = 12_000L
 
-        internal fun detectSpeechLanguageTag(text: String): String {
+        internal fun detectSpeechLanguageTag(
+            text: String,
+            preferredLanguageTag: String = ""
+        ): String {
             var devanagari = 0
             var bengali = 0
             var gurmukhi = 0
@@ -217,8 +221,12 @@ class VoiceSpeaker(
             var telugu = 0
             var kannada = 0
             var malayalam = 0
+            var arabic = 0
+            var meitei = 0
+            var olChiki = 0
             for (ch in text) {
                 when (ch.code) {
+                    in 0x0600..0x06FF -> arabic++
                     in 0x0900..0x097F -> devanagari++
                     in 0x0980..0x09FF -> bengali++
                     in 0x0A00..0x0A7F -> gurmukhi++
@@ -228,10 +236,21 @@ class VoiceSpeaker(
                     in 0x0C00..0x0C7F -> telugu++
                     in 0x0C80..0x0CFF -> kannada++
                     in 0x0D00..0x0D7F -> malayalam++
+                    in 0x1C50..0x1C7F -> olChiki++
+                    in 0xABC0..0xABFF -> meitei++
                 }
             }
+            val prefBase = preferredLanguageTag.trim().substringBefore('-').lowercase(Locale.ROOT)
+            val devanagariTag = when (prefBase) {
+                "mr", "ne", "sa", "kok", "mai", "doi", "brx" -> "$prefBase-IN"
+                else -> "hi-IN"
+            }
+            val arabicTag = when (prefBase) {
+                "ur", "sd", "ks" -> "$prefBase-IN"
+                else -> "ur-IN"
+            }
             val counts = listOf(
-                "hi-IN" to devanagari,
+                devanagariTag to devanagari,
                 "bn-IN" to bengali,
                 "pa-IN" to gurmukhi,
                 "gu-IN" to gujarati,
@@ -239,7 +258,10 @@ class VoiceSpeaker(
                 "ta-IN" to tamil,
                 "te-IN" to telugu,
                 "kn-IN" to kannada,
-                "ml-IN" to malayalam
+                "ml-IN" to malayalam,
+                arabicTag to arabic,
+                "mni-IN" to meitei,
+                "sat-IN" to olChiki
             )
             val best = counts.maxByOrNull { it.second }
             return if (best != null && best.second > 0) best.first else "en-IN"

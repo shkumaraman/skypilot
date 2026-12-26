@@ -5,7 +5,6 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,9 +15,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
@@ -54,13 +52,13 @@ fun StatusPulseDot(
         label = "pulseAlpha"
     )
     Box(
-        modifier = modifier.size(14.dp),
+        modifier = modifier.size(12.dp),
         contentAlignment = Alignment.Center
     ) {
         if (isPulsing) {
             Box(
                 modifier = Modifier
-                    .size(14.dp)
+                    .size(12.dp)
                     .alpha(alpha * 0.45f)
                     .clip(CircleShape)
                     .background(color)
@@ -68,7 +66,7 @@ fun StatusPulseDot(
         }
         Box(
             modifier = Modifier
-                .size(8.dp)
+                .size(7.dp)
                 .alpha(if (isPulsing) 0.7f + 0.3f * alpha else 1f)
                 .clip(CircleShape)
                 .background(color)
@@ -85,9 +83,8 @@ fun TelemetryPill(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(999.dp),
-        color = backgroundColor,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.4f))
+        shape = CircleShape,
+        color = backgroundColor
     ) {
         Text(
             text = text,
@@ -103,32 +100,21 @@ fun TelemetryPill(
 @Composable
 fun StudioSectionCard(
     modifier: Modifier = Modifier,
-    borderColor: Color = MaterialTheme.colorScheme.outlineVariant,
-    containerColor: Color = MaterialTheme.colorScheme.surface,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    ElevatedCard(
+    Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.elevatedCardColors(
-            containerColor = containerColor
-        ),
-        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 2.dp)
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = containerColor)
     ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            color = Color.Transparent,
-            border = BorderStroke(1.dp, borderColor)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                content = content
-            )
-        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            content = content
+        )
     }
 }
 
@@ -149,18 +135,9 @@ fun <T> SegmentedChoiceRow(
             SegmentedButton(
                 selected = isSelected,
                 onClick = { onSelect(value) },
-                icon = {},
                 shape = SegmentedButtonDefaults.itemShape(
                     index = index,
                     count = options.size
-                ),
-                colors = SegmentedButtonDefaults.colors(
-                    activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    activeContentColor = MaterialTheme.colorScheme.primary,
-                    activeBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
-                    inactiveContainerColor = MaterialTheme.colorScheme.background,
-                    inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    inactiveBorderColor = MaterialTheme.colorScheme.outlineVariant
                 ),
                 modifier = Modifier
                     .heightIn(min = 48.dp)
@@ -168,7 +145,6 @@ fun <T> SegmentedChoiceRow(
             ) {
                 Text(
                     text = label,
-                    style = MaterialTheme.typography.labelLarge,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )

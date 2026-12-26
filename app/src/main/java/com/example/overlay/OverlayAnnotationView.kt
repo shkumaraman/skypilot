@@ -284,6 +284,21 @@ class OverlayAnnotationView(context: Context) : View(context) {
                 canvas.drawLine(startX, startY, visual.x, visual.y, swipePaint)
                 drawArrowHead(canvas, startX, startY, visual.x, visual.y, 14f * density, BRAND_BLUE, alpha)
             }
+            AnnotationShape.BOX -> {
+                val halfW = 34f * density * pulse
+                val halfH = 22f * density * pulse
+                val boxRect = RectF(
+                    visual.x - halfW,
+                    visual.y - halfH,
+                    visual.x + halfW,
+                    visual.y + halfH
+                )
+                val corner = 8f * density
+                fillGlowPaint.color = COBALT
+                fillGlowPaint.alpha = (alpha * 0.14f).toInt()
+                canvas.drawRoundRect(boxRect, corner, corner, fillGlowPaint)
+                canvas.drawRoundRect(boxRect, corner, corner, ringPaint)
+            }
             AnnotationShape.LABEL -> {
                 fillGlowPaint.color = BRAND_BLUE
                 fillGlowPaint.alpha = alpha

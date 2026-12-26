@@ -17,6 +17,8 @@ import com.example.device.DeviceControlHelper
 import com.example.model.AgentConfig
 import com.example.model.AgentPhase
 import com.example.model.AppTab
+import com.example.model.AppThemeMode
+import com.example.model.DrawerDestination
 import com.example.model.EndpointPreset
 import com.example.model.PerceptionMode
 import com.example.model.PermissionSnapshot
@@ -25,6 +27,7 @@ import com.example.model.StepLogEntry
 import com.example.model.UserMemoryProfile
 import com.example.model.VoiceLanguageMode
 import com.example.network.TestConnectionResult
+import com.example.network.WebSearchResult
 import com.example.notifications.SkyPilotNotificationListenerService
 import com.example.voice.IndicModelState
 import kotlinx.coroutines.Job
@@ -41,12 +44,23 @@ data class ConnectionTestUiState(
     val isError: Boolean = false
 )
 
+data class WebSearchUiState(
+    val query: String = "",
+    val isSearching: Boolean = false,
+    val results: List<WebSearchResult> = emptyList(),
+    val error: String? = null,
+    val hasSearched: Boolean = false
+)
+
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as SkyPilotApp
 
     private val _selectedTab = MutableStateFlow(AppTab.CONSOLE)
     val selectedTab: StateFlow<AppTab> = _selectedTab.asStateFlow()
+
+    private val _activeDrawerPage = MutableStateFlow<DrawerDestination?>(null)
+    val activeDrawerPage: StateFlow<DrawerDestination?> = _activeDrawerPage.asStateFlow()
 
     private val _commandInput = MutableStateFlow("")
     val commandInput: StateFlow<String> = _commandInput.asStateFlow()
@@ -58,6 +72,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _testState = MutableStateFlow(ConnectionTestUiState())
     val testState: StateFlow<ConnectionTestUiState> = _testState.asStateFlow()
+
+    private val _webSearchState = MutableStateFlow(WebSearchUiState())
+    val webSearchState: StateFlow<WebSearchUiState> = _webSearchState.asStateFlow()
 
     private val _permissions = MutableStateFlow(PermissionSnapshot())
     val permissions: StateFlow<PermissionSnapshot> = _permissions.asStateFlow()
@@ -107,10 +124,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectTab(tab: AppTab) {
         flushPendingMemorySave()
+        _activeDrawerPage.value = null
         _selectedTab.value = tab
         if (tab == AppTab.SETUP || tab == AppTab.CONSOLE) {
             refreshPermissions()
         }
+    }
+
+    fun openDrawerPage(page: DrawerDestination) {
+        flushPendingMemorySave()
+        _activeDrawerPage.value = page
+        if (page == DrawerDestination.HELP_FEEDBACK) {
+            refreshPermissions()
+        }
+    }
+
+    fun closeDrawerPage() {
+        flushPendingMemorySave()
+        _activeDrawerPage.value = null
     }
 
     fun updateCommandInput(text: String) {
@@ -206,6 +237,73 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         app.updateStoredConfig(updated)
     }
 
+    fun updateThemeMode(mode: AppThemeMode) {
+        _draftConfig.update { it.copy(themeMode = mode) }
+        val updated = app.configState.value.copy(themeMode = mode)
+        app.updateStoredConfig(updated)
+    }
+
+    fun updateDynamicColorEnabled(enabled: Boolean) {
+        _draftConfig.update { it.copy(dynamicColorEnabled = enabled) }
+        val updated = app.configState.value.copy(dynamicColorEnabled = enabled)
+        app.updateStoredConfig(updated)
+    }
+
+    fun updateWebSearchEnabled(enabled: Boolean) {
+        _draftConfig.update { it.copy(webSearchEnabled = enabled) }
+        val updated = app.configState.value.copy(webSearchEnabled = enabled)
+        app.updateStoredConfig(updated)
+    }
+
+    fun updateWebSearchQuery(query: String) {
+        _webSearchState.update { it.copy(query = query, error = null) }
+    }
+
+    fun runInAppWebSearch(queryOverride: String? = null) {
+        val target = (queryOverride ?: _webSearchState.value.query).trim()
+        if (target.isEmpty()) return
+        if (!savedConfig.value.webSearchEnabled) {
+            _webSearchState.update {
+                it.copy(
+                    query = target,
+                    isSearching = false,
+                    error = "Enable Web Search in Preferences first.",
+                    hasSearched = true
+                )
+            }
+            return
+        }
+        _webSearchState.update {
+            it.copy(query = target, isSearching = true, error = null, hasSearched = true)
+        }
+        viewModelScope.launch {
+            app.webSearchClient.search(target, maxResults = 6).fold(
+                onSuccess = { results ->
+                    _webSearchState.update {
+                        it.copy(
+                            isSearching = false,
+                            results = results,
+                            error = if (results.isEmpty()) "No results found." else null
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _webSearchState.update {
+                        it.copy(
+                            isSearching = false,
+                            results = emptyList(),
+                            error = err.message ?: "Search failed. Check your internet connection."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun clearWebSearch() {
+        _webSearchState.value = WebSearchUiState()
+    }
+
     fun downloadVoiceModel() = app.downloadVoiceModel()
 
     fun cancelVoiceModelDownload() = app.cancelVoiceModelDownload()
@@ -283,14 +381,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val autoListen = permissions.value.micGranted && savedConfig.value.handsFreeMic
-        app.launchFloatingPilot(autoListen = autoListen)
-        onLaunchedToBackground()
+        if (app.launchFloatingPilot(autoListen = autoListen)) {
+            onLaunchedToBackground()
+        }
     }
 
     fun launchFloatingOrbOnly(onLaunchedToBackground: () -> Unit) {
         val autoListen = permissions.value.micGranted && savedConfig.value.handsFreeMic
-        app.launchFloatingPilot(autoListen = autoListen)
-        onLaunchedToBackground()
+        if (app.launchFloatingPilot(autoListen = autoListen)) {
+            onLaunchedToBackground()
+        }
     }
 
     fun hideFloatingOrb() = app.hideFloatingPilot()
@@ -382,7 +482,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             dndAccessGranted = DeviceControlHelper.hasDndAccess(app)
         )
         if (micGranted) {
-            app.ensureContinuousMicActive(startImmediately = false)
+            app.ensureContinuousMicActive(startImmediately = false, reportErrors = false)
         }
     }
 }

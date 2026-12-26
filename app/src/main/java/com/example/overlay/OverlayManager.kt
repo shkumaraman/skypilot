@@ -42,7 +42,8 @@ class OverlayManager(
 
     private val windowManager = context.getSystemService(WindowManager::class.java)
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val density = context.resources.displayMetrics.density
+    private val density: Float
+        get() = context.resources.displayMetrics.density
 
     private var annotationView: OverlayAnnotationView? = null
     private var rootContainer: LinearLayout? = null

@@ -73,7 +73,9 @@ class IndicModelManager(
     private val rootDir = File(context.filesDir, ROOT_DIR_NAME)
     private val legacyWhisperDir = File(context.filesDir, LEGACY_WHISPER_DIR_NAME)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile
     private var downloadJob: Job? = null
+    @Volatile
     private var activeLangCode: String = resolveModelCode(initialLanguage)
 
     private val _state = MutableStateFlow(inspectLocalState(activeLangCode))
@@ -252,22 +254,31 @@ class IndicModelManager(
     }
 
     fun cancelDownload() {
-        downloadJob?.cancel()
+        val job = downloadJob
         downloadJob = null
-        cleanupPartFiles(File(rootDir, activeLangCode))
-        _state.value = inspectLocalState(activeLangCode)
+        val code = activeLangCode
+        job?.cancel()
+        scope.launch {
+            job?.join()
+            cleanupPartFiles(File(rootDir, code))
+            _state.value = inspectLocalState(activeLangCode)
+        }
     }
 
     fun deleteModel(mode: VoiceLanguageMode, onDeleted: (() -> Unit)? = null) {
         val code = resolveModelCode(mode)
-        downloadJob?.cancel()
+        val job = downloadJob
         downloadJob = null
+        job?.cancel()
         onDeleted?.invoke()
-        try {
-            File(rootDir, code).deleteRecursively()
-        } catch (_: Exception) {
+        scope.launch {
+            job?.join()
+            try {
+                File(rootDir, code).deleteRecursively()
+            } catch (_: Exception) {
+            }
+            _state.value = inspectLocalState(activeLangCode)
         }
-        _state.value = inspectLocalState(activeLangCode)
     }
 
     private fun cleanupPartFiles(dir: File) {
@@ -333,7 +344,7 @@ class IndicModelManager(
                 return if (base in SUPPORTED_CODES) base else "hi"
             }
             val sysLang = deviceLocale.language.trim().lowercase(Locale.ROOT)
-            return if (sysLang in SUPPORTED_CODES) sysLang else "hi"
+            return if (sysLang in SUPPORTED_CODES) sysLang else "en"
         }
 
         internal fun modelUrlFor(code: String): String = "$HF_BASE_URL/$code/$MODEL_FILE"

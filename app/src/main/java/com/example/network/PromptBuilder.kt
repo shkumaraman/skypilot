@@ -123,7 +123,7 @@ tap{x,y} | double_tap{x,y} | long_press{x,y} | swipe{x1,y1,x2,y2} | drag{x1,y1,x
 draw_path{strokes:[[{x,y},...]],coord_space:"normalized"} (0..1000 safe box; omit=px) | draw_text{text,cx?,cy?,font_size?}
 type{text} | delete_char{count?} | clear_text | select_all | copy_selection | paste | press_enter | clipboard_set{text} | share_text{text}
 scroll{direction:up|down|left|right} | scroll_find{query,direction,max_scrolls} | tap_text{query}
-back | home | recents | close_current{mode:auto|popup|app|all} | open_app{name_or_package} | open_url{url} | web_search{query}
+back | home | recents | close_current{mode:auto|popup|app|all} | open_app{name_or_package} | open_url{url} | web_search{query} | search_web{query} | read_url{url}
 call_contact{target} | dial_number{target} | toggle_speaker{mode:on|off|toggle} | send_sms{phone,message}
 read_notifications{query} | reply_notification{target,message} | dismiss_notification{target}
 set_alarm{hour:0-23,minute,label} | set_timer{seconds,label} | toggle_torch{mode:on|off|toggle} | media_control{command:play_pause|next|previous|stop}
@@ -135,13 +135,13 @@ remember{fact} | forget{query} | ask_user{question} | ask_confirm{reason} | done
 
 Rules:
 1. Prefer 1-step tools; finish with done.
-2. Unclear/missing info -> ask_user.
-3. Sequences/counts/tables/alphabets: write full items, no shorthand.
-4. Draw with draw_path (normalized) or draw_text.
-5. Off-screen -> scroll_find/scroll; sliders -> drag using b:[l,t,r,b].
-6. "this app/popup" (any language) -> close_current.
-7. Screen summary/date/time -> answer directly in done using Current local time.
-8. Follow Recent actions, Saved memory, URGENT BARGE-IN UPDATE.
+2. Missing info -> ask_user.
+3. Sequences/tables: write full items.
+4. Draw: draw_path (normalized) or draw_text.
+5. Off-screen -> scroll_find/scroll; sliders -> drag b:[l,t,r,b].
+6. "this app/popup" -> close_current.
+7. Screen/Current local time -> answer in done.
+8. Follow Recent actions, memory, URGENT BARGE-IN.
 Ex: {"action":"tap","x":540,"y":960,"reason":"Tap send"}
         """.trimIndent()
     }

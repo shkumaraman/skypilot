@@ -28,10 +28,10 @@ object DeviceControlHelper {
         listOf(
             "yt", "youtube", "you tube",
             "यूट्यूब", "युट्यूब", "यू ट्यूब", "यूटुब", "युटुब",
-            "ইউটিউব", "ইউ টিউব", "यूटिउब",
+            "ইউটিউব", "ইউ টিউব",
             "યૂટ્યુબ", "યુટ્યુબ", "યુ ટ્યુબ",
             "ਯੂਟਿਊਬ", "ਯੂ ਟਿਊਬ",
-            "யூடியூப்", "யூடியூப்", "யூ டியூப்",
+            "யூடியூப்", "யூ டியூப்",
             "యూట్యూబ్", "యూ ట్యూబ్",
             "ಯೂಟ್ಯೂಬ್", "ಯೂ ಟ್ಯೂಬ್",
             "യൂട്യൂബ്", "യൂ ട്യൂബ്",
@@ -360,20 +360,20 @@ object DeviceControlHelper {
                 val s = when {
                     pkgLower == cand || labelLower == cand -> 100
                     labelCompact.isNotEmpty() && labelCompact == candCompact -> 95
-                    labelLower.startsWith(cand) -> 85
-                    labelLower.contains(cand) -> 75
-                    pkgLower.contains(cand) -> 65
+                    cand.length >= 2 && labelLower.startsWith(cand) -> 85
+                    cand.length >= 3 && labelLower.contains(cand) -> 75
+                    cand.length >= 4 && pkgLower.contains(cand) -> 65
                     else -> {
                         val tokens = cand.split(Regex("\\s+")).filter { it.length >= 2 }
-                        if (tokens.isNotEmpty() && tokens.all { labelLower.contains(it) }) 60 else 0
+                        if (tokens.size >= 2 && tokens.all { labelLower.contains(it) }) 65 else 0
                     }
                 }
                 if (s > score) score = s
             }
-            if (score == 0 && compactQ.length >= 3 && labelCompact.contains(compactQ)) {
-                score = 55
+            if (score == 0 && compactQ.length >= 4 && labelCompact.contains(compactQ)) {
+                score = 65
             }
-            if (score > (best?.first ?: 0)) {
+            if (score >= MIN_APP_MATCH_SCORE && score > (best?.first ?: 0)) {
                 best = score to app
             }
         }
@@ -409,10 +409,13 @@ object DeviceControlHelper {
                 if (intent != null) {
                     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     context.startActivity(intent)
-                    return when (key) {
-                        "youtube" -> "YouTube"
-                        "play store", "playstore" -> "Play Store"
-                        else -> "Gmail"
+                    return when (pkg) {
+                        "com.google.android.youtube" -> "YouTube"
+                        "com.android.vending" -> "Play Store"
+                        "com.google.android.gm" -> "Gmail"
+                        "com.microsoft.office.outlook" -> "Outlook"
+                        "com.samsung.android.email.provider" -> "Samsung Email"
+                        else -> resolveAppLabelForPackage(context, pkg).ifBlank { pkg }
                     }
                 }
             } catch (_: Exception) {
@@ -420,15 +423,6 @@ object DeviceControlHelper {
         }
         if (key == "email" || key == "mail" || key == "gmail") {
             if (openEmailAppDirect(context)) return "Email"
-        }
-        if (key == "play store" || key == "playstore") {
-            try {
-                val marketIntent = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.android.vending"))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(marketIntent)
-                return "Play Store"
-            } catch (_: Exception) {
-            }
         }
         return null
     }
@@ -478,6 +472,100 @@ object DeviceControlHelper {
             pm.getApplicationLabel(info).toString()
         } catch (_: Exception) {
             ""
+        }
+    }
+
+    private const val MIN_APP_MATCH_SCORE = 65
+
+    fun adjustVolume(context: Context, direction: String): Boolean {
+        return try {
+            val audio = context.getSystemService(android.media.AudioManager::class.java) ?: return false
+            val flag = when (direction.trim().lowercase()) {
+                "up" -> android.media.AudioManager.ADJUST_RAISE
+                "down" -> android.media.AudioManager.ADJUST_LOWER
+                "mute" -> android.media.AudioManager.ADJUST_MUTE
+                "unmute" -> android.media.AudioManager.ADJUST_UNMUTE
+                else -> return false
+            }
+            audio.adjustStreamVolume(
+                android.media.AudioManager.STREAM_MUSIC,
+                flag,
+                android.media.AudioManager.FLAG_SHOW_UI
+            )
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun dispatchMediaKey(context: Context, command: String): String {
+        val keyCode = when (command.trim().lowercase()) {
+            "play_pause" -> android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+            "next" -> android.view.KeyEvent.KEYCODE_MEDIA_NEXT
+            "previous" -> android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS
+            "stop" -> android.view.KeyEvent.KEYCODE_MEDIA_STOP
+            else -> return "Failed: unknown media command"
+        }
+        return try {
+            val audio = context.getSystemService(android.media.AudioManager::class.java)
+                ?: return "Failed: AudioManager unavailable"
+            audio.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, keyCode))
+            audio.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, keyCode))
+            "media $command"
+        } catch (_: Exception) {
+            "Failed media control"
+        }
+    }
+
+    fun openCamera(context: Context, mode: String): String {
+        return try {
+            val action = if (mode.equals("video", ignoreCase = true)) {
+                android.provider.MediaStore.INTENT_ACTION_VIDEO_CAMERA
+            } else {
+                android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA
+            }
+            val intent = Intent(action).apply {
+                if (mode.equals("selfie", ignoreCase = true)) {
+                    putExtra("android.intent.extras.CAMERA_FACING", 1)
+                    putExtra("android.intent.extras.LENS_FACING_FRONT", 1)
+                }
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            "opened camera ($mode)"
+        } catch (_: Exception) {
+            "Failed: Camera app unavailable"
+        }
+    }
+
+    fun openSettings(context: Context, section: String): Boolean {
+        val action = when (section.trim().lowercase()) {
+            "wifi", "wi-fi" -> Settings.ACTION_WIFI_SETTINGS
+            "bluetooth", "bt" -> Settings.ACTION_BLUETOOTH_SETTINGS
+            "display", "brightness" -> Settings.ACTION_DISPLAY_SETTINGS
+            "sound", "volume" -> Settings.ACTION_SOUND_SETTINGS
+            "battery" -> Settings.ACTION_BATTERY_SAVER_SETTINGS
+            "apps", "applications" -> Settings.ACTION_APPLICATION_SETTINGS
+            "storage" -> Settings.ACTION_INTERNAL_STORAGE_SETTINGS
+            "accessibility" -> Settings.ACTION_ACCESSIBILITY_SETTINGS
+            else -> Settings.ACTION_SETTINGS
+        }
+        return try {
+            context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun launchPackage(context: Context, packageName: String): Boolean {
+        return try {
+            val intent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
         }
     }
 

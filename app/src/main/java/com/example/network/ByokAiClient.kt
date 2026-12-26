@@ -104,15 +104,13 @@ class ByokAiClient(
     internal fun buildOpenAiReasoningParams(baseUrl: String, modelName: String): Map<String, Any>? {
         val url = baseUrl.trim().lowercase()
         val m = modelName.trim().lowercase().removePrefix("models/")
-        if (url.contains("openrouter.ai")) {
-            return mapOf("reasoning" to mapOf("effort" to "low"))
-        }
         val isReasoningModel = OPENAI_REASONING_MODEL_REGEX.containsMatchIn(m) ||
             REASONING_MODEL_MARKERS.any { m.contains(it) }
-        return if (isReasoningModel) {
-            mapOf("reasoning_effort" to "low")
+        if (!isReasoningModel) return null
+        return if (url.contains("openrouter.ai")) {
+            mapOf("reasoning" to mapOf("effort" to "low"))
         } else {
-            null
+            mapOf("reasoning_effort" to "low")
         }
     }
 
@@ -375,11 +373,7 @@ class ByokAiClient(
                 buildOpenAiReasoningParams(config.baseUrl, config.modelName) != null &&
                 (raw.contains("reasoning", ignoreCase = true) ||
                     raw.contains("thinking", ignoreCase = true) ||
-                    raw.contains("effort", ignoreCase = true) ||
-                    raw.contains("unknown", ignoreCase = true) ||
-                    raw.contains("unsupported", ignoreCase = true) ||
-                    raw.contains("extra", ignoreCase = true) ||
-                    raw.contains("invalid", ignoreCase = true))
+                    raw.contains("effort", ignoreCase = true))
             ) {
                 return executeOpenAi(
                     config = config,
@@ -389,7 +383,8 @@ class ByokAiClient(
                     maxTokens = maxTokens,
                     includeJsonMode = includeJsonMode,
                     includeFastReasoning = false,
-                    started = started
+                    started = started,
+                    hasShrunkPrompt = hasShrunkPrompt
                 )
             }
             if (code == 400 && includeJsonMode && raw.contains("response_format", ignoreCase = true)) {
@@ -435,19 +430,6 @@ class ByokAiClient(
                         )
                     }
                 }
-                if (!imageBase64Jpeg.isNullOrBlank()) {
-                    return executeOpenAi(
-                        config = config,
-                        systemPrompt = systemPrompt,
-                        userPrompt = userPrompt,
-                        imageBase64Jpeg = null,
-                        maxTokens = maxTokens,
-                        includeJsonMode = includeJsonMode,
-                        includeFastReasoning = includeFastReasoning,
-                        started = started,
-                        hasShrunkPrompt = true
-                    )
-                }
             }
             if (code in TRANSIENT_HTTP_CODES) {
                 return AttemptOutcome.RetryableHttp(code, raw)
@@ -489,9 +471,7 @@ class ByokAiClient(
         val elapsed = System.currentTimeMillis() - started
         if (code !in 200..299) {
             if (code == 400 && includeThinkingConfig &&
-                (raw.contains("thinking", ignoreCase = true) ||
-                    raw.contains("unknown name", ignoreCase = true) ||
-                    raw.contains("invalid", ignoreCase = true))
+                raw.contains("thinking", ignoreCase = true)
             ) {
                 return executeGemini(
                     config = config,
@@ -531,18 +511,6 @@ class ByokAiClient(
                             hasShrunkPrompt = true
                         )
                     }
-                }
-                if (!imageBase64Jpeg.isNullOrBlank()) {
-                    return executeGemini(
-                        config = config,
-                        systemPrompt = systemPrompt,
-                        userPrompt = userPrompt,
-                        imageBase64Jpeg = null,
-                        maxTokens = maxTokens,
-                        includeThinkingConfig = includeThinkingConfig,
-                        started = started,
-                        hasShrunkPrompt = true
-                    )
                 }
             }
             if (code in TRANSIENT_HTTP_CODES) {

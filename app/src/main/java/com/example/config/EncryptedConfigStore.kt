@@ -5,7 +5,9 @@ import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import android.util.Log
 import com.example.model.AgentConfig
+import com.example.model.AppThemeMode
 import com.example.model.PerceptionMode
 import com.example.model.ProviderFormat
 import com.example.model.UserMemoryProfile
@@ -48,6 +50,11 @@ class EncryptedConfigStore(context: Context) {
         val voiceLang = VoiceLanguageMode.entries.firstOrNull { it.name == langName }
             ?: VoiceLanguageMode.AUTO
         val fastThinking = prefs.getBoolean(KEY_FAST_THINKING_ENABLED, true)
+        val themeModeName = prefs.getString(KEY_THEME_MODE, AppThemeMode.SYSTEM.name)
+        val themeMode = AppThemeMode.entries.firstOrNull { it.name == themeModeName }
+            ?: AppThemeMode.SYSTEM
+        val dynamicColorEnabled = prefs.getBoolean(KEY_DYNAMIC_COLOR_ENABLED, true)
+        val webSearchEnabled = prefs.getBoolean(KEY_WEB_SEARCH_ENABLED, true)
         val migratedModel = if (storedModel.trim() == LEGACY_NVIDIA_MODEL) {
             CURRENT_NVIDIA_MODEL
         } else {
@@ -66,7 +73,10 @@ class EncryptedConfigStore(context: Context) {
             memoryProfile = memoryProfile,
             spokenRepliesEnabled = spokenReplies,
             voiceLanguage = voiceLang,
-            fastThinkingEnabled = fastThinking
+            fastThinkingEnabled = fastThinking,
+            themeMode = themeMode,
+            dynamicColorEnabled = dynamicColorEnabled,
+            webSearchEnabled = webSearchEnabled
         )
         return if (migratedModel != storedModel) {
             val updated = if (wasVerified) {
@@ -82,16 +92,15 @@ class EncryptedConfigStore(context: Context) {
     }
 
     fun save(config: AgentConfig) {
-        val encryptedKey = if (config.apiKey.isBlank()) "" else encrypt(config.apiKey.trim())
-        val encryptedMemory = if (!config.memoryProfile.hasAnyData()) {
+        val encryptedKey: String? = if (config.apiKey.isBlank()) "" else encrypt(config.apiKey.trim())
+        val encryptedMemory: String? = if (!config.memoryProfile.hasAnyData()) {
             ""
         } else {
             encrypt(encodeMemoryProfile(config.memoryProfile))
         }
-        prefs.edit()
+        val editor = prefs.edit()
             .putString(KEY_PROVIDER_FORMAT, config.providerFormat.name)
             .putString(KEY_BASE_URL, config.baseUrl.trim())
-            .putString(KEY_API_KEY_ENC, encryptedKey)
             .putString(KEY_MODEL_NAME, config.modelName.trim())
             .putString(KEY_PERCEPTION_MODE, config.perceptionMode.name)
             .putInt(
@@ -101,11 +110,23 @@ class EncryptedConfigStore(context: Context) {
             .putBoolean(KEY_HANDS_FREE_MIC_V2, config.handsFreeMic)
             .putBoolean(KEY_VERIFIED, config.isVerified)
             .putString(KEY_VERIFIED_SIG, config.lastVerifiedSignature)
-            .putString(KEY_MEMORY_PROFILE_ENC, encryptedMemory)
             .putBoolean(KEY_SPOKEN_REPLIES_ENABLED, config.spokenRepliesEnabled)
             .putString(KEY_VOICE_LANGUAGE_MODE, config.voiceLanguage.name)
             .putBoolean(KEY_FAST_THINKING_ENABLED, config.fastThinkingEnabled)
-            .apply()
+            .putString(KEY_THEME_MODE, config.themeMode.name)
+            .putBoolean(KEY_DYNAMIC_COLOR_ENABLED, config.dynamicColorEnabled)
+            .putBoolean(KEY_WEB_SEARCH_ENABLED, config.webSearchEnabled)
+        if (encryptedKey != null) {
+            editor.putString(KEY_API_KEY_ENC, encryptedKey)
+        } else {
+            Log.e(TAG, "Skipped overwriting API key because encryption failed.")
+        }
+        if (encryptedMemory != null) {
+            editor.putString(KEY_MEMORY_PROFILE_ENC, encryptedMemory)
+        } else {
+            Log.e(TAG, "Skipped overwriting memory profile because encryption failed.")
+        }
+        editor.apply()
     }
 
     private fun encodeMemoryProfile(profile: UserMemoryProfile): String {
@@ -156,15 +177,17 @@ class EncryptedConfigStore(context: Context) {
         return generator.generateKey()
     }
 
-    private fun encrypt(plainText: String): String {
+    private fun encrypt(plainText: String): String? {
         return try {
             encryptWithKey(plainText, getOrCreateKey())
-        } catch (_: Exception) {
+        } catch (first: Exception) {
+            Log.w(TAG, "Keystore encryption failed; regenerating key and retrying.", first)
             try {
                 resetKey()
                 encryptWithKey(plainText, getOrCreateKey())
-            } catch (_: Exception) {
-                ""
+            } catch (second: Exception) {
+                Log.e(TAG, "Keystore encryption failed after key reset.", second)
+                null
             }
         }
     }
@@ -200,12 +223,14 @@ class EncryptedConfigStore(context: Context) {
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
             String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to decrypt stored config value.", e)
             null
         }
     }
 
     companion object {
+        private const val TAG = "EncryptedConfigStore"
         private const val PREFS_NAME = "skypilot_keystore_config"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALIAS = "skypilot_api_key_aes256"
@@ -223,6 +248,9 @@ class EncryptedConfigStore(context: Context) {
         private const val KEY_SPOKEN_REPLIES_ENABLED = "spoken_replies_enabled"
         private const val KEY_VOICE_LANGUAGE_MODE = "voice_language_mode"
         private const val KEY_FAST_THINKING_ENABLED = "fast_thinking_enabled"
+        private const val KEY_THEME_MODE = "theme_mode"
+        private const val KEY_DYNAMIC_COLOR_ENABLED = "dynamic_color_enabled"
+        private const val KEY_WEB_SEARCH_ENABLED = "web_search_enabled"
         private const val LEGACY_NVIDIA_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
         private const val CURRENT_NVIDIA_MODEL = "qwen/qwen4-35b-a3b"
     }

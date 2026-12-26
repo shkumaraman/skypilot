@@ -200,7 +200,7 @@ class ActionJsonParserTest {
             assertTrue(modelUrl.endsWith("/$code/model.int8.onnx"))
         }
 
-        // AUTO resolves to device locale when supported, otherwise defaults to Hindi ("hi")
+        // AUTO resolves to device locale when supported, otherwise defaults to English ("en")
         assertEquals(
             "bn",
             com.example.voice.IndicModelManager.resolveModelCode(
@@ -216,7 +216,7 @@ class ActionJsonParserTest {
             )
         )
         assertEquals(
-            "hi",
+            "en",
             com.example.voice.IndicModelManager.resolveModelCode(
                 com.example.model.VoiceLanguageMode.AUTO,
                 java.util.Locale.forLanguageTag("es-ES")
@@ -252,35 +252,9 @@ class ActionJsonParserTest {
         assertEquals(0.06f, clampedHigh, 0.0001f)
         assertEquals(0.005f, clampedLow, 0.0001f)
 
-        // Whisper + AudioRecord stays ON during video/music and only yields during active phone/VoIP calls
-        assertTrue(
-            !com.example.voice.SpeechInputController.shouldYieldMicForMedia(
-                isTtsSpeaking = false,
-                isMusicActive = true,
-                isInCallMode = false
-            )
-        )
-        assertTrue(
-            !com.example.voice.SpeechInputController.shouldYieldMicForMedia(
-                isTtsSpeaking = true,
-                isMusicActive = true,
-                isInCallMode = false
-            )
-        )
-        assertTrue(
-            com.example.voice.SpeechInputController.shouldYieldMicForMedia(
-                isTtsSpeaking = true,
-                isMusicActive = false,
-                isInCallMode = true
-            )
-        )
-        assertTrue(
-            !com.example.voice.SpeechInputController.shouldYieldMicForMedia(
-                isTtsSpeaking = false,
-                isMusicActive = false,
-                isInCallMode = false
-            )
-        )
+        // AudioRecord only yields during active phone/VoIP calls
+        assertTrue(!com.example.voice.SpeechInputController.shouldYieldMicForCall(isInCallMode = false))
+        assertTrue(com.example.voice.SpeechInputController.shouldYieldMicForCall(isInCallMode = true))
         assertEquals(
             900L,
             com.example.voice.SpeechInputController.computeMediaResumeWaitMs(
@@ -1513,6 +1487,101 @@ class ActionJsonParserTest {
         assertTrue(bodies[0].contains("\"max_tokens\":4096"))
         assertTrue(bodies[1].contains("\"max_tokens\":1024"))
         assertTrue(bodies[2].length < bodies[1].length)
+    }
+
+    @Test
+    fun testAuditFixesRegressions() {
+        // 1. AnnotationShape.BOX parses cleanly from box/rect/rectangle
+        assertEquals(com.example.model.AnnotationShape.BOX, com.example.model.AnnotationShape.fromRaw("box"))
+        assertEquals(com.example.model.AnnotationShape.BOX, com.example.model.AnnotationShape.fromRaw("rect"))
+        assertEquals(com.example.model.AnnotationShape.BOX, com.example.model.AnnotationShape.fromRaw("rectangle"))
+
+        // 2. LocalCommandRouter priority & word-boundary toggle matching
+        assertTrue(
+            com.example.agent.LocalCommandRouter.match("screen light up") is
+                com.example.agent.LocalCommandRouter.LocalCommand.Brightness
+        )
+        assertTrue(
+            com.example.agent.LocalCommandRouter.match("speaker volume up") is
+                com.example.agent.LocalCommandRouter.LocalCommand.Volume
+        )
+        val broadbandMatch = com.example.agent.LocalCommandRouter.match("torch broadband")
+        assertTrue(broadbandMatch !is com.example.agent.LocalCommandRouter.LocalCommand.Torch ||
+            broadbandMatch.mode != "off")
+
+        // 3. VoiceSpeaker detects Urdu, Meitei, Ol Chiki, and honors preferred Devanagari locale
+        assertEquals("ur-IN", com.example.voice.VoiceSpeaker.detectSpeechLanguageTag("السلام علیکم"))
+        assertEquals("mni-IN", com.example.voice.VoiceSpeaker.detectSpeechLanguageTag("ꯈꯨꯔꯨꯝꯖꯔꯤ"))
+        assertEquals("sat-IN", com.example.voice.VoiceSpeaker.detectSpeechLanguageTag("ᱡᱚᱦᱟᱨ"))
+        assertEquals("mr-IN", com.example.voice.VoiceSpeaker.detectSpeechLanguageTag("काम पूर्ण झाले", "mr-IN"))
+
+        // 4. OpenRouter non-reasoning model does not get blanket reasoning params
+        val client = ByokAiClient()
+        assertNull(client.buildOpenAiReasoningParams("https://openrouter.ai/api/v1", "openai/gpt-4o"))
+
+        // 5. Screen-dependent cached skill requires matching foreground package when provided
+        val cache = com.example.agent.AppSkillCache()
+        cache.recordSuccessfulFlow(
+            "Tap save button",
+            "com.example.editor",
+            listOf(AgentAction.TapText("Save")),
+            "Saved"
+        )
+        assertNull(cache.findExactReplayableSkill("Tap save button", foregroundPackage = "com.other.app"))
+        assertNotNull(cache.findExactReplayableSkill("Tap save button", foregroundPackage = "com.example.editor"))
+    }
+
+    @Test
+    fun testWebSearchAndReadUrl() {
+        // 1. ActionJsonParser parses search_web and read_url safely
+        val searchParsed = ActionJsonParser.parse("""{"action":"search_web","query":"weather delhi"}""", 1080, 2400)
+        assertTrue(searchParsed is ParseResult.Success)
+        val searchAction = (searchParsed as ParseResult.Success).action as AgentAction.SearchWeb
+        assertEquals("weather delhi", searchAction.query)
+
+        val readParsed = ActionJsonParser.parse("""{"action":"read_url","url":"example.com/news"}""", 1080, 2400)
+        assertTrue(readParsed is ParseResult.Success)
+        val readAction = (readParsed as ParseResult.Success).action as AgentAction.ReadUrl
+        assertEquals("https://example.com/news", readAction.url)
+
+        val blockedScheme = ActionJsonParser.parse("""{"action":"read_url","url":"file:///etc/passwd"}""", 1080, 2400)
+        assertTrue(blockedScheme is ParseResult.Failure)
+
+        // 2. DuckDuckGo Lite HTML parser + uddg unwrapping
+        val sampleHtml = """
+            <table>
+              <tr><td><a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2Fpage&amp;rut=123" class="result-link">Example &amp; Docs</a></td></tr>
+              <tr><td class="result-snippet">Fast <b>Kotlin</b> guide &amp; examples.</td></tr>
+            </table>
+        """.trimIndent()
+        val ddgResults = com.example.network.WebSearchClient.parseDuckDuckGoLiteHtml(sampleHtml, 5)
+        assertEquals(1, ddgResults.size)
+        assertEquals("Example & Docs", ddgResults[0].title)
+        assertEquals("https://example.org/page", ddgResults[0].url)
+        assertEquals("Fast Kotlin guide & examples.", ddgResults[0].snippet)
+
+        // 3. Wikipedia JSON fallback parser
+        val wikiJson = """{"query":{"search":[{"title":"Kotlin (programming language)","snippet":"A <span>cross-platform</span> language."}]}}"""
+        val wikiResults = com.example.network.WebSearchClient.parseWikipediaJson(wikiJson, 5)
+        assertEquals(1, wikiResults.size)
+        assertEquals("Kotlin (programming language)", wikiResults[0].title)
+        assertEquals("A cross-platform language.", wikiResults[0].snippet)
+        assertTrue(wikiResults[0].url.startsWith("https://en.wikipedia.org/wiki/"))
+
+        // 4. HTML text extraction strips scripts/styles
+        val pageHtml = "<html><head><title>Hello</title><style>.a{color:red}</style></head><body><script>alert(1)</script><p>Main content here.</p></body></html>"
+        val extracted = com.example.network.WebSearchClient.extractReadableText(pageHtml, 500)
+        assertTrue(extracted.contains("Hello"))
+        assertTrue(extracted.contains("Main content here."))
+        assertTrue(!extracted.contains("alert(1)"))
+        assertTrue(!extracted.contains("color:red"))
+
+        // 5. SSRF protection blocks localhost & private IPs
+        assertNotNull(com.example.network.WebSearchClient.validatePublicHttpUrl("http://localhost:8080/api"))
+        assertNotNull(com.example.network.WebSearchClient.validatePublicHttpUrl("http://127.0.0.1/secret"))
+        assertNotNull(com.example.network.WebSearchClient.validatePublicHttpUrl("http://192.168.1.1/admin"))
+        assertNotNull(com.example.network.WebSearchClient.validatePublicHttpUrl("http://169.254.169.254/latest/meta-data"))
+        assertNull(com.example.network.WebSearchClient.validatePublicHttpUrl("https://example.com/article"))
     }
 }
 

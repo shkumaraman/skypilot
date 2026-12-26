@@ -3,9 +3,7 @@ package com.example.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.widget.Toast
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,7 +24,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
@@ -39,16 +36,21 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -57,16 +59,13 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SuggestionChip
-import androidx.compose.material3.SuggestionChipDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -91,17 +90,7 @@ import com.example.model.StepStatus
 import com.example.ui.components.StatusPulseDot
 import com.example.ui.components.StudioSectionCard
 import com.example.ui.components.TelemetryPill
-import com.example.ui.theme.AmberSoft
-import com.example.ui.theme.BrandAmber
-import com.example.ui.theme.BrandBlue
-import com.example.ui.theme.BrandBlueSoft
-import com.example.ui.theme.CoralCrimson
-import com.example.ui.theme.CrimsonSoft
-import com.example.ui.theme.EmeraldSoft
-import com.example.ui.theme.InkPrimary
-import com.example.ui.theme.MintEmerald
-import com.example.ui.theme.PureWhite
-import com.example.ui.theme.SignalAmber
+import com.example.ui.theme.semanticColors
 
 @Composable
 fun ConsoleScreen(
@@ -133,14 +122,18 @@ fun ConsoleScreen(
     onOpenApi: () -> Unit,
     onOpenSetup: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenWebSearch: (() -> Unit)? = null,
+    onMenuClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val semantic = MaterialTheme.semanticColors
     val isCasting = permissions.mediaProjectionReady
     val isAnythingRunning = phase.isActive ||
         isOrbVisible ||
         isCasting ||
         isListening ||
         isSpeakingTts
+
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
@@ -149,7 +142,7 @@ fun ConsoleScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 680.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
@@ -158,7 +151,9 @@ fun ConsoleScreen(
                     phase = phase,
                     currentStep = currentStep,
                     isOrbVisible = isOrbVisible,
-                    isCasting = isCasting
+                    isCasting = isCasting,
+                    onOpenWebSearch = onOpenWebSearch,
+                    onMenuClick = onMenuClick
                 )
             }
 
@@ -176,8 +171,10 @@ fun ConsoleScreen(
                     ReadinessBanner(
                         title = stringResource(R.string.console_verify_banner_title),
                         body = stringResource(R.string.console_verify_banner_body),
-                        accent = SignalAmber,
-                        container = AmberSoft,
+                        iconTint = semantic.warning,
+                        titleColor = semantic.onWarningContainer,
+                        bodyColor = semantic.onWarningContainer,
+                        container = semantic.warningContainer,
                         tag = "banner_open_api",
                         onClick = onOpenApi
                     )
@@ -189,8 +186,10 @@ fun ConsoleScreen(
                     ReadinessBanner(
                         title = stringResource(R.string.console_perm_banner_title),
                         body = stringResource(R.string.console_perm_banner_body),
-                        accent = CoralCrimson,
-                        container = CrimsonSoft,
+                        iconTint = MaterialTheme.colorScheme.error,
+                        titleColor = MaterialTheme.colorScheme.onErrorContainer,
+                        bodyColor = MaterialTheme.colorScheme.onErrorContainer,
+                        container = MaterialTheme.colorScheme.errorContainer,
                         tag = "banner_open_setup",
                         onClick = onOpenSetup
                     )
@@ -215,8 +214,9 @@ fun ConsoleScreen(
                 item {
                     StatusResultBanner(
                         text = phase.summary,
-                        accent = MintEmerald,
-                        container = EmeraldSoft,
+                        iconTint = semantic.success,
+                        textColor = semantic.onSuccessContainer,
+                        container = semantic.successContainer,
                         isError = false
                     )
                 }
@@ -224,8 +224,9 @@ fun ConsoleScreen(
                 item {
                     StatusResultBanner(
                         text = phase.message,
-                        accent = CoralCrimson,
-                        container = CrimsonSoft,
+                        iconTint = MaterialTheme.colorScheme.error,
+                        textColor = MaterialTheme.colorScheme.onErrorContainer,
+                        container = MaterialTheme.colorScheme.errorContainer,
                         isError = true
                     )
                 }
@@ -274,26 +275,31 @@ private fun ConsoleHeaderRow(
     phase: AgentPhase,
     currentStep: Int,
     isOrbVisible: Boolean,
-    isCasting: Boolean
+    isCasting: Boolean,
+    onOpenWebSearch: (() -> Unit)? = null,
+    onMenuClick: (() -> Unit)? = null
 ) {
+    val semantic = MaterialTheme.semanticColors
+    val colors = MaterialTheme.colorScheme
+
     val (statusLabel, accentColor, bgColor, pulsing) = when {
-        phase is AgentPhase.Thinking -> Quad("THINKING", BrandBlue, BrandBlueSoft, true)
-        phase is AgentPhase.Acting -> Quad(phase.label.uppercase(), BrandBlue, BrandBlueSoft, true)
-        phase is AgentPhase.Paused -> Quad("PAUSED", SignalAmber, AmberSoft, false)
-        phase is AgentPhase.AwaitingAnswer -> Quad("QUESTION", BrandBlue, BrandBlueSoft, true)
-        phase is AgentPhase.AwaitingConfirm -> Quad("CONFIRM", SignalAmber, AmberSoft, true)
-        phase is AgentPhase.Completed -> Quad("DONE", MintEmerald, EmeraldSoft, false)
-        phase is AgentPhase.Error -> Quad("ERROR", CoralCrimson, CrimsonSoft, false)
-        isCasting -> Quad("CASTING", MintEmerald, EmeraldSoft, true)
-        isOrbVisible -> Quad("ON SCREEN", MintEmerald, EmeraldSoft, true)
-        else -> Quad("READY", MaterialTheme.colorScheme.onSurfaceVariant, MaterialTheme.colorScheme.surfaceVariant, false)
+        phase is AgentPhase.Thinking -> Quad("Thinking", colors.primary, colors.primaryContainer, true)
+        phase is AgentPhase.Acting -> Quad(phase.label, colors.primary, colors.primaryContainer, true)
+        phase is AgentPhase.Paused -> Quad("Paused", semantic.onWarningContainer, semantic.warningContainer, false)
+        phase is AgentPhase.AwaitingAnswer -> Quad("Question", colors.primary, colors.primaryContainer, true)
+        phase is AgentPhase.AwaitingConfirm -> Quad("Confirm", semantic.onWarningContainer, semantic.warningContainer, true)
+        phase is AgentPhase.Completed -> Quad("Done", semantic.onSuccessContainer, semantic.successContainer, false)
+        phase is AgentPhase.Error -> Quad("Error", colors.onErrorContainer, colors.errorContainer, false)
+        isCasting -> Quad("Casting", semantic.onSuccessContainer, semantic.successContainer, true)
+        isOrbVisible -> Quad("Active", semantic.onSuccessContainer, semantic.successContainer, true)
+        else -> Quad("Ready", colors.onSurfaceVariant, colors.surfaceContainerHigh, false)
     }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 2.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -302,28 +308,40 @@ private fun ConsoleHeaderRow(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.weight(1f)
             ) {
+                if (onMenuClick != null) {
+                    IconButton(
+                        onClick = onMenuClick,
+                        modifier = Modifier.testTag("top_bar_menu_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Menu,
+                            contentDescription = stringResource(R.string.drawer_menu_desc),
+                            tint = colors.onBackground
+                        )
+                    }
+                }
                 Surface(
                     shape = CircleShape,
-                    color = PureWhite,
-                    border = BorderStroke(1.2.dp, BrandAmber)
+                    color = colors.surfaceContainerHigh
                 ) {
                     Image(
                         painter = painterResource(R.drawable.skypilot_logo),
                         contentDescription = stringResource(R.string.app_name),
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
-                            .padding(5.dp)
+                            .padding(6.dp)
                             .size(28.dp)
                     )
                 }
+                Spacer(modifier = Modifier.width(4.dp))
                 Column {
                     Text(
                         text = stringResource(R.string.app_name),
                         style = MaterialTheme.typography.titleLarge,
-                        color = InkPrimary,
+                        color = colors.onBackground,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -334,32 +352,48 @@ private fun ConsoleHeaderRow(
                                 PerceptionMode.UI_TREE -> "UI Tree · On-Demand"
                             }
                             append(modeLabel)
-                            append(" · S$currentStep/${config.maxSteps}")
+                            append(" · Step $currentStep/${config.maxSteps}")
                         },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
                         maxLines = 1
                     )
                 }
             }
 
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = bgColor,
-                border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                if (onOpenWebSearch != null) {
+                    IconButton(
+                        onClick = onOpenWebSearch,
+                        modifier = Modifier.testTag("open_web_search_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = stringResource(R.string.web_search_open_desc),
+                            tint = colors.onBackground
+                        )
+                    }
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = bgColor
                 ) {
-                    StatusPulseDot(color = accentColor, isPulsing = pulsing)
-                    Text(
-                        text = statusLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = accentColor,
-                        maxLines = 1
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        StatusPulseDot(color = accentColor, isPulsing = pulsing)
+                        Text(
+                            text = statusLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = accentColor,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }
@@ -367,12 +401,7 @@ private fun ConsoleHeaderRow(
         if (phase.isActive && config.maxSteps > 0) {
             LinearProgressIndicator(
                 progress = { (currentStep.toFloat() / config.maxSteps.toFloat()).coerceIn(0f, 1f) },
-                color = BrandBlue,
-                trackColor = BrandBlueSoft,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .clip(RoundedCornerShape(999.dp))
+                modifier = Modifier.fillMaxWidth()
             )
         }
     }
@@ -385,92 +414,86 @@ private fun HomeQuickControlsRow(
     onToggleScreenCast: () -> Unit,
     onOpenMemorySettings: () -> Unit
 ) {
+    val semantic = MaterialTheme.semanticColors
+
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Surface(
-            onClick = onToggleScreenCast,
-            shape = RoundedCornerShape(12.dp),
-            color = if (isCasting) EmeraldSoft else MaterialTheme.colorScheme.surface,
-            border = BorderStroke(
-                1.dp,
-                if (isCasting) MintEmerald.copy(alpha = 0.65f)
-                else MaterialTheme.colorScheme.outlineVariant
-            ),
-            modifier = Modifier
-                .weight(1f)
-                .heightIn(min = 48.dp)
-                .testTag("home_screen_cast_button")
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+        if (isCasting) {
+            FilledTonalButton(
+                onClick = onToggleScreenCast,
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = semantic.successContainer,
+                    contentColor = semantic.onSuccessContainer
+                ),
+                contentPadding = PaddingValues(horizontal = 12.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("home_screen_cast_button")
             ) {
-                if (isCasting) {
-                    StatusPulseDot(color = MintEmerald, isPulsing = true)
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.StopScreenShare,
-                        contentDescription = stringResource(R.string.console_cast_stop_desc),
-                        tint = MintEmerald,
-                        modifier = Modifier.size(18.dp)
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ScreenShare,
-                        contentDescription = stringResource(R.string.console_cast_start),
-                        tint = BrandBlue,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+                StatusPulseDot(color = semantic.success, isPulsing = true)
+                Spacer(modifier = Modifier.width(6.dp))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.StopScreenShare,
+                    contentDescription = stringResource(R.string.console_cast_stop_desc),
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = stringResource(
-                        if (isCasting) R.string.console_cast_active
-                        else R.string.console_cast_start
-                    ),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (isCasting) MintEmerald else InkPrimary,
+                    text = stringResource(R.string.console_cast_active),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        } else {
+            OutlinedButton(
+                onClick = onToggleScreenCast,
+                contentPadding = PaddingValues(horizontal = 12.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("home_screen_cast_button")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ScreenShare,
+                    contentDescription = stringResource(R.string.console_cast_start),
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.console_cast_start),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
         }
 
-        Surface(
+        FilledTonalButton(
             onClick = onOpenMemorySettings,
-            shape = RoundedCornerShape(12.dp),
-            color = BrandBlueSoft,
-            border = BorderStroke(1.dp, BrandBlue.copy(alpha = 0.35f)),
+            contentPadding = PaddingValues(horizontal = 12.dp),
             modifier = Modifier
                 .weight(1f)
                 .heightIn(min = 48.dp)
                 .testTag("open_memory_settings_chip")
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Psychology,
-                    contentDescription = null,
-                    tint = BrandBlue,
-                    modifier = Modifier.size(18.dp)
-                )
-                Text(
-                    text = if (memoryCount > 0) {
-                        stringResource(R.string.console_memory_chip_active, memoryCount)
-                    } else {
-                        stringResource(R.string.console_memory_chip_empty)
-                    },
-                    style = MaterialTheme.typography.labelLarge,
-                    color = BrandBlue,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            Icon(
+                imageVector = Icons.Default.Psychology,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = if (memoryCount > 0) {
+                    stringResource(R.string.console_memory_chip_active, memoryCount)
+                } else {
+                    stringResource(R.string.console_memory_chip_empty)
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -497,37 +520,37 @@ private fun CommandInputCard(
     onTogglePause: () -> Unit,
     onStop: () -> Unit
 ) {
+    val semantic = MaterialTheme.semanticColors
+    val colors = MaterialTheme.colorScheme
     val isActive = phase.isActive
     val isAwaitingAnswer = phase is AgentPhase.AwaitingAnswer
     val showVoiceStrip = isListening || isSpeakingTts
 
-    StudioSectionCard(
-        borderColor = when {
-            isSpeakingTts -> MintEmerald
-            isListening -> BrandAmber
-            else -> MaterialTheme.colorScheme.outlineVariant
-        }
-    ) {
+    StudioSectionCard {
         if (isActive && activeGoal.isNotBlank()) {
             TelemetryPill(
                 text = activeGoal,
-                accent = BrandBlue,
-                backgroundColor = BrandBlueSoft
+                accent = colors.onPrimaryContainer,
+                backgroundColor = colors.primaryContainer
             )
         }
 
         if (showVoiceStrip) {
-            val stripBg = if (isSpeakingTts) EmeraldSoft else AmberSoft
-            val stripBorder = if (isSpeakingTts) MintEmerald else BrandAmber
+            val stripBg = if (isSpeakingTts) semantic.successContainer else semantic.warningContainer
+            val stripFg = if (isSpeakingTts) semantic.onSuccessContainer else semantic.onWarningContainer
+            val dotColor = when {
+                isSpeakingTts -> semantic.success
+                isMicReady -> semantic.warning
+                else -> colors.primary
+            }
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(10.dp),
-                color = stripBg,
-                border = BorderStroke(1.dp, stripBorder.copy(alpha = 0.5f))
+                shape = MaterialTheme.shapes.medium,
+                color = stripBg
             ) {
                 Column(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -535,11 +558,7 @@ private fun CommandInputCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         StatusPulseDot(
-                            color = when {
-                                isSpeakingTts -> MintEmerald
-                                isMicReady -> BrandAmber
-                                else -> BrandBlue
-                            },
+                            color = dotColor,
                             isPulsing = true
                         )
                         Text(
@@ -550,7 +569,7 @@ private fun CommandInputCard(
                                 else -> stringResource(R.string.console_mic_starting)
                             },
                             style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                            color = InkPrimary,
+                            color = stripFg,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
@@ -564,12 +583,9 @@ private fun CommandInputCard(
                                 else -> 0f
                             }
                         },
-                        color = if (isSpeakingTts) MintEmerald else if (isMicReady) BrandAmber else BrandBlue,
-                        trackColor = PureWhite.copy(alpha = 0.7f),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(999.dp))
+                        color = dotColor,
+                        trackColor = colors.surface.copy(alpha = 0.5f),
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
             }
@@ -586,20 +602,12 @@ private fun CommandInputCard(
                             isActive -> R.string.console_barge_in_placeholder
                             else -> R.string.console_command_placeholder
                         }
-                    ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 )
             },
             minLines = 1,
             maxLines = 3,
-            shape = RoundedCornerShape(12.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = BrandBlue,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                focusedContainerColor = MaterialTheme.colorScheme.background,
-                unfocusedContainerColor = MaterialTheme.colorScheme.background,
-                cursorColor = BrandBlue
-            ),
+            shape = MaterialTheme.shapes.medium,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("command_input")
@@ -614,7 +622,7 @@ private fun CommandInputCard(
                 Text(
                     text = speechError,
                     style = MaterialTheme.typography.bodySmall,
-                    color = CoralCrimson,
+                    color = colors.error,
                     modifier = Modifier.weight(1f)
                 )
                 IconButton(
@@ -624,7 +632,7 @@ private fun CommandInputCard(
                     Icon(
                         imageVector = Icons.Default.Close,
                         contentDescription = "Dismiss",
-                        tint = CoralCrimson,
+                        tint = colors.error,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -651,11 +659,6 @@ private fun CommandInputCard(
                                 overflow = TextOverflow.Ellipsis
                             )
                         },
-                        colors = SuggestionChipDefaults.suggestionChipColors(
-                            containerColor = MaterialTheme.colorScheme.background,
-                            labelColor = InkPrimary
-                        ),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .testTag("quick_prompt_$idx")
@@ -672,8 +675,8 @@ private fun CommandInputCard(
             FilledIconButton(
                 onClick = onMicClick,
                 colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = if (isListening) BrandAmber else BrandBlueSoft,
-                    contentColor = if (isListening) PureWhite else BrandBlue
+                    containerColor = if (isListening) semantic.warningContainer else colors.primaryContainer,
+                    contentColor = if (isListening) semantic.onWarningContainer else colors.onPrimaryContainer
                 ),
                 modifier = Modifier
                     .size(48.dp)
@@ -691,12 +694,7 @@ private fun CommandInputCard(
             Button(
                 onClick = onSubmit,
                 enabled = (isActive && commandInput.isNotBlank()) || (!isActive && (config.isReadyToRun() || commandInput.isBlank())),
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isActive) BrandBlue else InkPrimary,
-                    contentColor = PureWhite
-                ),
+                contentPadding = PaddingValues(horizontal = 14.dp),
                 modifier = Modifier
                     .weight(if (isAnythingRunning) 1.25f else 1f)
                     .heightIn(min = 48.dp)
@@ -730,11 +728,10 @@ private fun CommandInputCard(
             if (isAnythingRunning) {
                 Button(
                     onClick = onStop,
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = CoralCrimson,
-                        contentColor = PureWhite
+                        containerColor = colors.error,
+                        contentColor = colors.onError
                     ),
                     modifier = Modifier
                         .weight(0.95f)
@@ -759,8 +756,6 @@ private fun CommandInputCard(
         if (isActive && !isAwaitingAnswer) {
             OutlinedButton(
                 onClick = onTogglePause,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, SignalAmber),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
@@ -769,7 +764,6 @@ private fun CommandInputCard(
                 Icon(
                     imageVector = if (phase is AgentPhase.Paused) Icons.Default.PlayArrow else Icons.Default.Pause,
                     contentDescription = null,
-                    tint = SignalAmber,
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
@@ -777,8 +771,7 @@ private fun CommandInputCard(
                     text = stringResource(
                         if (phase is AgentPhase.Paused) R.string.console_resume
                         else R.string.console_pause
-                    ),
-                    color = SignalAmber
+                    )
                 )
             }
         }
@@ -790,8 +783,7 @@ private fun AskUserQuestionCard(
     question: String
 ) {
     StudioSectionCard(
-        borderColor = BrandBlue,
-        containerColor = BrandBlueSoft.copy(alpha = 0.65f)
+        containerColor = MaterialTheme.colorScheme.primaryContainer
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -800,19 +792,19 @@ private fun AskUserQuestionCard(
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.HelpOutline,
                 contentDescription = null,
-                tint = BrandBlue,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
                 modifier = Modifier.size(20.dp)
             )
             Text(
                 text = stringResource(R.string.overlay_question_title),
                 style = MaterialTheme.typography.titleSmall,
-                color = BrandBlue
+                color = MaterialTheme.colorScheme.onPrimaryContainer
             )
         }
         Text(
             text = question,
             style = MaterialTheme.typography.bodyMedium,
-            color = InkPrimary
+            color = MaterialTheme.colorScheme.onPrimaryContainer
         )
     }
 }
@@ -823,9 +815,10 @@ private fun ConfirmActionCard(
     onApprove: () -> Unit,
     onCancel: () -> Unit
 ) {
+    val semantic = MaterialTheme.semanticColors
+
     StudioSectionCard(
-        borderColor = SignalAmber,
-        containerColor = AmberSoft.copy(alpha = 0.6f)
+        containerColor = semantic.warningContainer
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -834,19 +827,19 @@ private fun ConfirmActionCard(
             Icon(
                 imageVector = Icons.Default.Security,
                 contentDescription = null,
-                tint = SignalAmber,
+                tint = semantic.warning,
                 modifier = Modifier.size(20.dp)
             )
             Text(
                 text = stringResource(R.string.overlay_confirm_title),
                 style = MaterialTheme.typography.titleSmall,
-                color = SignalAmber
+                color = semantic.onWarningContainer
             )
         }
         Text(
             text = reason,
             style = MaterialTheme.typography.bodyMedium,
-            color = InkPrimary
+            color = semantic.onWarningContainer
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -854,22 +847,18 @@ private fun ConfirmActionCard(
         ) {
             OutlinedButton(
                 onClick = onCancel,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, CoralCrimson),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = MaterialTheme.colorScheme.error
+                ),
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 48.dp)
                     .testTag("console_confirm_cancel")
             ) {
-                Text(text = stringResource(R.string.overlay_cancel), color = CoralCrimson)
+                Text(text = stringResource(R.string.overlay_cancel))
             }
             Button(
                 onClick = onApprove,
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = BrandBlue,
-                    contentColor = PureWhite
-                ),
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 48.dp)
@@ -885,45 +874,45 @@ private fun ConfirmActionCard(
 private fun ReadinessBanner(
     title: String,
     body: String,
-    accent: Color,
+    iconTint: Color,
+    titleColor: Color,
+    bodyColor: Color,
     container: Color,
     tag: String,
     onClick: () -> Unit
 ) {
-    Surface(
+    Card(
+        onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
             .testTag(tag),
-        shape = RoundedCornerShape(14.dp),
-        color = container,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f))
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = container)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 56.dp)
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Icon(
                 imageVector = Icons.Default.ErrorOutline,
                 contentDescription = null,
-                tint = accent,
+                tint = iconTint,
                 modifier = Modifier.size(22.dp)
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleSmall,
-                    color = accent
+                    color = titleColor
                 )
                 Text(
                     text = body,
                     style = MaterialTheme.typography.bodySmall,
-                    color = InkPrimary
+                    color = bodyColor
                 )
             }
         }
@@ -933,15 +922,15 @@ private fun ReadinessBanner(
 @Composable
 private fun StatusResultBanner(
     text: String,
-    accent: Color,
+    iconTint: Color,
+    textColor: Color,
     container: Color,
     isError: Boolean
 ) {
-    Surface(
+    Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        color = container,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.5f))
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = container)
     ) {
         Row(
             modifier = Modifier
@@ -953,13 +942,13 @@ private fun StatusResultBanner(
             Icon(
                 imageVector = if (isError) Icons.Default.ErrorOutline else Icons.Default.CheckCircle,
                 contentDescription = null,
-                tint = accent,
+                tint = iconTint,
                 modifier = Modifier.size(20.dp)
             )
             Text(
                 text = text,
                 style = MaterialTheme.typography.bodyMedium,
-                color = InkPrimary
+                color = textColor
             )
         }
     }
@@ -979,19 +968,20 @@ private fun TerminalLogBox(
         }
     }
 
-    Surface(
+    Card(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("terminal_log_box"),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        )
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                    .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1002,18 +992,18 @@ private fun TerminalLogBox(
                     Icon(
                         imageVector = Icons.Default.Terminal,
                         contentDescription = null,
-                        tint = BrandBlue,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
                         text = stringResource(R.string.console_step_log_title),
                         style = MaterialTheme.typography.titleSmall,
-                        color = InkPrimary
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     TelemetryPill(
                         text = "${logs.size}",
-                        accent = BrandBlue,
-                        backgroundColor = BrandBlueSoft
+                        accent = MaterialTheme.colorScheme.onPrimaryContainer,
+                        backgroundColor = MaterialTheme.colorScheme.primaryContainer
                     )
                 }
 
@@ -1059,13 +1049,13 @@ private fun TerminalLogBox(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 160.dp, max = 260.dp),
-                color = MaterialTheme.colorScheme.background
+                color = MaterialTheme.colorScheme.surfaceContainer
             ) {
                 if (logs.isEmpty()) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 18.dp),
+                            .padding(horizontal = 16.dp, vertical = 18.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
@@ -1073,7 +1063,7 @@ private fun TerminalLogBox(
                             fontFamily = FontFamily.Monospace,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = BrandBlue
+                            color = MaterialTheme.colorScheme.primary
                         )
                         Text(
                             text = stringResource(R.string.console_empty_body),
@@ -1088,7 +1078,7 @@ private fun TerminalLogBox(
                         LazyColumn(
                             state = terminalListState,
                             modifier = Modifier.fillMaxWidth(),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             items(items = logs, key = { it.id }) { entry ->
@@ -1104,12 +1094,13 @@ private fun TerminalLogBox(
 
 @Composable
 private fun TerminalLogLine(entry: StepLogEntry) {
+    val semantic = MaterialTheme.semanticColors
     val badgeColor = when (entry.status) {
-        StepStatus.OK -> if (entry.isBargeIn) SignalAmber else MintEmerald
-        StepStatus.ERROR -> CoralCrimson
-        StepStatus.AWAITING_CONFIRM -> SignalAmber
-        StepStatus.EXECUTING, StepStatus.THINKING -> BrandBlue
-        StepStatus.SKIPPED -> BrandAmber
+        StepStatus.OK -> if (entry.isBargeIn) semantic.warning else semantic.success
+        StepStatus.ERROR -> MaterialTheme.colorScheme.error
+        StepStatus.AWAITING_CONFIRM -> semantic.warning
+        StepStatus.EXECUTING, StepStatus.THINKING -> MaterialTheme.colorScheme.primary
+        StepStatus.SKIPPED -> semantic.warning
     }
     val line = buildAnnotatedString {
         withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant)) {
@@ -1118,7 +1109,7 @@ private fun TerminalLogLine(entry: StepLogEntry) {
         withStyle(SpanStyle(color = badgeColor, fontWeight = FontWeight.Bold)) {
             append("[${entry.badge}] ")
         }
-        withStyle(SpanStyle(color = InkPrimary)) {
+        withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurface)) {
             append(entry.detail)
         }
         if (entry.latencyMs > 0L) {

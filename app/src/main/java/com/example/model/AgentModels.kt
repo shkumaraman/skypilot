@@ -17,6 +17,17 @@ enum class AppTab {
     SETUP
 }
 
+enum class AppThemeMode(val label: String) {
+    SYSTEM("System"),
+    LIGHT("Light"),
+    DARK("Dark")
+}
+
+enum class DrawerDestination {
+    APP_SETTINGS,
+    HELP_FEEDBACK
+}
+
 enum class VoiceLanguageMode(
     val label: String,
     val languageTag: String
@@ -127,7 +138,10 @@ data class AgentConfig(
     val memoryProfile: UserMemoryProfile = UserMemoryProfile(),
     val spokenRepliesEnabled: Boolean = true,
     val voiceLanguage: VoiceLanguageMode = VoiceLanguageMode.AUTO,
-    val fastThinkingEnabled: Boolean = true
+    val fastThinkingEnabled: Boolean = true,
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val dynamicColorEnabled: Boolean = true,
+    val webSearchEnabled: Boolean = true
 ) {
     fun credentialSignature(): String {
         val digest = java.security.MessageDigest.getInstance("SHA-256")
@@ -212,6 +226,7 @@ enum class ScrollDirection(val wireName: String) {
 enum class AnnotationShape(val wireName: String) {
     CIRCLE("circle"),
     ARROW("arrow"),
+    BOX("box"),
     RING("ring"),
     LABEL("label");
 
@@ -219,6 +234,7 @@ enum class AnnotationShape(val wireName: String) {
         fun fromRaw(raw: String?): AnnotationShape {
             return when (raw?.trim()?.lowercase()) {
                 "arrow" -> ARROW
+                "box", "rect", "rectangle" -> BOX
                 "ring" -> RING
                 "label" -> LABEL
                 else -> CIRCLE
@@ -417,6 +433,14 @@ sealed class AgentAction {
         override val actionName: String = "web_search"
     }
 
+    data class SearchWeb(val query: String, override val reason: String = "") : AgentAction() {
+        override val actionName: String = "search_web"
+    }
+
+    data class ReadUrl(val url: String, override val reason: String = "") : AgentAction() {
+        override val actionName: String = "read_url"
+    }
+
     data class PressEnter(override val reason: String = "") : AgentAction() {
         override val actionName: String = "press_enter"
     }
@@ -585,6 +609,8 @@ sealed class AgentAction {
             is OpenCamera -> "open_camera($mode)"
             is OpenUrl -> "open_url(${url.take(28)})"
             is WebSearch -> "web_search(\"${query.take(24)}\")"
+            is SearchWeb -> "search_web(\"${query.take(24)}\")"
+            is ReadUrl -> "read_url(${url.take(32)})"
             is PressEnter -> "press_enter()"
             is SetClipboard -> "clipboard_set(\"${text.take(20)}\")"
             is CopySelection -> "copy_selection()"

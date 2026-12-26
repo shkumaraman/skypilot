@@ -29,9 +29,6 @@
             <category android:name="android.intent.category.APP_EMAIL" />
         </intent>
         <intent>
-            <action android:name="android.speech.RecognitionService" />
-        </intent>
-        <intent>
             <action android:name="android.intent.action.DIAL" />
         </intent>
         <intent>

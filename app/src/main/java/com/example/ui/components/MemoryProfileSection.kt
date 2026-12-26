@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,20 +9,19 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,11 +30,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.UserMemoryProfile
-import com.example.ui.theme.BrandBlue
-import com.example.ui.theme.CoralCrimson
-import com.example.ui.theme.EmeraldSoft
-import com.example.ui.theme.InkPrimary
-import com.example.ui.theme.MintEmerald
+import com.example.ui.theme.semanticColors
 
 @Composable
 fun MemoryProfileSection(
@@ -46,6 +40,8 @@ fun MemoryProfileSection(
     onClearMemoryFacts: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val semantic = MaterialTheme.semanticColors
+
     StudioSectionCard(modifier = modifier) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -54,26 +50,26 @@ fun MemoryProfileSection(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.weight(1f)
             ) {
                 Icon(
                     imageVector = Icons.Default.Psychology,
                     contentDescription = null,
-                    tint = BrandBlue,
-                    modifier = Modifier.size(20.dp)
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp)
                 )
                 Text(
                     text = stringResource(R.string.settings_memory_group),
                     style = MaterialTheme.typography.titleMedium,
-                    color = InkPrimary
+                    color = MaterialTheme.colorScheme.onSurface
                 )
             }
             if (profile.hasAnyData()) {
                 TelemetryPill(
                     text = stringResource(R.string.settings_memory_active_count, profile.summaryCount()),
-                    accent = MintEmerald,
-                    backgroundColor = EmeraldSoft
+                    accent = semantic.onSuccessContainer,
+                    backgroundColor = semantic.successContainer
                 )
             }
         }
@@ -89,10 +85,9 @@ fun MemoryProfileSection(
             onValueChange = onCustomInstructionsChange,
             label = { Text(text = stringResource(R.string.settings_custom_instructions_label)) },
             placeholder = { Text(text = stringResource(R.string.settings_custom_instructions_hint)) },
-            minLines = 5,
+            minLines = 4,
             maxLines = 10,
-            shape = RoundedCornerShape(12.dp),
-            colors = memoryFieldColors(),
+            shape = MaterialTheme.shapes.medium,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("custom_instructions_input")
@@ -109,12 +104,13 @@ fun MemoryProfileSection(
                 Text(
                     text = stringResource(R.string.settings_saved_memory_title),
                     style = MaterialTheme.typography.titleSmall,
-                    color = InkPrimary
+                    color = MaterialTheme.colorScheme.onSurface
                 )
-                OutlinedButton(
+                TextButton(
                     onClick = onClearMemoryFacts,
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, CoralCrimson.copy(alpha = 0.5f)),
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    ),
                     modifier = Modifier
                         .heightIn(min = 48.dp)
                         .testTag("clear_memory_facts_button")
@@ -122,14 +118,10 @@ fun MemoryProfileSection(
                     Icon(
                         imageVector = Icons.Default.DeleteOutline,
                         contentDescription = null,
-                        tint = CoralCrimson,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = stringResource(R.string.console_clear_log),
-                        color = CoralCrimson
-                    )
+                    Text(text = stringResource(R.string.console_clear_log))
                 }
             }
 
@@ -137,21 +129,20 @@ fun MemoryProfileSection(
                 profile.rememberedFacts.forEachIndexed { idx, fact ->
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.background,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainer
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
                                 text = fact,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = InkPrimary,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.weight(1f)
                             )
                             IconButton(
@@ -172,13 +163,3 @@ fun MemoryProfileSection(
         }
     }
 }
-
-@Composable
-private fun memoryFieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedBorderColor = BrandBlue,
-    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-    focusedContainerColor = MaterialTheme.colorScheme.background,
-    unfocusedContainerColor = MaterialTheme.colorScheme.background,
-    cursorColor = BrandBlue,
-    focusedLabelColor = BrandBlue
-)

@@ -394,6 +394,29 @@ object ActionJsonParser {
                     ParseResult.Success(AgentAction.WebSearch(query, reason))
                 }
             }
+            "search_web", "web_lookup" -> {
+                val query = (map["query"] ?: map["text"] ?: map["q"])?.toString()?.trim().orEmpty()
+                if (query.isEmpty()) {
+                    ParseResult.Failure("search_web requires 'query'.")
+                } else {
+                    ParseResult.Success(AgentAction.SearchWeb(query, reason))
+                }
+            }
+            "read_url", "fetch_url" -> {
+                val rawUrl = (map["url"] ?: map["link"] ?: map["target"])?.toString()?.trim().orEmpty()
+                if (rawUrl.isEmpty()) {
+                    ParseResult.Failure("read_url requires 'url'.")
+                } else {
+                    val hasScheme = rawUrl.contains("://") || rawUrl.matches(Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:.*"))
+                    val normalized = when {
+                        rawUrl.startsWith("http://", ignoreCase = true) -> rawUrl
+                        rawUrl.startsWith("https://", ignoreCase = true) -> rawUrl
+                        hasScheme -> return ParseResult.Failure("read_url only allows http/https URLs.")
+                        else -> "https://$rawUrl"
+                    }
+                    ParseResult.Success(AgentAction.ReadUrl(normalized, reason))
+                }
+            }
             "press_enter" -> ParseResult.Success(AgentAction.PressEnter(reason))
             "clipboard_set" -> {
                 val text = map["text"]?.toString()
