@@ -70,7 +70,6 @@ object ContactsAndCallHelper {
             ContactsContract.CommonDataKinds.Phone.LABEL
         )
         val sortOrder = "${ContactsContract.CommonDataKinds.Phone.STARRED} DESC, " +
-            "${ContactsContract.CommonDataKinds.Phone.TIMES_CONTACTED} DESC, " +
             "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME_PRIMARY} ASC"
 
         val scored = mutableListOf<Pair<Int, ContactMatch>>()

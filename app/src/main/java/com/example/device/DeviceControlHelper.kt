@@ -96,6 +96,11 @@ object DeviceControlHelper {
         put("tg", listOf("telegram"))
         put("wp", listOf("whatsapp"))
         put("calc", listOf("calculator"))
+        listOf(
+            "calculator", "कैलकुलेटर", "कैल्कुलेटर", "कॅल्क्युलेटर",
+            "ক্যালকুলেটর", "கால்குலேட்டர்", "కాలిక్యులేటర్",
+            "કેલ્ક્યુલેટર", "ਕੈਲਕੁਲੇਟਰ", "کیلکولیٹر"
+        ).forEach { put(it, listOf("calculator")) }
         put("cam", listOf("camera"))
         put("msg", listOf("messages"))
         put("dialer", listOf("phone"))
@@ -441,7 +446,7 @@ object DeviceControlHelper {
         maxEntries: Int = 8
     ): List<InstalledAppEntry> {
         val goalLower = goal.lowercase()
-        val goalWords = goalLower.split(Regex("[^a-z0-9]+")).filter { it.length >= 2 }
+        val goalWords = goalLower.split(Regex("[\\s,.;:!?()\\[\\]{}\"'/\\\\-]+")).filter { it.length >= 2 }
         if (goalWords.isEmpty()) return emptyList()
 
         return apps.mapNotNull { entry ->

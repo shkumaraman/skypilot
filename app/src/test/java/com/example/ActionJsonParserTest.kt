@@ -205,21 +205,21 @@ class ActionJsonParserTest {
             "bn",
             com.example.voice.IndicModelManager.resolveModelCode(
                 com.example.model.VoiceLanguageMode.AUTO,
-                java.util.Locale("bn", "IN")
+                java.util.Locale.forLanguageTag("bn-IN")
             )
         )
         assertEquals(
             "en",
             com.example.voice.IndicModelManager.resolveModelCode(
                 com.example.model.VoiceLanguageMode.AUTO,
-                java.util.Locale("en", "US")
+                java.util.Locale.forLanguageTag("en-US")
             )
         )
         assertEquals(
             "hi",
             com.example.voice.IndicModelManager.resolveModelCode(
                 com.example.model.VoiceLanguageMode.AUTO,
-                java.util.Locale("es", "ES")
+                java.util.Locale.forLanguageTag("es-ES")
             )
         )
 
@@ -397,9 +397,9 @@ class ActionJsonParserTest {
         assertEquals("en-IN", com.example.voice.VoiceSpeaker.detectSpeechLanguageTag("Opened YouTube"))
 
         val sysPrompt = PromptBuilder.buildSystemPrompt(1080, 2400)
-        assertTrue(sysPrompt.contains("Reply in the user's own language"))
+        assertTrue(sysPrompt.contains("Reply in user's language"))
         assertTrue(sysPrompt.contains("close_current"))
-        assertTrue(sysPrompt.contains("this app"))
+        assertTrue(sysPrompt.contains("this app/popup"))
     }
 
     @Test
@@ -762,7 +762,7 @@ class ActionJsonParserTest {
         assertTrue(missingQ is ParseResult.Failure)
 
         val sysPrompt = PromptBuilder.buildSystemPrompt(1080, 2400)
-        assertTrue(sysPrompt.contains("\"action\":\"ask_user\""))
+        assertTrue(sysPrompt.contains("ask_user{question}"))
         assertTrue(sysPrompt.contains("ask_user.question"))
 
         val userPrompt = PromptBuilder.buildUserPrompt(
@@ -1000,9 +1000,19 @@ class ActionJsonParserTest {
 
         // System prompt stays compact while preserving core actions
         val sysPrompt = PromptBuilder.buildSystemPrompt(1080, 2400)
-        assertTrue("Expected compact system prompt, got ${sysPrompt.length} chars", sysPrompt.length < 3600)
+        assertTrue("Expected compact system prompt, got ${sysPrompt.length} chars", sysPrompt.length < 2200)
         assertTrue(sysPrompt.contains("take_screenshot"))
-        assertTrue(sysPrompt.contains("Prefer direct 1-step tools"))
+        assertTrue(sysPrompt.contains("Prefer 1-step tools"))
+        assertTrue(sysPrompt.contains("delete_char{count?}"))
+        assertTrue(sysPrompt.contains("volume{direction:up|down|mute|unmute}"))
+
+        val delRes = ActionJsonParser.parse("""{"action":"delete_char","count":3}""", 1080, 2400)
+        assertTrue(delRes is ParseResult.Success)
+        assertEquals(3, ((delRes as ParseResult.Success).action as AgentAction.DeleteChar).count)
+
+        val unmuteRes = ActionJsonParser.parse("""{"action":"volume","direction":"unmute"}""", 1080, 2400)
+        assertTrue(unmuteRes is ParseResult.Success)
+        assertEquals("unmute", ((unmuteRes as ParseResult.Success).action as AgentAction.AdjustVolume).direction)
 
         // encodeNodes keeps useful EditText class and strips generic TextView noise
         val encoded = PromptBuilder.encodeNodes(richTextNodes)
@@ -1294,5 +1304,216 @@ class ActionJsonParserTest {
         assertEquals(540f, vx, 0.01f)
         assertEquals(504f, vy, 0.01f)
     }
+
+    @Test
+    fun smartRagDeltaUiSkillCacheAndContextFallback() = kotlinx.coroutines.test.runTest {
+        val calcGoal = "कैलकुलेटर खॉलो और उसमें दो और दो प्लस करो"
+
+        // 1. Tool RAG shrinks system prompt by omitting irrelevant tools (draw_path, set_alarm, send_sms, toggle_torch)
+        val smartSys = PromptBuilder.buildSmartSystemPrompt(
+            screenWidth = 1080,
+            screenHeight = 2400,
+            goal = calcGoal,
+            foregroundPackage = "com.google.android.calculator",
+            nodes = emptyList(),
+            hasCanvas = false,
+            stepNumber = 1,
+            recoveryHint = null,
+            ownPackageName = "com.ska.skypilot"
+        )
+        assertTrue("Expected Tool-RAG system prompt < 1300 chars, got ${smartSys.length}", smartSys.length < 1300)
+        assertTrue(smartSys.contains("open_app"))
+        assertTrue(smartSys.contains("tap_text"))
+        assertTrue(!smartSys.contains("draw_path"))
+        assertTrue(!smartSys.contains("set_alarm"))
+        assertTrue(!smartSys.contains("send_sms"))
+        assertTrue(!smartSys.contains("toggle_torch"))
+
+        // 2. Memory RAG includes only goal-relevant facts and skips irrelevant personal notes
+        val memory = com.example.model.UserMemoryProfile(
+            customInstructions = "Speak clearly.",
+            rememberedFacts = listOf(
+                "Mummy phone number is 9876543210",
+                "Office WiFi password is secret99",
+                "Always use Google Calculator for math"
+            )
+        )
+        val ragPrompt = PromptBuilder.buildUserPrompt(
+            goal = calcGoal,
+            latestBargeIn = null,
+            stepNumber = 2,
+            maxSteps = 25,
+            foregroundPackage = "com.google.android.calculator",
+            history = emptyList(),
+            nodes = emptyList(),
+            hasImageFrame = false,
+            memoryProfile = memory,
+            enableRagMemory = true,
+            enableUiDelta = true
+        )
+        assertTrue(ragPrompt.contains("Always use Google Calculator"))
+        assertTrue(!ragPrompt.contains("9876543210"))
+        assertTrue(!ragPrompt.contains("secret99"))
+        assertTrue(!ragPrompt.contains("- (none)"))
+
+        // 3. UI Delta caching omits unchanged keypad buttons when only display text changes
+        val step1Nodes = (0..20).map { i ->
+            com.example.model.ScreenNode(
+                index = i,
+                text = if (i == 0) "2+2" else "Btn$i",
+                contentDescription = if (i == 0) "2+2" else "Btn$i",
+                resourceId = "com.google.android.calculator:id/b_$i",
+                className = if (i == 0) "android.widget.TextView" else "android.widget.Button",
+                clickable = i != 0,
+                editable = false,
+                x = 100 + (i % 4) * 200,
+                y = 400 + (i / 4) * 150,
+                left = 40,
+                top = 350,
+                right = 180,
+                bottom = 450
+            )
+        }
+        val step2Nodes = step1Nodes.mapIndexed { idx, node ->
+            if (idx == 0) node.copy(text = "4", contentDescription = "4") else node
+        }
+        val deltaPrompt = PromptBuilder.buildUserPrompt(
+            goal = calcGoal,
+            latestBargeIn = null,
+            stepNumber = 3,
+            maxSteps = 25,
+            foregroundPackage = "com.google.android.calculator",
+            history = emptyList(),
+            nodes = step2Nodes,
+            hasImageFrame = false,
+            screenChanged = true,
+            previousPackage = "com.google.android.calculator",
+            previousNodes = step1Nodes,
+            enableRagMemory = true,
+            enableUiDelta = true
+        )
+        assertTrue(deltaPrompt.contains("UI DELTA (1/21 changed"))
+        assertTrue(deltaPrompt.contains("\"t\":\"4\""))
+        assertTrue(!deltaPrompt.contains("Btn5"))
+
+        // 4. Local AppSkillCache records safe repeatable flows, blocks sensitive ones, and emits hints
+        val cache = com.example.agent.AppSkillCache()
+        val calcFlow = listOf(
+            AgentAction.OpenApp("Calculator"),
+            AgentAction.TapText("2"),
+            AgentAction.TapText("+"),
+            AgentAction.TapText("2"),
+            AgentAction.TapText("=")
+        )
+        cache.recordSuccessfulFlow(calcGoal, "com.google.android.calculator", calcFlow, "4 aa gaya")
+        val exactHit = cache.findExactReplayableSkill("  $calcGoal ")
+        assertNotNull(exactHit)
+        assertEquals(5, exactHit?.replayJsonSteps?.size)
+        val simHint = cache.findSimilarFlowHint(
+            "कैलकुलेटर खॉलो और उसमें पांच और पांच प्लस करो",
+            "com.google.android.calculator"
+        )
+        assertTrue(simHint != null && simHint.contains("open_app(Calculator)"))
+
+        // Sensitive SMS flow must never be saved for zero-token replay
+        cache.recordSuccessfulFlow(
+            "Send hi to Rahul",
+            "com.google.android.apps.messaging",
+            listOf(AgentAction.SendSms("9999999999", "hi")),
+            "Sent"
+        )
+        assertNull(cache.findExactReplayableSkill("Send hi to Rahul"))
+
+        // 5. Own-package Step-1 screenshot skip + Hindi Calculator app match
+        assertTrue(
+            !PromptBuilder.shouldAttachScreenshot(
+                goal = calcGoal,
+                foregroundPackage = "com.ska.skypilot",
+                nodes = emptyList(),
+                canvasBounds = null,
+                screenChanged = null,
+                lastActionName = null,
+                ownPackageName = "com.ska.skypilot"
+            )
+        )
+        val apps = listOf(
+            com.example.device.InstalledAppEntry("Settings", "com.android.settings"),
+            com.example.device.InstalledAppEntry("Calculator", "com.google.android.calculator")
+        )
+        val matched = com.example.device.DeviceControlHelper.rankMatchingApps(apps, calcGoal)
+        assertEquals(listOf("com.google.android.calculator"), matched.map { it.packageName })
+
+        // 6. ByokAiClient recovers automatically from HTTP 400 context-limit + HTTP 413 payload error
+        val bigNodes = (0..50).map { i ->
+            com.example.model.ScreenNode(
+                index = i,
+                text = "Very long UI item description #$i for overflow test",
+                contentDescription = "",
+                resourceId = "com.app:id/item_$i",
+                className = "android.widget.Button",
+                clickable = true,
+                editable = false,
+                x = 100,
+                y = 100 + i * 20
+            )
+        }
+        val bigUserPrompt = PromptBuilder.buildUserPrompt(
+            goal = calcGoal,
+            latestBargeIn = null,
+            stepNumber = 1,
+            maxSteps = 25,
+            foregroundPackage = "com.google.android.calculator",
+            history = emptyList(),
+            nodes = bigNodes,
+            hasImageFrame = true
+        )
+        val bodies = mutableListOf<String>()
+        var attempts = 0
+        val interceptor = okhttp3.Interceptor { chain ->
+            attempts += 1
+            val req = chain.request()
+            val buf = okio.Buffer()
+            req.body?.writeTo(buf)
+            bodies.add(buf.readUtf8())
+            when (attempts) {
+                1 -> okhttp3.Response.Builder()
+                    .request(req)
+                    .protocol(okhttp3.Protocol.HTTP_1_1)
+                    .code(400)
+                    .message("Bad Request")
+                    .body("""{"error":{"message":"This model's maximum context length is 8192 tokens."}}""".toResponseBody())
+                    .build()
+                2 -> okhttp3.Response.Builder()
+                    .request(req)
+                    .protocol(okhttp3.Protocol.HTTP_1_1)
+                    .code(413)
+                    .message("Payload Too Large")
+                    .body("""{"error":{"message":"Request entity too large"}}""".toResponseBody())
+                    .build()
+                else -> okhttp3.Response.Builder()
+                    .request(req)
+                    .protocol(okhttp3.Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("""{"choices":[{"message":{"content":"{\"action\":\"open_app\",\"name\":\"Calculator\"}"}}]}""".toResponseBody())
+                    .build()
+            }
+        }
+        val client = ByokAiClient(okhttp3.OkHttpClient.Builder().addInterceptor(interceptor).build())
+        val cfg = com.example.model.AgentConfig(
+            providerFormat = com.example.model.ProviderFormat.OPENAI_COMPATIBLE,
+            baseUrl = "https://api.openai.com/v1",
+            apiKey = "test-key",
+            modelName = "gpt-4o",
+            fastThinkingEnabled = false
+        )
+        val res = client.requestAction(cfg, smartSys, bigUserPrompt, "ZmFrZS1pbWFnZQ==")
+        assertTrue(res is com.example.network.AiResponse.Success)
+        assertEquals(3, attempts)
+        assertTrue(bodies[0].contains("\"max_tokens\":4096"))
+        assertTrue(bodies[1].contains("\"max_tokens\":1024"))
+        assertTrue(bodies[2].length < bodies[1].length)
+    }
 }
+
 

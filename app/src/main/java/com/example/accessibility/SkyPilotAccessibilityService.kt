@@ -679,6 +679,50 @@ class SkyPilotAccessibilityService : AccessibilityService() {
         }
     }
 
+    fun deleteChars(count: Int = 1): Boolean {
+        val root = rootInActiveWindow ?: return false
+        return try {
+            val focused = findEditableNode(root) ?: return false
+            focused.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            val current = focused.text?.toString().orEmpty()
+            if (current.isEmpty()) {
+                if (focused !== root) focused.safeRecycle()
+                return false
+            }
+            val selStart = focused.textSelectionStart
+            val selEnd = focused.textSelectionEnd
+            val endPos = if (selEnd in 0..current.length) selEnd else current.length
+            val startPos = if (selStart in 0..endPos) selStart else endPos
+            val newText: String
+            val newCursor: Int
+            if (startPos < endPos) {
+                val extra = (count - 1).coerceAtLeast(0)
+                val cutFrom = (startPos - extra).coerceAtLeast(0)
+                newText = current.removeRange(cutFrom, endPos)
+                newCursor = cutFrom
+            } else {
+                val cutFrom = (endPos - count.coerceAtLeast(1)).coerceAtLeast(0)
+                newText = current.removeRange(cutFrom, endPos)
+                newCursor = cutFrom
+            }
+            val args = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, newText)
+            }
+            val ok = focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            if (ok) {
+                val selArgs = Bundle().apply {
+                    putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, newCursor)
+                    putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, newCursor)
+                }
+                focused.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selArgs)
+            }
+            if (focused !== root) focused.safeRecycle()
+            ok
+        } finally {
+            root.safeRecycle()
+        }
+    }
+
     fun selectAll(): Boolean {
         val root = rootInActiveWindow ?: return false
         return try {
@@ -722,6 +766,7 @@ class SkyPilotAccessibilityService : AccessibilityService() {
                 "up" -> AudioManager.ADJUST_RAISE
                 "down" -> AudioManager.ADJUST_LOWER
                 "mute" -> AudioManager.ADJUST_MUTE
+                "unmute" -> AudioManager.ADJUST_UNMUTE
                 else -> return false
             }
             audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, flag, AudioManager.FLAG_SHOW_UI)

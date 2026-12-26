@@ -122,7 +122,8 @@ class SkyPilotApp : Application() {
             overlayManager = overlayManager,
             configProvider = { _configState.value },
             onRememberFact = { fact -> addRememberedFact(fact) },
-            onForgetFact = { query -> forgetRememberedFacts(query) }
+            onForgetFact = { query -> forgetRememberedFacts(query) },
+            skillCache = com.example.agent.AppSkillCache(this)
         )
 
         appScope.launch {

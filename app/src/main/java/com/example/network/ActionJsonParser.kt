@@ -403,6 +403,10 @@ object ActionJsonParser {
             "copy_selection", "copy" -> ParseResult.Success(AgentAction.CopySelection(reason))
             "paste" -> ParseResult.Success(AgentAction.PasteText(reason))
             "clear_text", "clear" -> ParseResult.Success(AgentAction.ClearText(reason))
+            "delete_char", "backspace" -> {
+                val count = (readInt(map["count"]) ?: 1).coerceIn(1, 50)
+                ParseResult.Success(AgentAction.DeleteChar(count, reason))
+            }
             "select_all" -> ParseResult.Success(AgentAction.SelectAll(reason))
             "share_text", "share" -> {
                 val text = map["text"]?.toString()?.trim().orEmpty()
@@ -414,8 +418,8 @@ object ActionJsonParser {
             }
             "volume" -> {
                 val dir = (map["direction"] ?: map["mode"])?.toString()?.trim()?.lowercase().orEmpty()
-                if (dir !in setOf("up", "down", "mute")) {
-                    ParseResult.Failure("volume requires direction 'up', 'down', or 'mute'.")
+                if (dir !in setOf("up", "down", "mute", "unmute")) {
+                    ParseResult.Failure("volume requires direction 'up', 'down', 'mute', or 'unmute'.")
                 } else {
                     ParseResult.Success(AgentAction.AdjustVolume(dir, reason))
                 }

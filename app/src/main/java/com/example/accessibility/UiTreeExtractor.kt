@@ -73,7 +73,20 @@ object UiTreeExtractor {
             val editable = node.isEditable
             val scrollable = node.isScrollable
             val selected = node.isSelected
-            val checked = if (node.isCheckable) node.isChecked else null
+            val checked = if (node.isCheckable) {
+                if (Build.VERSION.SDK_INT >= 36) {
+                    when (node.checked) {
+                        AccessibilityNodeInfo.CHECKED_STATE_TRUE -> true
+                        AccessibilityNodeInfo.CHECKED_STATE_FALSE -> false
+                        else -> null
+                    }
+                } else {
+                    @Suppress("DEPRECATION")
+                    node.isChecked
+                }
+            } else {
+                null
+            }
             val enabled = node.isEnabled
 
             val isCanvasSurface = isOnScreen &&

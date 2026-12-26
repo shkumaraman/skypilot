@@ -20,6 +20,7 @@ import com.example.network.AiResponse
 import com.example.network.ByokAiClient
 import com.example.network.ParseResult
 import com.example.network.PromptBuilder
+import com.example.network.PromptRagEngine
 import com.example.notifications.SkyPilotNotificationListenerService
 import com.example.overlay.OverlayManager
 import kotlinx.coroutines.CancellationException
@@ -42,7 +43,8 @@ class AgentLoopController(
     private val overlayManager: OverlayManager,
     private val configProvider: () -> AgentConfig,
     private val onRememberFact: (String) -> Boolean = { false },
-    private val onForgetFact: (String) -> Int = { 0 }
+    private val onForgetFact: (String) -> Int = { 0 },
+    private val skillCache: AppSkillCache? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val idSeq = AtomicLong(1L)
@@ -216,15 +218,78 @@ class AgentLoopController(
         val maxSteps = initialConfig.maxSteps
         var loggedMissingFrame = false
         var previousFingerprint: String? = null
+        var previousPackage: String? = null
+        var previousNodes: List<com.example.model.ScreenNode> = emptyList()
         var lastExecutedAction: AgentAction? = null
         var lastExecutedOutcome = ""
         var consecutiveRepeats = 0
         var recoveryHint: String? = null
         var latestUserAnswer: String? = null
         var requestedVisualNextStep = false
+        var startStep = 1
+        var usedAskOrBargeIn = false
+        val executedActions = mutableListOf<AgentAction>()
         ScreenCaptureService.setAgentActive(true)
         try {
-            for (step in 1..maxSteps) {
+            val cachedSkill = if (pendingBargeIn == null) skillCache?.findExactReplayableSkill(currentGoal) else null
+            if (cachedSkill != null) {
+                val initService = SkyPilotAccessibilityService.instance
+                if (initService != null) {
+                    val (w0, h0) = initService.getScreenSize()
+                    var allCachedOk = true
+                    for ((idx, stepJson) in cachedSkill.replayJsonSteps.withIndex()) {
+                        waitIfPaused()
+                        if (pendingBargeIn != null) {
+                            usedAskOrBargeIn = true
+                            allCachedOk = false
+                            break
+                        }
+                        val cachedStepNum = idx + 1
+                        if (cachedStepNum > maxSteps) {
+                            allCachedOk = false
+                            break
+                        }
+                        _currentStep.value = cachedStepNum
+                        val parsedCached = ActionJsonParser.parse(stepJson, w0, h0)
+                        val cachedAction = (parsedCached as? ParseResult.Success)?.action
+                        if (cachedAction == null) {
+                            allCachedOk = false
+                            break
+                        }
+                        setPhase(AgentPhase.Acting(cachedStepNum, cachedAction.actionName), cachedStepNum, maxSteps)
+                        val (_, preNodes) = initService.captureScreenState()
+                        val preBounds = UiTreeExtractor.inferCanvasBounds(preNodes, w0, h0)
+                        val cachedOutcome = executeAction(initService, cachedAction, preBounds)
+                        lastExecutedAction = cachedAction
+                        lastExecutedOutcome = cachedOutcome
+                        recordHistory(cachedStepNum, cachedAction.compactSignature(), cachedOutcome, "cached")
+                        val failed = cachedOutcome.startsWith("Failed")
+                        appendLog(
+                            cachedStepNum,
+                            "CACHE",
+                            "${cachedAction.compactSignature()} · $cachedOutcome (0 tokens)",
+                            if (failed) StepStatus.ERROR else StepStatus.OK,
+                            latencyMs = 0L
+                        )
+                        if (failed) {
+                            recoveryHint = "Cached step '${cachedAction.compactSignature()}' failed ($cachedOutcome); adapt from current screen."
+                            startStep = (cachedStepNum + 1).coerceAtMost(maxSteps)
+                            allCachedOk = false
+                            break
+                        }
+                        interruptibleDelay(settleDelayMs(cachedAction))
+                    }
+                    if (allCachedOk && pendingBargeIn == null) {
+                        val doneSummary = cachedSkill.doneSummary.ifBlank { "Done" }
+                        appendLog(cachedSkill.replayJsonSteps.size, "DONE", "$doneSummary (0 tokens)", StepStatus.OK, latencyMs = 0L)
+                        overlayManager.clearAnnotations()
+                        setPhase(AgentPhase.Completed(doneSummary), cachedSkill.replayJsonSteps.size, maxSteps)
+                        return
+                    }
+                }
+            }
+
+            for (step in startStep..maxSteps) {
                 waitIfPaused()
                 if (resetRepeatTracker) {
                     resetRepeatTracker = false
@@ -257,14 +322,19 @@ class AgentLoopController(
                     }
                 }
 
+                val hasRealCanvas = canvasBounds.detectedBy == "canvas_view" ||
+                    PromptRagEngine.needsDrawing(currentGoal, fgPkg)
+                val effectiveCanvasBounds = if (hasRealCanvas) canvasBounds else null
+
                 val needVision = PromptBuilder.shouldAttachScreenshot(
                     goal = currentGoal,
                     foregroundPackage = fgPkg,
                     nodes = nodes,
-                    canvasBounds = canvasBounds,
+                    canvasBounds = effectiveCanvasBounds,
                     screenChanged = screenChanged,
                     lastActionName = lastExecutedAction?.actionName,
-                    requestedVisual = requestedVisualNextStep
+                    requestedVisual = requestedVisualNextStep,
+                    ownPackageName = service.packageName
                 )
                 requestedVisualNextStep = false
 
@@ -290,11 +360,35 @@ class AgentLoopController(
 
                 val bargeInNote = pendingBargeIn
                 pendingBargeIn = null
+                if (bargeInNote != null) usedAskOrBargeIn = true
                 val userAnswerNote = latestUserAnswer
                 latestUserAnswer = null
 
-                val installedAppsHint = DeviceControlHelper.buildPromptAppsHint(service, currentGoal)
-                val systemPrompt = PromptBuilder.buildSystemPrompt(screenW, screenH)
+                val shouldIncludeAppsHint = step == 1 ||
+                    fgPkg == service.packageName ||
+                    fgPkg.contains("launcher", ignoreCase = true) ||
+                    recoveryHint != null
+                val installedAppsHint = if (shouldIncludeAppsHint) {
+                    DeviceControlHelper.buildPromptAppsHint(service, currentGoal)
+                } else {
+                    ""
+                }
+                val cachedFlowHint = if (step == 1 || recoveryHint != null) {
+                    skillCache?.findSimilarFlowHint(currentGoal, fgPkg)
+                } else {
+                    null
+                }
+                val systemPrompt = PromptBuilder.buildSmartSystemPrompt(
+                    screenWidth = screenW,
+                    screenHeight = screenH,
+                    goal = currentGoal,
+                    foregroundPackage = fgPkg,
+                    nodes = nodes,
+                    hasCanvas = hasRealCanvas,
+                    stepNumber = step,
+                    recoveryHint = recoveryHint,
+                    ownPackageName = service.packageName
+                )
                 val userPrompt = PromptBuilder.buildUserPrompt(
                     goal = currentGoal,
                     latestBargeIn = bargeInNote,
@@ -308,9 +402,16 @@ class AgentLoopController(
                     memoryProfile = liveConfig.memoryProfile,
                     recoveryHint = recoveryHint,
                     installedAppsHint = installedAppsHint,
-                    canvasBounds = canvasBounds,
-                    latestUserAnswer = userAnswerNote
+                    canvasBounds = effectiveCanvasBounds,
+                    latestUserAnswer = userAnswerNote,
+                    previousPackage = previousPackage,
+                    previousNodes = previousNodes,
+                    cachedFlowHint = cachedFlowHint,
+                    enableRagMemory = true,
+                    enableUiDelta = true
                 )
+                previousPackage = fgPkg
+                previousNodes = nodes
                 recoveryHint = null
 
                 val aiDeferred = scope.async {
@@ -369,12 +470,21 @@ class AgentLoopController(
 
                 when (action) {
                     is AgentAction.Done -> {
+                        if (!usedAskOrBargeIn && executedActions.isNotEmpty() && !lastExecutedOutcome.startsWith("Failed")) {
+                            skillCache?.recordSuccessfulFlow(
+                                goal = currentGoal,
+                                targetPackage = fgPkg,
+                                executedActions = executedActions.toList(),
+                                doneSummary = action.summary
+                            )
+                        }
                         appendLog(step, "DONE", action.summary, StepStatus.OK, latency)
                         overlayManager.clearAnnotations()
                         setPhase(AgentPhase.Completed(action.summary), step, maxSteps)
                         return
                     }
                     is AgentAction.AskUser -> {
+                        usedAskOrBargeIn = true
                         lastExecutedAction = null
                         consecutiveRepeats = 0
                         appendLog(step, "QUESTION", action.question, StepStatus.AWAITING_CONFIRM, latency)
@@ -395,6 +505,7 @@ class AgentLoopController(
                         interruptibleDelay(250L)
                     }
                     is AgentAction.AskConfirm -> {
+                        usedAskOrBargeIn = true
                         lastExecutedAction = null
                         consecutiveRepeats = 0
                         appendLog(step, "CONFIRM", action.reason, StepStatus.AWAITING_CONFIRM, latency)
@@ -439,6 +550,9 @@ class AgentLoopController(
                         }
                         lastExecutedAction = action
                         lastExecutedOutcome = outcome
+                        if (!outcome.startsWith("Failed")) {
+                            executedActions.add(action)
+                        }
                         if (action is AgentAction.TakeScreenshot) {
                             requestedVisualNextStep = true
                             ScreenCaptureService.requestFreshFrame()
@@ -512,6 +626,7 @@ class AgentLoopController(
             is AgentAction.CloseCurrent,
             is AgentAction.ScrollFind,
             is AgentAction.TypeText,
+            is AgentAction.DeleteChar,
             is AgentAction.ClearText,
             is AgentAction.SelectAll,
             is AgentAction.CopySelection,
@@ -780,6 +895,7 @@ class AgentLoopController(
             is AgentAction.CopySelection -> if (service.copySelection()) "copied selection" else "Failed copy"
             is AgentAction.PasteText -> if (service.pasteText()) "pasted" else "Failed paste"
             is AgentAction.ClearText -> if (service.clearText()) "cleared text" else "Failed clear"
+            is AgentAction.DeleteChar -> if (service.deleteChars(action.count)) "deleted ${action.count} char(s)" else "Failed delete_char"
             is AgentAction.SelectAll -> if (service.selectAll()) "selected all" else "Failed select all"
             is AgentAction.ShareText -> if (service.shareText(action.text)) "opened share sheet" else "Failed share"
             is AgentAction.AdjustVolume -> if (service.adjustVolume(action.direction)) "volume ${action.direction}" else "Failed volume"

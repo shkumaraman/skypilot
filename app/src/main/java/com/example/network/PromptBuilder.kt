@@ -70,13 +70,15 @@ object PromptBuilder {
         canvasBounds: CanvasBounds?,
         screenChanged: Boolean?,
         lastActionName: String?,
-        requestedVisual: Boolean = false
+        requestedVisual: Boolean = false,
+        ownPackageName: String? = null
     ): Boolean {
         if (requestedVisual) return true
+        if (goalNeedsVision(goal)) return true
+        if (!ownPackageName.isNullOrBlank() && foregroundPackage == ownPackageName) return false
         if (canvasBounds != null) return true
         if (nodes.size < SPARSE_TREE_NODE_THRESHOLD) return true
         if (screenChanged == false && lastActionName != null) return true
-        if (goalNeedsVision(goal)) return true
         if (isVisualApp(foregroundPackage)) return true
         return false
     }
@@ -112,39 +114,74 @@ object PromptBuilder {
         screenHeight: Int
     ): String {
         return """
-You are SkyPilot, an Android voice/text phone-use agent. Screen: ${screenWidth}x${screenHeight}px (+X right, +Y down). Understand any language (Hindi/Hinglish/English/regional). Reply in the user's own language & script for `done.summary`, `ask_user.question`, and `ask_confirm.reason` (short for speech).
-Output EXACTLY ONE JSON object (no markdown/prose). Optional `"reason"` (<10 words) allowed on any action.
+SkyPilot Android agent. Screen:${screenWidth}x${screenHeight}px.
+Output ONE JSON only (no markdown) + short "reason"(<10 words).
+Reply in user's language for done.summary, ask_user.question, ask_confirm.reason.
 
 Actions:
-tap{x,y} | double_tap{x,y} | long_press{x,y}
-swipe{x1,y1,x2,y2} | drag{x1,y1,x2,y2,hold_ms} | pinch_zoom{x,y,direction:in|out,span}
-draw_path{strokes:[[{x,y},...]],coord_space:"normalized"} (0..1000 inside Safe draw box, omit for raw px; pen lifts per inner array)
-draw_text{text,cx?,cy?,font_size?} (vector strokes on canvas, keeps newlines)
-type{text} | clear_text | select_all | copy_selection | paste | press_enter
+tap{x,y} | double_tap{x,y} | long_press{x,y} | swipe{x1,y1,x2,y2} | drag{x1,y1,x2,y2,hold_ms?} | pinch_zoom{x,y,direction:in|out,span}
+draw_path{strokes:[[{x,y},...]],coord_space:"normalized"} (0..1000 safe box; omit=px) | draw_text{text,cx?,cy?,font_size?}
+type{text} | delete_char{count?} | clear_text | select_all | copy_selection | paste | press_enter | clipboard_set{text} | share_text{text}
 scroll{direction:up|down|left|right} | scroll_find{query,direction,max_scrolls} | tap_text{query}
-back | home | recents | close_current{mode:auto|popup|app|all} | open_app{name_or_package}
-call_contact{target} (confirms before dial) | dial_number{target} | toggle_speaker{mode:on|off|toggle}
-send_sms{phone,message} | open_whatsapp{target,message}
+back | home | recents | close_current{mode:auto|popup|app|all} | open_app{name_or_package} | open_url{url} | web_search{query}
+call_contact{target} | dial_number{target} | toggle_speaker{mode:on|off|toggle} | send_sms{phone,message}
 read_notifications{query} | reply_notification{target,message} | dismiss_notification{target}
-set_alarm{hour,minute,label} | set_timer{seconds,label} | toggle_torch{mode:on|off|toggle}
-media_control{command:play_pause|next|previous|stop} | open_camera{mode:photo|video|selfie} | lock_screen
-set_brightness{level:0-100,delta:up|down,auto:bool} (backlight only) | set_dnd{mode:on|off|priority|alarms|toggle}
-open_url{url} | web_search{query} | open_settings{section:wifi|bluetooth|display|sound|battery|apps|storage|accessibility|main}
-clipboard_set{text} | share_text{text} | volume{direction:up|down|mute}
-notifications | quick_settings | take_screenshot (requests live visual frame next step) | wait{ms}
-annotate{x,y,label,shape:circle|arrow|box} | remember{fact} | forget{query}
-{"action":"ask_user","question":"..."} | ask_confirm{reason} | done{summary}
+set_alarm{hour:0-23,minute,label} | set_timer{seconds,label} | toggle_torch{mode:on|off|toggle} | media_control{command:play_pause|next|previous|stop}
+open_camera{mode:photo|video|selfie} | lock_screen | volume{direction:up|down|mute|unmute} | notifications | quick_settings
+set_brightness{level?:0-100,delta?:up|down,auto?:bool} | set_dnd{mode:on|off|priority|alarms|toggle}
+open_settings{section:wifi|bluetooth|display|sound|battery|apps|storage|accessibility|main}
+take_screenshot | wait{ms} | annotate{x,y,label,shape:circle|arrow|box}
+remember{fact} | forget{query} | ask_user{question} | ask_confirm{reason} | done{summary}
 
 Rules:
-1. Prefer direct 1-step tools (open_app/set_alarm/set_timer/toggle_torch/open_settings/set_brightness/set_dnd/volume/media_control/web_search/open_url/open_whatsapp/send_sms/call_contact/close_current) over manual menu navigation. Return `done` as soon as every part of the goal is finished.
-2. If ambiguous or missing details (contact/photo/text/choice), call `ask_user` with one short question instead of guessing.
-3. For sequences/counting/tables/alphabets, output every item in full—never shorthand like "1 to 100".
-4. For canvas drawings, use `draw_path` (`coord_space:"normalized"`) with separate stroke arrays per body part/detail; use `draw_text` only for canvas text.
-5. For off-screen controls, use `scroll_find`, `scroll`, search, or tabs. Inside photo editors, drag on-screen sliders via node bounds `b:[l,t,r,b]`.
-6. "ise"/"yeh"/"this app"/"this popup" refers to active `App:` or visible sheet—use `close_current`.
-7. For reading/summarizing screen or date/time queries, answer directly via `done` using `Current local time` (don't open Clock/Calendar unless asked).
-8. Don't repeat succeeded actions; use `Recent actions`, `Custom instructions`, `Saved memory`, and follow `URGENT BARGE-IN UPDATE` immediately.
-9. Format example: {"action":"tap","x":540,"y":960,"reason":"Tap send"}
+1. Prefer 1-step tools; finish with done.
+2. Unclear/missing info -> ask_user.
+3. Sequences/counts/tables/alphabets: write full items, no shorthand.
+4. Draw with draw_path (normalized) or draw_text.
+5. Off-screen -> scroll_find/scroll; sliders -> drag using b:[l,t,r,b].
+6. "this app/popup" (any language) -> close_current.
+7. Screen summary/date/time -> answer directly in done using Current local time.
+8. Follow Recent actions, Saved memory, URGENT BARGE-IN UPDATE.
+Ex: {"action":"tap","x":540,"y":960,"reason":"Tap send"}
+        """.trimIndent()
+    }
+
+    fun buildSmartSystemPrompt(
+        screenWidth: Int,
+        screenHeight: Int,
+        goal: String,
+        foregroundPackage: String,
+        nodes: List<ScreenNode>,
+        hasCanvas: Boolean,
+        stepNumber: Int,
+        recoveryHint: String? = null,
+        ownPackageName: String? = null
+    ): String {
+        val actionsBlock = PromptRagEngine.selectActionsBlock(
+            goal = goal,
+            foregroundPackage = foregroundPackage,
+            nodes = nodes,
+            hasCanvas = hasCanvas,
+            stepNumber = stepNumber,
+            recoveryHint = recoveryHint,
+            ownPackageName = ownPackageName
+        )
+        return """
+SkyPilot Android agent. Screen:${screenWidth}x${screenHeight}px.
+Output ONE JSON only (no markdown) + short "reason"(<10 words).
+Reply in user's language for done.summary, ask_user.question, ask_confirm.reason.
+
+Actions:
+$actionsBlock
+
+Rules:
+1. Prefer 1-step tools; finish with done.
+2. Unclear/missing info -> ask_user.
+3. Sequences/counts/tables/alphabets: write full items, no shorthand.
+4. "this app/popup" (any language) -> close_current.
+5. Screen summary/date/time -> answer directly in done using Current local time.
+6. Follow Recent actions, Saved memory, URGENT BARGE-IN UPDATE.
+Ex: {"action":"tap","x":540,"y":960,"reason":"Tap send"}
         """.trimIndent()
     }
 
@@ -163,7 +200,12 @@ Rules:
         installedAppsHint: String = "",
         canvasBounds: CanvasBounds? = null,
         latestUserAnswer: String? = null,
-        currentDateTime: String = formatCurrentDateTime()
+        currentDateTime: String = formatCurrentDateTime(),
+        previousPackage: String? = null,
+        previousNodes: List<ScreenNode> = emptyList(),
+        cachedFlowHint: String? = null,
+        enableRagMemory: Boolean = false,
+        enableUiDelta: Boolean = false
     ): String {
         val sb = StringBuilder()
         sb.appendLine("Goal: $goal")
@@ -190,18 +232,32 @@ Rules:
         if (installedAppsHint.isNotBlank()) {
             sb.appendLine("Matching apps: $installedAppsHint")
         }
+        if (!cachedFlowHint.isNullOrBlank()) {
+            sb.appendLine("Cached skill: $cachedFlowHint")
+        }
         if (!recoveryHint.isNullOrBlank()) {
             sb.appendLine("RECOVERY: $recoveryHint")
         }
         if (memoryProfile.hasAnyData()) {
-            if (memoryProfile.customInstructions.isNotBlank()) {
-                sb.appendLine("Custom instructions: ${memoryProfile.customInstructions.take(1200)}")
+            val instr = if (enableRagMemory) {
+                PromptRagEngine.selectCustomInstructions(goal, foregroundPackage, memoryProfile.customInstructions)
+            } else {
+                memoryProfile.customInstructions.take(1200)
+            }
+            if (instr.isNotBlank()) {
+                sb.appendLine("Custom instructions: $instr")
             }
             if (memoryProfile.rememberedFacts.isNotEmpty()) {
-                val included = selectFactsWithinBudget(memoryProfile.rememberedFacts, MAX_MEMORY_CHARS)
-                sb.appendLine("Saved memory (${included.size}/${memoryProfile.rememberedFacts.size}):")
-                included.forEach { fact ->
-                    sb.appendLine("- ${fact.take(200)}")
+                val included = if (enableRagMemory) {
+                    PromptRagEngine.selectRelevantFacts(goal, foregroundPackage, memoryProfile.rememberedFacts)
+                } else {
+                    selectFactsWithinBudget(memoryProfile.rememberedFacts, MAX_MEMORY_CHARS)
+                }
+                if (included.isNotEmpty()) {
+                    sb.appendLine("Saved memory (${included.size}/${memoryProfile.rememberedFacts.size}):")
+                    included.forEach { fact ->
+                        sb.appendLine("- ${fact.take(200)}")
+                    }
                 }
             }
         }
@@ -209,20 +265,44 @@ Rules:
         if (loopWarning != null) {
             sb.appendLine("WARNING: $loopWarning")
         }
-        sb.appendLine("Recent actions:")
-        if (history.isEmpty()) {
-            sb.appendLine("- (none)")
-        } else {
-            history.takeLast(MAX_PROMPT_HISTORY).forEach { entry ->
-                val noteSuffix = if (entry.note.isNotBlank()) " [${entry.note.take(40)}]" else ""
-                sb.appendLine("- #${entry.stepNumber} ${entry.signature}$noteSuffix => ${entry.outcome}")
+        if (history.isNotEmpty() || !enableRagMemory) {
+            sb.appendLine("Recent actions:")
+            if (history.isEmpty()) {
+                sb.appendLine("- (none)")
+            } else {
+                history.takeLast(MAX_PROMPT_HISTORY).forEach { entry ->
+                    val noteSuffix = if (entry.note.isNotBlank()) " [${entry.note.take(40)}]" else ""
+                    sb.appendLine("- #${entry.stepNumber} ${entry.signature}$noteSuffix => ${entry.outcome}")
+                }
             }
         }
         if (hasImageFrame) {
             sb.appendLine("Live screenshot attached.")
         }
-        sb.appendLine("UI JSON:")
-        sb.append(encodeNodes(nodes))
+        val uiPayload = if (enableUiDelta) {
+            PromptRagEngine.buildUiPromptPayload(
+                goal = goal,
+                previousPackage = previousPackage,
+                previousNodes = previousNodes,
+                currentPackage = foregroundPackage,
+                currentNodes = nodes,
+                screenChanged = screenChanged,
+                recoveryHint = recoveryHint
+            )
+        } else {
+            UiPromptPayload(
+                isDelta = false,
+                json = PromptRagEngine.encodeSmartNodes(nodes, goal),
+                totalNodes = nodes.size,
+                sentNodes = nodes.size.coerceAtMost(MAX_ENCODED_NODES)
+            )
+        }
+        if (uiPayload.isDelta) {
+            sb.appendLine("UI DELTA (${uiPayload.sentNodes}/${uiPayload.totalNodes} changed; prior screen coords valid):")
+        } else {
+            sb.appendLine("UI JSON:")
+        }
+        sb.append(uiPayload.json)
         return sb.toString()
     }
 
@@ -259,48 +339,36 @@ Rules:
     }
 
     fun encodeNodes(nodes: List<ScreenNode>): String {
-        val selected = if (nodes.size > MAX_ENCODED_NODES) {
-            nodes.sortedByDescending { node ->
-                var score = 0
-                if (node.editable) score += 100
-                if (node.hint == "canvas_surface") score += 90
-                if (node.clickable) score += 60
-                if (node.scrollable) score += 50
-                if (node.text.isNotEmpty()) score += 40
-                if (node.contentDescription.isNotEmpty()) score += 30
-                if (node.hint.isNotEmpty()) score += 20
-                if (!node.enabled) score -= 10
-                score
-            }.take(MAX_ENCODED_NODES).sortedBy { it.index }
-        } else {
-            nodes
-        }
+        return PromptRagEngine.encodeSmartNodes(nodes)
+    }
 
-        val compact = selected.map { node ->
-            val shortCls = node.className.substringAfterLast('.')
-            buildMap<String, Any> {
-                put("i", node.index)
-                if (node.text.isNotEmpty()) put("t", node.text.take(56))
-                if (node.contentDescription.isNotEmpty()) put("d", node.contentDescription.take(56))
-                if (node.hint.isNotEmpty()) put("h", node.hint.take(36))
-                if (node.resourceId.isNotEmpty()) put("r", node.resourceId.substringAfterLast('/'))
-                if (shortCls in USEFUL_CLASSES) put("c", shortCls)
-                if (node.clickable) put("click", true)
-                if (node.editable) put("edit", true)
-                if (node.scrollable) put("scroll", true)
-                if (node.selected) put("sel", true)
-                if (node.checked != null) put("chk", node.checked)
-                if (!node.enabled) put("dis", true)
-                put("x", node.x)
-                put("y", node.y)
-                if (node.right > node.left && node.bottom > node.top &&
-                    (node.clickable || node.editable || node.scrollable || node.hint == "canvas_surface")
-                ) {
-                    put("b", listOf(node.left, node.top, node.right, node.bottom))
-                }
-            }
+    internal fun shrinkUserPromptForRetry(userPrompt: String, maxChars: Int = 3600): String {
+        if (userPrompt.length <= maxChars) return userPrompt
+        val markers = listOf("\nUI JSON:\n", "\nUI DELTA ")
+        val uiIdx = markers.mapNotNull { m -> userPrompt.indexOf(m).takeIf { it != -1 } }.minOrNull()
+            ?: return userPrompt.take(maxChars)
+        val lineEnd = userPrompt.indexOf('\n', uiIdx + 1)
+        if (lineEnd == -1) return userPrompt.take(maxChars)
+        val header = userPrompt.substring(0, uiIdx)
+        val uiHeaderLine = userPrompt.substring(uiIdx, lineEnd + 1)
+        val uiJson = userPrompt.substring(lineEnd + 1)
+        val compactHeader = if (header.length > maxChars / 2) {
+            header.lineSequence()
+                .filterNot { it.startsWith("- ") && it.length > 90 }
+                .joinToString("\n")
+                .take(maxChars / 2)
+        } else {
+            header
         }
-        return nodeListAdapter.toJson(compact)
+        val uiBudget = (maxChars - compactHeader.length - uiHeaderLine.length - 12).coerceAtLeast(320)
+        val trimmedUi = if (uiJson.length <= uiBudget) {
+            uiJson
+        } else {
+            val cut = uiJson.take(uiBudget)
+            val lastObjEnd = cut.lastIndexOf("},")
+            if (lastObjEnd > 40) cut.substring(0, lastObjEnd + 1) + "]" else cut
+        }
+        return "$compactHeader$uiHeaderLine$trimmedUi"
     }
 
     fun detectLoopWarning(history: List<ActionHistoryEntry>): String? {

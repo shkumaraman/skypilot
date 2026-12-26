@@ -437,6 +437,10 @@ sealed class AgentAction {
         override val actionName: String = "clear_text"
     }
 
+    data class DeleteChar(val count: Int = 1, override val reason: String = "") : AgentAction() {
+        override val actionName: String = "delete_char"
+    }
+
     data class SelectAll(override val reason: String = "") : AgentAction() {
         override val actionName: String = "select_all"
     }
@@ -586,6 +590,7 @@ sealed class AgentAction {
             is CopySelection -> "copy_selection()"
             is PasteText -> "paste()"
             is ClearText -> "clear_text()"
+            is DeleteChar -> "delete_char($count)"
             is SelectAll -> "select_all()"
             is ShareText -> "share_text(\"${text.take(20)}\")"
             is AdjustVolume -> "volume($direction)"

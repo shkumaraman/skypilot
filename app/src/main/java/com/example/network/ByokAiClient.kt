@@ -347,7 +347,8 @@ class ByokAiClient(
         maxTokens: Int,
         includeJsonMode: Boolean,
         includeFastReasoning: Boolean,
-        started: Long
+        started: Long,
+        hasShrunkPrompt: Boolean = false
     ): AttemptOutcome {
         val url = buildOpenAiUrl(config.baseUrl)
         val bodyJson = buildOpenAiBody(
@@ -400,8 +401,53 @@ class ByokAiClient(
                     maxTokens = maxTokens,
                     includeJsonMode = false,
                     includeFastReasoning = includeFastReasoning,
-                    started = started
+                    started = started,
+                    hasShrunkPrompt = hasShrunkPrompt
                 )
+            }
+            if (isContextOrPayloadLimitError(code, raw)) {
+                if (maxTokens > COMPACT_RETRY_MAX_TOKENS) {
+                    return executeOpenAi(
+                        config = config,
+                        systemPrompt = systemPrompt,
+                        userPrompt = userPrompt,
+                        imageBase64Jpeg = imageBase64Jpeg,
+                        maxTokens = COMPACT_RETRY_MAX_TOKENS,
+                        includeJsonMode = includeJsonMode,
+                        includeFastReasoning = includeFastReasoning,
+                        started = started,
+                        hasShrunkPrompt = hasShrunkPrompt
+                    )
+                }
+                if (!hasShrunkPrompt) {
+                    val shrunk = PromptBuilder.shrinkUserPromptForRetry(userPrompt)
+                    if (shrunk.length < userPrompt.length) {
+                        return executeOpenAi(
+                            config = config,
+                            systemPrompt = systemPrompt,
+                            userPrompt = shrunk,
+                            imageBase64Jpeg = imageBase64Jpeg,
+                            maxTokens = maxTokens,
+                            includeJsonMode = includeJsonMode,
+                            includeFastReasoning = includeFastReasoning,
+                            started = started,
+                            hasShrunkPrompt = true
+                        )
+                    }
+                }
+                if (!imageBase64Jpeg.isNullOrBlank()) {
+                    return executeOpenAi(
+                        config = config,
+                        systemPrompt = systemPrompt,
+                        userPrompt = userPrompt,
+                        imageBase64Jpeg = null,
+                        maxTokens = maxTokens,
+                        includeJsonMode = includeJsonMode,
+                        includeFastReasoning = includeFastReasoning,
+                        started = started,
+                        hasShrunkPrompt = true
+                    )
+                }
             }
             if (code in TRANSIENT_HTTP_CODES) {
                 return AttemptOutcome.RetryableHttp(code, raw)
@@ -420,7 +466,8 @@ class ByokAiClient(
         imageBase64Jpeg: String?,
         maxTokens: Int,
         includeThinkingConfig: Boolean,
-        started: Long
+        started: Long,
+        hasShrunkPrompt: Boolean = false
     ): AttemptOutcome {
         val url = buildGeminiUrl(config.baseUrl, config.modelName)
         val bodyJson = buildGeminiBody(
@@ -453,8 +500,50 @@ class ByokAiClient(
                     imageBase64Jpeg = imageBase64Jpeg,
                     maxTokens = maxTokens,
                     includeThinkingConfig = false,
-                    started = started
+                    started = started,
+                    hasShrunkPrompt = hasShrunkPrompt
                 )
+            }
+            if (isContextOrPayloadLimitError(code, raw)) {
+                if (maxTokens > COMPACT_RETRY_MAX_TOKENS) {
+                    return executeGemini(
+                        config = config,
+                        systemPrompt = systemPrompt,
+                        userPrompt = userPrompt,
+                        imageBase64Jpeg = imageBase64Jpeg,
+                        maxTokens = COMPACT_RETRY_MAX_TOKENS,
+                        includeThinkingConfig = includeThinkingConfig,
+                        started = started,
+                        hasShrunkPrompt = hasShrunkPrompt
+                    )
+                }
+                if (!hasShrunkPrompt) {
+                    val shrunk = PromptBuilder.shrinkUserPromptForRetry(userPrompt)
+                    if (shrunk.length < userPrompt.length) {
+                        return executeGemini(
+                            config = config,
+                            systemPrompt = systemPrompt,
+                            userPrompt = shrunk,
+                            imageBase64Jpeg = imageBase64Jpeg,
+                            maxTokens = maxTokens,
+                            includeThinkingConfig = includeThinkingConfig,
+                            started = started,
+                            hasShrunkPrompt = true
+                        )
+                    }
+                }
+                if (!imageBase64Jpeg.isNullOrBlank()) {
+                    return executeGemini(
+                        config = config,
+                        systemPrompt = systemPrompt,
+                        userPrompt = userPrompt,
+                        imageBase64Jpeg = null,
+                        maxTokens = maxTokens,
+                        includeThinkingConfig = includeThinkingConfig,
+                        started = started,
+                        hasShrunkPrompt = true
+                    )
+                }
             }
             if (code in TRANSIENT_HTTP_CODES) {
                 return AttemptOutcome.RetryableHttp(code, raw)
@@ -547,8 +636,28 @@ class ByokAiClient(
         return null
     }
 
+    private fun isContextOrPayloadLimitError(code: Int, rawBody: String): Boolean {
+        if (code == 413) return true
+        if (code != 400 && code != 422) return false
+        val lower = rawBody.lowercase()
+        val hasSizeSubject = lower.contains("prompt") ||
+            lower.contains("context") ||
+            lower.contains("token") ||
+            lower.contains("payload") ||
+            lower.contains("length") ||
+            lower.contains("entity")
+        val hasOverflowVerb = lower.contains("too long") ||
+            lower.contains("too large") ||
+            lower.contains("maximum") ||
+            lower.contains("exceed") ||
+            lower.contains("limit") ||
+            lower.contains("reduce")
+        return hasSizeSubject && hasOverflowVerb
+    }
+
     companion object {
         internal const val DEFAULT_ACTION_MAX_TOKENS = 4096
+        internal const val COMPACT_RETRY_MAX_TOKENS = 1024
         private val TRANSIENT_HTTP_CODES = setOf(429, 502, 503, 504)
         private val OPENAI_REASONING_MODEL_REGEX = Regex("""(?:^|[/_:-])(o1|o3|o4)(?:$|[/_:-])""")
         private val REASONING_MODEL_MARKERS = listOf(

@@ -166,7 +166,8 @@ class VoiceSpeaker(
             for (locale in candidates) {
                 val avail = engine.isLanguageAvailable(locale)
                 if (avail >= TextToSpeech.LANG_AVAILABLE) {
-                    if (engine.language != locale) {
+                    if (engine.voice?.locale != locale) {
+                        @Suppress("DEPRECATION")
                         engine.language = locale
                     }
                     break
