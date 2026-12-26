@@ -36,7 +36,7 @@
 | :--- | :--- |
 | `SkyPilotApp.kt` | Manual DI container; wires config, AI client, web search client, overlay, agent loop, TTS, STT, and local command router |
 | `agent/` | `AgentLoopController` (step loop, barge-in cancel, confirm/answer gates), `LocalCommandRouter` (0-token offline device commands), `AppSkillCache` |
-| `network/` | `ByokAiClient` (OkHttp OpenAI-compatible & Gemini native REST), `WebSearchClient` (zero-key web search & URL reader), `PromptBuilder`, `PromptRagEngine`, `ActionJsonParser` |
+| `network/` | `ByokAiClient` (OkHttp OpenAI-compatible & Gemini native REST), `WebSearchClient` (zero-key web search & URL reader), `PromptBuilder`, `PromptRagEngine`, `MultilingualKeywords` (22 Indian languages), `ActionJsonParser` |
 | `accessibility/` | `SkyPilotAccessibilityService` (gestures, text, global actions), `UiTreeExtractor` (max 110 nodes) |
 | `capture/` | `ScreenCaptureService` (`MediaProjection` JPEG frames) |
 | `voice/` | `SpeechInputController` (`AudioRecord` + RMS VAD), `IndicConformerEngine` (`sherpa-onnx` NeMo-CTC), `IndicModelManager`, `VoiceSpeaker` (TTS) |

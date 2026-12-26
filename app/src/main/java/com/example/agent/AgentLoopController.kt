@@ -231,6 +231,7 @@ class AgentLoopController(
         var consecutiveRepeats = 0
         var recoveryHint: String? = null
         var latestUserAnswer: String? = null
+        val taskInstructions = mutableListOf<String>()
         var requestedVisualNextStep = false
         var startStep = 1
         var usedAskOrBargeIn = false
@@ -371,7 +372,10 @@ class AgentLoopController(
 
                 val bargeInNote = pendingBargeIn
                 pendingBargeIn = null
-                if (bargeInNote != null) usedAskOrBargeIn = true
+                if (bargeInNote != null) {
+                    usedAskOrBargeIn = true
+                    recordTaskInstruction(taskInstructions, bargeInNote)
+                }
                 val userAnswerNote = latestUserAnswer
                 latestUserAnswer = null
 
@@ -419,7 +423,8 @@ class AgentLoopController(
                     previousNodes = previousNodes,
                     cachedFlowHint = cachedFlowHint,
                     enableRagMemory = true,
-                    enableUiDelta = true
+                    enableUiDelta = true,
+                    taskInstructions = taskInstructions.toList()
                 )
                 previousPackage = fgPkg
                 previousNodes = nodes
@@ -515,6 +520,12 @@ class AgentLoopController(
                         appendLog(step, "ANSWER", answer, StepStatus.OK)
                         recordHistory(step, action.compactSignature(), "user answered: $answer", action.question)
                         latestUserAnswer = answer
+                        val persistedAnswer = if (answer.length <= 18 && action.question.isNotBlank()) {
+                            "${action.question.trim().take(55)} => $answer"
+                        } else {
+                            answer
+                        }
+                        recordTaskInstruction(taskInstructions, persistedAnswer)
                         setPhase(AgentPhase.Thinking(step), step, maxSteps)
                         interruptibleDelay(250L)
                     }
@@ -601,6 +612,16 @@ class AgentLoopController(
             finishWithError(e.message ?: "Unexpected agent error.", _currentStep.value, maxSteps)
         } finally {
             ScreenCaptureService.setAgentActive(false)
+        }
+    }
+
+    private fun recordTaskInstruction(list: MutableList<String>, raw: String) {
+        val clean = raw.trim().take(160)
+        if (clean.isEmpty()) return
+        list.removeAll { it.equals(clean, ignoreCase = true) }
+        list.add(clean)
+        if (list.size > 12) {
+            list.removeAt(0)
         }
     }
 

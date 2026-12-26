@@ -1583,6 +1583,123 @@ class ActionJsonParserTest {
         assertNotNull(com.example.network.WebSearchClient.validatePublicHttpUrl("http://169.254.169.254/latest/meta-data"))
         assertNull(com.example.network.WebSearchClient.validatePublicHttpUrl("https://example.com/article"))
     }
+
+    @Test
+    fun testPersistentRagTaskInstructions() {
+        val rawInstructions = listOf(
+            "Use dark mode inside Settings app",
+            "Keep replies short and polite",
+            "Complete the signup form with placeholder values",
+            "Prefer English labels when choosing options",
+            "Use dark mode inside Settings app",
+            "Proceed automatically without asking per field",
+            "Unrelated music preference: lo-fi beats for study time"
+        )
+        val selected = com.example.network.PromptRagEngine.selectTaskInstructions(
+            goal = "Fill the signup form in browser",
+            foregroundPackage = "com.android.chrome",
+            instructions = rawInstructions,
+            maxItems = 4,
+            maxChars = 240
+        )
+        assertTrue(selected.size <= 4)
+        assertTrue(selected.sumOf { it.length + 2 } <= 240)
+        // Always retains the most recent instruction.
+        assertEquals("Unrelated music preference: lo-fi beats for study time", selected.last())
+        // Retrieves relevant older instruction within budget.
+        assertTrue(selected.any { it.contains("signup form") })
+        // Deduplicates exact entries.
+        assertEquals(selected.distinct().size, selected.size)
+
+        // Immediate step omits duplicate of latestUserAnswer and short Q=>A echo.
+        val immediatePrompt = PromptBuilder.buildUserPrompt(
+            goal = "Fill form",
+            latestBargeIn = "Stop asking each field",
+            stepNumber = 3,
+            maxSteps = 20,
+            foregroundPackage = "com.android.chrome",
+            history = emptyList(),
+            nodes = emptyList(),
+            hasImageFrame = false,
+            latestUserAnswer = "haan",
+            taskInstructions = listOf(
+                "Submit after filling",
+                "Stop asking each field",
+                "Should I continue? => haan"
+            )
+        )
+        assertTrue(immediatePrompt.contains("User guidance (follow for this task):"))
+        assertTrue(immediatePrompt.contains("- Submit after filling"))
+        assertTrue(!immediatePrompt.contains("- Stop asking each field"))
+        assertTrue(!immediatePrompt.contains("- Should I continue? => haan"))
+
+        // Later step preserves all guidance cleanly without re-sending immediate tags.
+        val laterPrompt = PromptBuilder.buildUserPrompt(
+            goal = "Fill form",
+            latestBargeIn = null,
+            stepNumber = 4,
+            maxSteps = 20,
+            foregroundPackage = "com.android.chrome",
+            history = emptyList(),
+            nodes = emptyList(),
+            hasImageFrame = false,
+            latestUserAnswer = null,
+            enableRagMemory = true,
+            taskInstructions = listOf(
+                "Submit after filling",
+                "Stop asking each field"
+            )
+        )
+        assertTrue(laterPrompt.contains("- Submit after filling"))
+        assertTrue(laterPrompt.contains("- Stop asking each field"))
+
+        val smartSys = PromptBuilder.buildSmartSystemPrompt(
+            screenWidth = 1080,
+            screenHeight = 2400,
+            goal = "Fill form",
+            foregroundPackage = "com.android.chrome",
+            nodes = emptyList(),
+            hasCanvas = false,
+            stepNumber = 2
+        )
+        assertTrue(smartSys.contains("User guidance"))
+        assertTrue(!smartSys.lowercase().contains("dummy"))
+    }
+
+    @Test
+    fun testAllIndicScriptsMappedForRagAndVision() {
+        val sampleQueries = listOf(
+            "यूट्यूब खोलो" to "youtube",
+            "व्हॉट्सॲप उघडा" to "whatsapp",
+            "ইউটিউব খোলো" to "youtube",
+            "কেমেৰা খোলক" to "camera",
+            "વોટ્સએપ ખોલો" to "whatsapp",
+            "ਯੂਟਿਊਬ ਖੋਲ੍ਹੋ" to "youtube",
+            "କ୍ୟାମେରା ଖୋଲନ୍ତୁ" to "camera",
+            "வாட்ஸ்அப் திற" to "whatsapp",
+            "యూట్యూబ్ తెరువు" to "youtube",
+            "ಕ್ಯಾಮೆರಾ ತೆರೆ" to "camera",
+            "വാട്സ്ആപ്പ് തുറക്കുക" to "whatsapp",
+            "یوٹیوب کھولو" to "youtube",
+            "ڪئميرا کھولو" to "camera",
+            "ᱯᱷᱳᱱ ᱡᱷᱤᱡ" to "call",
+            "ꯐꯣꯟ ꯍꯥꯡꯗꯣꯛ" to "call"
+        )
+        for ((query, expectedCanonical) in sampleQueries) {
+            val tokens = com.example.network.PromptRagEngine.tokenizeExpanded(query)
+            assertTrue("Expected '$expectedCanonical' for query '$query' but got $tokens", expectedCanonical in tokens)
+        }
+
+        // Vision trigger across Indic scripts
+        val visionQueries = listOf(
+            "स्क्रीन देखो", "স্ক্রিন দেখ", "સ્ક્રીન જુઓ", "ਸਕ੍ਰੀਨ ਦੇਖੋ",
+            "ସ୍କ୍ରିନ୍ ଦେଖ", "திரை பார்", "స్క్రీన్ చూడు", "ಸ್ಕ್ರೀನ್ ನೋಡು",
+            "സ്ക്രീൻ കാണുക", "اسکرین دیکھ", "ᱪᱤᱛᱟᱹᱨ ᱧᱮᱞ", "ꯃꯃꯤ ꯌꯦꯡ"
+        )
+        for (q in visionQueries) {
+            assertTrue("Expected vision trigger for '$q'", PromptBuilder.goalNeedsVision(q))
+        }
+    }
 }
 
 

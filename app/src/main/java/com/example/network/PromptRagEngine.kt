@@ -27,49 +27,7 @@ object PromptRagEngine {
         "ScrollView", "HorizontalScrollView", "NestedScrollView", "ViewPager", "ViewPager2"
     )
 
-    private val MULTILINGUAL_SYNONYMS: Map<String, List<String>> = mapOf(
-        "कैलकुलेटर" to listOf("calculator", "calc", "plus", "add", "minus"),
-        "कैल्कुलेटर" to listOf("calculator", "calc"),
-        "जोड़" to listOf("add", "plus", "calculator"),
-        "जोड़ो" to listOf("add", "plus", "calculator"),
-        "प्लस" to listOf("plus", "add", "calculator"),
-        "घटा" to listOf("minus", "subtract", "calculator"),
-        "गुणा" to listOf("multiply", "calculator"),
-        "यूट्यूब" to listOf("youtube", "video", "play"),
-        "ইউটিউব" to listOf("youtube", "video"),
-        "व्हाट्सएप" to listOf("whatsapp", "message", "chat", "send"),
-        "मैसेज" to listOf("message", "sms", "whatsapp", "send"),
-        "संदेश" to listOf("message", "sms"),
-        "कॉल" to listOf("call", "phone", "dial", "contact"),
-        "फ़ोन" to listOf("phone", "call", "dial"),
-        "फोन" to listOf("phone", "call", "dial"),
-        "नंबर" to listOf("number", "phone", "call"),
-        "कैमरा" to listOf("camera", "photo", "selfie", "video"),
-        "फोटो" to listOf("photo", "camera", "image", "gallery", "picture"),
-        "तस्वीर" to listOf("photo", "picture", "image"),
-        "सेटिंग" to listOf("settings", "wifi", "bluetooth", "display", "sound", "battery"),
-        "सेटिंग्स" to listOf("settings", "wifi", "bluetooth", "display"),
-        "वाईफाई" to listOf("wifi", "settings", "internet"),
-        "ब्लूटूथ" to listOf("bluetooth", "settings"),
-        "अलार्म" to listOf("alarm", "clock", "wake"),
-        "टाइमर" to listOf("timer", "countdown"),
-        "टॉर्च" to listOf("torch", "flashlight", "flash"),
-        "फ्लैश" to listOf("torch", "flashlight", "flash"),
-        "गाना" to listOf("music", "song", "media", "play", "audio"),
-        "आवाज" to listOf("volume", "sound", "mute", "unmute"),
-        "वॉल्यूम" to listOf("volume", "sound", "mute", "unmute"),
-        "ब्राइटनेस" to listOf("brightness", "display", "screen"),
-        "नोटिफिकेशन" to listOf("notification", "notifications"),
-        "याद" to listOf("remember", "memory", "save", "fact"),
-        "भूल" to listOf("forget", "memory", "remove"),
-        "स्क्रीन" to listOf("screen", "screenshot", "summary", "read"),
-        "बैक" to listOf("back"),
-        "होम" to listOf("home"),
-        "बंद" to listOf("close", "off", "stop", "mute"),
-        "खोलो" to listOf("open", "launch"),
-        "खॉलो" to listOf("open", "launch"),
-        "खोल" to listOf("open", "launch")
-    )
+    private val MULTILINGUAL_SYNONYMS: Map<String, List<String>> get() = MultilingualKeywords.SYNONYMS
 
     private val moshi = Moshi.Builder().build()
     private val nodeListAdapter = moshi.adapter<List<Map<String, Any>>>(
@@ -163,7 +121,7 @@ object PromptRagEngine {
             lowerGoal.contains("batao") ||
             lowerGoal.contains("kya hai")
         if (needsAppOrWeb) {
-            lines += "open_app{name_or_package} | open_url{url} | web_search{query} | search_web{query} | read_url{url} | recents"
+            lines += "open_app{name_or_package} | open_url{url} | web_search{query}(browser) | search_web{query}(bg) | read_url{url} | recents"
         }
 
         if (hasCanvas || needsDrawing(goal, foregroundPackage)) {
@@ -283,6 +241,57 @@ object PromptRagEngine {
         } else {
             trimmed.take(280)
         }
+    }
+
+    fun selectTaskInstructions(
+        goal: String,
+        foregroundPackage: String,
+        instructions: List<String>,
+        maxItems: Int = 4,
+        maxChars: Int = 360
+    ): List<String> {
+        if (instructions.isEmpty()) return emptyList()
+        // Keep last occurrence of case-insensitive duplicates while preserving order.
+        val deduped = mutableListOf<String>()
+        val seenLower = HashSet<String>()
+        for (i in instructions.indices.reversed()) {
+            val clean = instructions[i].trim().take(160)
+            if (clean.isEmpty()) continue
+            val key = clean.lowercase(Locale.ROOT)
+            if (seenLower.add(key)) {
+                deduped.add(clean)
+            }
+        }
+        deduped.reverse()
+        if (deduped.isEmpty()) return emptyList()
+
+        val lastIndex = deduped.lastIndex
+        val queryTokens = tokenizeExpanded("$goal $foregroundPackage")
+        val chosen = mutableListOf<Int>()
+        var usedChars = 0
+
+        // Always keep the most recent user instruction so active redirections never drop.
+        chosen.add(lastIndex)
+        usedChars += deduped[lastIndex].length + 2
+
+        val candidateIndices = (0 until lastIndex).sortedByDescending { idx ->
+            val lower = deduped[idx].lowercase(Locale.ROOT)
+            val tokens = tokenizeExpanded(lower)
+            val matchScore = queryTokens.count { qt ->
+                qt.length >= 2 && (qt in tokens || lower.contains(qt))
+            } * 10
+            // Tie-break by recency.
+            matchScore + idx
+        }
+
+        for (idx in candidateIndices) {
+            if (chosen.size >= maxItems) break
+            val cost = deduped[idx].length + 2
+            if (usedChars + cost > maxChars) continue
+            chosen.add(idx)
+            usedChars += cost
+        }
+        return chosen.sorted().map { deduped[it] }
     }
 
     fun buildUiPromptPayload(

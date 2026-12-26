@@ -20,17 +20,7 @@ object PromptBuilder {
     private const val MAX_ENCODED_NODES = 85
     private const val SPARSE_TREE_NODE_THRESHOLD = 8
 
-    private val VISION_KEYWORDS = listOf(
-        "photo", "pic", "picture", "image", "img", "screenshot", "screen",
-        "dekh", "dekho", "dikh", "dikha", "color", "colour", "rang",
-        "icon", "logo", "map", "draw", "sketch", "paint", "doodle", "design",
-        "chart", "graph", "diagram", "meme", "thumbnail", "poster", "banner",
-        "gallery", "camera", "selfie", "edit", "crop", "filter", "blur", "zoom",
-        "video", "reel", "qr", "barcode", "captcha", "padh", "read", "describe",
-        "summarize", "summary", "kaisa", "kaisi", "kya hai", "kya likha",
-        "look", "see", "watch", "visual", "face", "handwriting", "sign",
-        "फोटो", "तस्वीर", "स्क्रीन", "देख", "दिख", "रंग", "चित्र", "ड्रॉ", "पढ़", "नक्शा"
-    )
+    private val VISION_KEYWORDS: List<String> get() = MultilingualKeywords.VISION_KEYWORDS
 
     private val VISUAL_PACKAGE_HINTS = listOf(
         "camera", "gallery", "photos", "snapseed", "picsart", "lightroom",
@@ -123,7 +113,7 @@ tap{x,y} | double_tap{x,y} | long_press{x,y} | swipe{x1,y1,x2,y2} | drag{x1,y1,x
 draw_path{strokes:[[{x,y},...]],coord_space:"normalized"} (0..1000 safe box; omit=px) | draw_text{text,cx?,cy?,font_size?}
 type{text} | delete_char{count?} | clear_text | select_all | copy_selection | paste | press_enter | clipboard_set{text} | share_text{text}
 scroll{direction:up|down|left|right} | scroll_find{query,direction,max_scrolls} | tap_text{query}
-back | home | recents | close_current{mode:auto|popup|app|all} | open_app{name_or_package} | open_url{url} | web_search{query} | search_web{query} | read_url{url}
+back | home | recents | close_current{mode:auto|popup|app|all} | open_app{name_or_package} | open_url{url} | web_search{query}(browser) | search_web{query}(bg) | read_url{url}
 call_contact{target} | dial_number{target} | toggle_speaker{mode:on|off|toggle} | send_sms{phone,message}
 read_notifications{query} | reply_notification{target,message} | dismiss_notification{target}
 set_alarm{hour:0-23,minute,label} | set_timer{seconds,label} | toggle_torch{mode:on|off|toggle} | media_control{command:play_pause|next|previous|stop}
@@ -135,13 +125,13 @@ remember{fact} | forget{query} | ask_user{question} | ask_confirm{reason} | done
 
 Rules:
 1. Prefer 1-step tools; finish with done.
-2. Missing info -> ask_user.
+2. Ask user only if not covered by Goal/User guidance.
 3. Sequences/tables: write full items.
 4. Draw: draw_path (normalized) or draw_text.
 5. Off-screen -> scroll_find/scroll; sliders -> drag b:[l,t,r,b].
 6. "this app/popup" -> close_current.
 7. Screen/Current local time -> answer in done.
-8. Follow Recent actions, memory, URGENT BARGE-IN.
+8. Follow User guidance, Recent actions, memory, URGENT BARGE-IN.
 Ex: {"action":"tap","x":540,"y":960,"reason":"Tap send"}
         """.trimIndent()
     }
@@ -176,11 +166,11 @@ $actionsBlock
 
 Rules:
 1. Prefer 1-step tools; finish with done.
-2. Unclear/missing info -> ask_user.
+2. Ask user only when required info isn't covered by Goal or User guidance.
 3. Sequences/counts/tables/alphabets: write full items, no shorthand.
 4. "this app/popup" (any language) -> close_current.
 5. Screen summary/date/time -> answer directly in done using Current local time.
-6. Follow Recent actions, Saved memory, URGENT BARGE-IN UPDATE.
+6. Strictly follow User guidance, Recent actions, Saved memory, URGENT BARGE-IN UPDATE.
 Ex: {"action":"tap","x":540,"y":960,"reason":"Tap send"}
         """.trimIndent()
     }
@@ -205,7 +195,8 @@ Ex: {"action":"tap","x":540,"y":960,"reason":"Tap send"}
         previousNodes: List<ScreenNode> = emptyList(),
         cachedFlowHint: String? = null,
         enableRagMemory: Boolean = false,
-        enableUiDelta: Boolean = false
+        enableUiDelta: Boolean = false,
+        taskInstructions: List<String> = emptyList()
     ): String {
         val sb = StringBuilder()
         sb.appendLine("Goal: $goal")
@@ -215,6 +206,26 @@ Ex: {"action":"tap","x":540,"y":960,"reason":"Tap send"}
         }
         if (!latestBargeIn.isNullOrBlank()) {
             sb.appendLine("URGENT BARGE-IN UPDATE: $latestBargeIn")
+        }
+        if (taskInstructions.isNotEmpty()) {
+            val immediateAnswer = latestUserAnswer?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
+            val immediateBargeIn = latestBargeIn?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
+            val persistent = taskInstructions.filter { item ->
+                val key = item.trim().lowercase(Locale.ROOT)
+                key.isNotEmpty() &&
+                    key != immediateAnswer &&
+                    key != immediateBargeIn &&
+                    (immediateAnswer == null || !key.endsWith("=> $immediateAnswer"))
+            }
+            val budgeted = if (enableRagMemory) {
+                PromptRagEngine.selectTaskInstructions(goal, foregroundPackage, persistent)
+            } else {
+                PromptRagEngine.selectTaskInstructions(goal, foregroundPackage, persistent, maxItems = 4, maxChars = 420)
+            }
+            if (budgeted.isNotEmpty()) {
+                sb.appendLine("User guidance (follow for this task):")
+                budgeted.forEach { sb.appendLine("- $it") }
+            }
         }
         sb.appendLine("Step: $stepNumber/$maxSteps | App: $foregroundPackage")
         if (canvasBounds != null) {
