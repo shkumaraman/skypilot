@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Zero-backend BYOK Android phone-use agent</strong><br />
-  Offline IndicConformer INT8 (22 Indian languages + English) · OpenAI &amp; Gemini REST · Keystore AES-256-GCM
+  Offline IndicConformer INT8 (22 Indian languages + English) · OpenAI &amp; Gemini REST · Zero-Key Web Search · Keystore AES-256-GCM
 </p>
 
 <p align="center">
@@ -34,15 +34,16 @@
 
 | Package / File | Responsibility |
 | :--- | :--- |
-| `SkyPilotApp.kt` | Manual DI container; wires config, AI client, overlay, agent loop, TTS, STT, and local command router |
-| `agent/` | `AgentLoopController` (step loop, barge-in cancel, confirm/answer gates), `LocalCommandRouter` (0-token offline device commands) |
-| `network/` | `ByokAiClient` (OkHttp OpenAI-compatible & Gemini native REST), `PromptBuilder`, `ActionJsonParser` |
+| `SkyPilotApp.kt` | Manual DI container; wires config, AI client, web search client, overlay, agent loop, TTS, STT, and local command router |
+| `agent/` | `AgentLoopController` (step loop, barge-in cancel, confirm/answer gates), `LocalCommandRouter` (0-token offline device commands), `AppSkillCache` |
+| `network/` | `ByokAiClient` (OkHttp OpenAI-compatible & Gemini native REST), `WebSearchClient` (zero-key web search & URL reader), `PromptBuilder`, `PromptRagEngine`, `ActionJsonParser` |
 | `accessibility/` | `SkyPilotAccessibilityService` (gestures, text, global actions), `UiTreeExtractor` (max 110 nodes) |
 | `capture/` | `ScreenCaptureService` (`MediaProjection` JPEG frames) |
 | `voice/` | `SpeechInputController` (`AudioRecord` + RMS VAD), `IndicConformerEngine` (`sherpa-onnx` NeMo-CTC), `IndicModelManager`, `VoiceSpeaker` (TTS) |
-| `device/` | `DeviceControlHelper` (app index/TTL, torch, brightness, DND), `ContactsAndCallHelper` |
+| `device/` | `DeviceControlHelper` (app index/TTL, torch, brightness, DND), `ContactsAndCallHelper`, `CanvasDrawingHelper` |
 | `notifications/` | `SkyPilotNotificationListenerService` (read, dismiss, `RemoteInput` reply) |
-| `overlay/` | `OverlayManager` (floating orb, gesture visuals, confirm bar) |
+| `overlay/` | `OverlayManager` (floating orb, gesture visuals, confirm bar), `OverlayAnnotationView` |
+| `ui/` | Native Material 3 Compose UI: slide-out drawer (`Settings` theme & dynamic color, `Help & Feedback` with device diagnostics), `Preferences`, `Console`, `Setup`, `API`, and in-app `WebSearchBottomSheet` |
 | `config/` | `EncryptedConfigStore` (`AES/GCM/NoPadding`, `allowBackup="false"`) |
 | `model/` | `AgentModels` (actions, config, `VoiceLanguageMode`, endpoint presets) |
 
@@ -63,10 +64,15 @@
 - `ScreenCaptureService`: `MAX_FRAME_EDGE = 720`, `JPEG_QUALITY = 78`, `THROTTLE_MS = 1000`, `IDLE_THROTTLE_MS = 5000`.
 - `LocalCommandRouter` intercepts single-step device actions (torch, volume, brightness, DND, speaker, media, camera, settings, exact app launch, nav, time/date) before calling the LLM; skips multi-step/negation/question inputs.
 
+### Web Search & URL Reader
+- `WebSearchClient` provides zero-API-key live search using DuckDuckGo Lite with Wikipedia Search API fallback.
+- Available both in-app via the header search button (`WebSearchBottomSheet`) and to the agent via `search_web` and `read_url` actions (toggleable in **Preferences**).
+- `read_url` validates public `http`/`https` hosts, blocks localhost/private/link-local IPs, caps response size at 512 KB, and strips scripts/styles into readable plain text.
+
 ### Security & Platform Constraints
 - `network_security_config.xml` allows cleartext HTTP only for `localhost`, `127.0.0.1`, and `10.0.2.2`.
 - Core runtime requirements: Accessibility Service, `SYSTEM_ALERT_WINDOW`, `RECORD_AUDIO`.
 - Optional: `POST_NOTIFICATIONS` (API 33+), `READ_CONTACTS`, `CALL_PHONE`, Notification Listener, `WRITE_SETTINGS`, `ACCESS_NOTIFICATION_POLICY`, `MediaProjection`.
 - `call_contact`, `reply_notification`, and `ask_confirm` always block at `AgentPhase.AwaitingConfirm`.
 - Sideloaded APKs on Android 13+ require **App info → ⋮ → Allow restricted settings** before Accessibility can be enabled.
-- `ActionJsonParserTest.kt` covers parser, router, prompt gating, and STT/VAD helpers via `./gradlew :app:testDebugUnitTest`.
+- `ActionJsonParserTest.kt` covers parser, router, prompt gating, web search / `read_url`, and STT/VAD helpers via `./gradlew :app:testDebugUnitTest`.
