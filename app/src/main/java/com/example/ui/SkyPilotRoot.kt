@@ -61,10 +61,7 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -83,7 +80,6 @@ import com.example.R
 import com.example.model.AgentPhase
 import com.example.model.AppTab
 import com.example.model.DrawerDestination
-import com.example.ui.components.WebSearchBottomSheet
 import com.example.ui.screens.ApiScreen
 import com.example.ui.screens.AppSettingsScreen
 import com.example.ui.screens.ConsoleScreen
@@ -112,9 +108,7 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
     val savedConfig by viewModel.savedConfig.collectAsStateWithLifecycle()
     val draftConfig by viewModel.draftConfig.collectAsStateWithLifecycle()
     val testState by viewModel.testState.collectAsStateWithLifecycle()
-    val webSearchState by viewModel.webSearchState.collectAsStateWithLifecycle()
     val permissions by viewModel.permissions.collectAsStateWithLifecycle()
-    var showWebSearchSheet by remember { mutableStateOf(false) }
     val phase by viewModel.phase.collectAsStateWithLifecycle()
     val activeGoal by viewModel.activeGoal.collectAsStateWithLifecycle()
     val currentStep by viewModel.currentStep.collectAsStateWithLifecycle()
@@ -440,7 +434,6 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
                                     onOpenApi = { viewModel.selectTab(AppTab.API) },
                                     onOpenSetup = { viewModel.selectTab(AppTab.SETUP) },
                                     onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
-                                    onOpenWebSearch = { showWebSearchSheet = true },
                                     onMenuClick = openDrawer
                                 )
 
@@ -506,16 +499,6 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
                 }
             }
         }
-    }
-
-    if (showWebSearchSheet) {
-        WebSearchBottomSheet(
-            state = webSearchState,
-            onQueryChange = viewModel::updateWebSearchQuery,
-            onSearch = { viewModel.runInAppWebSearch() },
-            onClear = viewModel::clearWebSearch,
-            onDismiss = { showWebSearchSheet = false }
-        )
     }
 }
 

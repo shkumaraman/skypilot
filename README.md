@@ -43,7 +43,7 @@
 | `device/` | `DeviceControlHelper` (app index/TTL, torch, brightness, DND), `ContactsAndCallHelper`, `CanvasDrawingHelper` |
 | `notifications/` | `SkyPilotNotificationListenerService` (read, dismiss, `RemoteInput` reply) |
 | `overlay/` | `OverlayManager` (floating orb, gesture visuals, confirm bar), `OverlayAnnotationView` |
-| `ui/` | Native Material 3 Compose UI: slide-out drawer (`Settings` theme & dynamic color, `Help & Feedback` with device diagnostics), `Preferences`, `Console`, `Setup`, `API`, and in-app `WebSearchBottomSheet` |
+| `ui/` | Native Material 3 Compose UI: slide-out drawer (`Settings` theme & dynamic color, `Help & Feedback` with device diagnostics), `Preferences`, `Console`, `Setup`, and `API` |
 | `config/` | `EncryptedConfigStore` (`AES/GCM/NoPadding`, `allowBackup="false"`) |
 | `model/` | `AgentModels` (actions, config, `VoiceLanguageMode`, endpoint presets) |
 
@@ -66,7 +66,7 @@
 
 ### Web Search & URL Reader
 - `WebSearchClient` provides zero-API-key live search using DuckDuckGo Lite with Wikipedia Search API fallback.
-- Available both in-app via the header search button (`WebSearchBottomSheet`) and to the agent via `search_web` and `read_url` actions (toggleable in **Preferences**).
+- Available to the agent in the background via `search_web` and `read_url` actions (toggleable in **Preferences**).
 - `read_url` validates public `http`/`https` hosts, blocks localhost/private/link-local IPs, caps response size at 512 KB, and strips scripts/styles into readable plain text.
 
 ### Security & Platform Constraints

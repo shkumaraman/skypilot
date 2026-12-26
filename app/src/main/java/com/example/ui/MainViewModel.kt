@@ -27,7 +27,6 @@ import com.example.model.StepLogEntry
 import com.example.model.UserMemoryProfile
 import com.example.model.VoiceLanguageMode
 import com.example.network.TestConnectionResult
-import com.example.network.WebSearchResult
 import com.example.notifications.SkyPilotNotificationListenerService
 import com.example.voice.IndicModelState
 import kotlinx.coroutines.Job
@@ -42,14 +41,6 @@ data class ConnectionTestUiState(
     val isTesting: Boolean = false,
     val statusMessage: String? = null,
     val isError: Boolean = false
-)
-
-data class WebSearchUiState(
-    val query: String = "",
-    val isSearching: Boolean = false,
-    val results: List<WebSearchResult> = emptyList(),
-    val error: String? = null,
-    val hasSearched: Boolean = false
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -72,9 +63,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _testState = MutableStateFlow(ConnectionTestUiState())
     val testState: StateFlow<ConnectionTestUiState> = _testState.asStateFlow()
-
-    private val _webSearchState = MutableStateFlow(WebSearchUiState())
-    val webSearchState: StateFlow<WebSearchUiState> = _webSearchState.asStateFlow()
 
     private val _permissions = MutableStateFlow(PermissionSnapshot())
     val permissions: StateFlow<PermissionSnapshot> = _permissions.asStateFlow()
@@ -253,55 +241,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _draftConfig.update { it.copy(webSearchEnabled = enabled) }
         val updated = app.configState.value.copy(webSearchEnabled = enabled)
         app.updateStoredConfig(updated)
-    }
-
-    fun updateWebSearchQuery(query: String) {
-        _webSearchState.update { it.copy(query = query, error = null) }
-    }
-
-    fun runInAppWebSearch(queryOverride: String? = null) {
-        val target = (queryOverride ?: _webSearchState.value.query).trim()
-        if (target.isEmpty()) return
-        if (!savedConfig.value.webSearchEnabled) {
-            _webSearchState.update {
-                it.copy(
-                    query = target,
-                    isSearching = false,
-                    error = "Enable Web Search in Preferences first.",
-                    hasSearched = true
-                )
-            }
-            return
-        }
-        _webSearchState.update {
-            it.copy(query = target, isSearching = true, error = null, hasSearched = true)
-        }
-        viewModelScope.launch {
-            app.webSearchClient.search(target, maxResults = 6).fold(
-                onSuccess = { results ->
-                    _webSearchState.update {
-                        it.copy(
-                            isSearching = false,
-                            results = results,
-                            error = if (results.isEmpty()) "No results found." else null
-                        )
-                    }
-                },
-                onFailure = { err ->
-                    _webSearchState.update {
-                        it.copy(
-                            isSearching = false,
-                            results = emptyList(),
-                            error = err.message ?: "Search failed. Check your internet connection."
-                        )
-                    }
-                }
-            )
-        }
-    }
-
-    fun clearWebSearch() {
-        _webSearchState.value = WebSearchUiState()
     }
 
     fun downloadVoiceModel() = app.downloadVoiceModel()

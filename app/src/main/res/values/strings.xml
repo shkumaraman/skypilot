@@ -67,14 +67,7 @@
     <string name="settings_fast_thinking_title">Fast Mode</string>
     <string name="settings_fast_thinking_desc">Reduces reasoning delay on supported models for quicker responses.</string>
     <string name="settings_web_search_title">Web Search</string>
-    <string name="settings_web_search_desc">Lets you and the agent search live web pages and read links without leaving the app.</string>
-    <string name="web_search_title">Web Search</string>
-    <string name="web_search_placeholder">Search the web…</string>
-    <string name="web_search_action">Search</string>
-    <string name="web_search_open_desc">Open web search</string>
-    <string name="web_search_chrome_note">On Chrome, SkyPilot can read visible screen text only (not DevTools DOM/Network).</string>
-    <string name="web_search_empty_hint">Search live info without switching apps.</string>
-    <string name="web_search_open_link_desc">Open result in browser</string>
+    <string name="settings_web_search_desc">Lets the agent search live web pages and read links in the background.</string>
     <string name="settings_voice_language_title">Voice Language</string>
     <string name="settings_voice_language_desc">Auto or any Indian language.</string>
     <string name="voice_model_title">Voice Model</string>

@@ -41,7 +41,6 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Psychology
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
@@ -122,7 +121,6 @@ fun ConsoleScreen(
     onOpenApi: () -> Unit,
     onOpenSetup: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenWebSearch: (() -> Unit)? = null,
     onMenuClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -152,7 +150,6 @@ fun ConsoleScreen(
                     currentStep = currentStep,
                     isOrbVisible = isOrbVisible,
                     isCasting = isCasting,
-                    onOpenWebSearch = onOpenWebSearch,
                     onMenuClick = onMenuClick
                 )
             }
@@ -276,7 +273,6 @@ private fun ConsoleHeaderRow(
     currentStep: Int,
     isOrbVisible: Boolean,
     isCasting: Boolean,
-    onOpenWebSearch: (() -> Unit)? = null,
     onMenuClick: (() -> Unit)? = null
 ) {
     val semantic = MaterialTheme.semanticColors
@@ -365,18 +361,6 @@ private fun ConsoleHeaderRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                if (onOpenWebSearch != null) {
-                    IconButton(
-                        onClick = onOpenWebSearch,
-                        modifier = Modifier.testTag("open_web_search_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = stringResource(R.string.web_search_open_desc),
-                            tint = colors.onBackground
-                        )
-                    }
-                }
                 Surface(
                     shape = CircleShape,
                     color = bgColor
