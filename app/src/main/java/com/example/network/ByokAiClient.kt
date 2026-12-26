@@ -165,10 +165,6 @@ class ByokAiClient(
         val m = modelName.trim().lowercase().removePrefix("models/")
         return when {
             m.contains("gemini-3") -> mapOf("thinkingLevel" to "low")
-            m.contains("gemini-2.5") -> {
-                if (m.contains("pro")) mapOf("thinkingBudget" to 128)
-                else mapOf("thinkingBudget" to 0)
-            }
             else -> null
         }
     }
@@ -630,7 +626,6 @@ class ByokAiClient(
         private val OPENAI_REASONING_MODEL_REGEX = Regex("""(?:^|[/_:-])(o1|o3|o4)(?:$|[/_:-])""")
         private val REASONING_MODEL_MARKERS = listOf(
             "gpt-5",
-            "gemini-2.5",
             "gemini-3",
             "deepseek-r1",
             "deepseek-reasoner",

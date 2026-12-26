@@ -24,6 +24,7 @@ import com.example.model.PerceptionMode
 import com.example.model.PermissionSnapshot
 import com.example.model.ProviderFormat
 import com.example.model.StepLogEntry
+import com.example.model.TaskPlanItem
 import com.example.model.UserMemoryProfile
 import com.example.model.VoiceLanguageMode
 import com.example.network.TestConnectionResult
@@ -71,6 +72,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val activeGoal: StateFlow<String> = app.agentController.activeGoal
     val currentStep: StateFlow<Int> = app.agentController.currentStep
     val logs: StateFlow<List<StepLogEntry>> = app.agentController.logs
+    val taskPlan: StateFlow<List<TaskPlanItem>> = app.agentController.taskPlan
     val isOrbVisible: StateFlow<Boolean> = app.overlayManager.isOrbVisible
 
     val isListening: StateFlow<Boolean> = app.speechController.isListening

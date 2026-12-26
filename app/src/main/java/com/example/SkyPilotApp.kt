@@ -117,6 +117,7 @@ class SkyPilotApp : Application() {
                 }
             }
         )
+        overlayManager.updateTheme(_configState.value.themeMode, _configState.value.dynamicColorEnabled)
         agentController = AgentLoopController(
             aiClient = aiClient,
             overlayManager = overlayManager,
@@ -233,6 +234,9 @@ class SkyPilotApp : Application() {
         if (config.voiceLanguage != previous.voiceLanguage) {
             indicModelManager.setActiveLanguage(config.voiceLanguage)
             speechController.onLanguageChanged()
+        }
+        if (config.themeMode != previous.themeMode || config.dynamicColorEnabled != previous.dynamicColorEnabled) {
+            overlayManager.updateTheme(config.themeMode, config.dynamicColorEnabled)
         }
     }
 

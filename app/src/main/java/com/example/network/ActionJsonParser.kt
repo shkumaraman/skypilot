@@ -10,7 +10,11 @@ import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 
 sealed class ParseResult {
-    data class Success(val action: AgentAction) : ParseResult()
+    data class Success(
+        val action: AgentAction,
+        val plan: List<String>? = null,
+        val planStep: Int? = null
+    ) : ParseResult()
     data class Failure(val error: String) : ParseResult()
 }
 
@@ -46,8 +50,11 @@ object ActionJsonParser {
         val actionName = (map["action"] ?: map["type"])?.toString()?.trim()?.lowercase()
             ?: return ParseResult.Failure("Missing 'action' field.")
         val reason = map["reason"]?.toString()?.trim().orEmpty()
+        val parsedPlan = readPlanItems(map["plan"])
+        val parsedPlanStep = readInt(map["plan_step"] ?: map["active_step"] ?: map["current_step"])
+            ?.takeIf { it >= 1 }
 
-        return when (actionName) {
+        val actionResult: ParseResult = when (actionName) {
             "tap" -> {
                 val x = readInt(map["x"]) ?: return ParseResult.Failure("tap requires numeric 'x'.")
                 val y = readInt(map["y"]) ?: return ParseResult.Failure("tap requires numeric 'y'.")
@@ -567,6 +574,18 @@ object ActionJsonParser {
             }
             else -> ParseResult.Failure("Unsupported action '$actionName'.")
         }
+        return when (actionResult) {
+            is ParseResult.Success -> actionResult.copy(plan = parsedPlan, planStep = parsedPlanStep)
+            is ParseResult.Failure -> actionResult
+        }
+    }
+
+    private fun readPlanItems(value: Any?): List<String>? {
+        val rawList = value as? List<*> ?: return null
+        val cleaned = rawList.mapNotNull { entry ->
+            entry?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.take(60)
+        }.take(6)
+        return cleaned.ifEmpty { null }
     }
 
     fun extractJsonObject(raw: String): String? {

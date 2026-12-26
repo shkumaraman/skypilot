@@ -114,6 +114,7 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
     val currentStep by viewModel.currentStep.collectAsStateWithLifecycle()
     val commandInput by viewModel.commandInput.collectAsStateWithLifecycle()
     val logs by viewModel.logs.collectAsStateWithLifecycle()
+    val taskPlan by viewModel.taskPlan.collectAsStateWithLifecycle()
     val isOrbVisible by viewModel.isOrbVisible.collectAsStateWithLifecycle()
     val isListening by viewModel.isListening.collectAsStateWithLifecycle()
     val isMicReady by viewModel.isMicReady.collectAsStateWithLifecycle()
@@ -386,6 +387,7 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
                                     currentStep = currentStep,
                                     commandInput = commandInput,
                                     logs = logs,
+                                    taskPlan = taskPlan,
                                     isOrbVisible = isOrbVisible,
                                     isListening = isListening,
                                     isMicReady = isMicReady,

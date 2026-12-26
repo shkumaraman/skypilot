@@ -743,6 +743,17 @@ sealed class AgentPhase {
         get() = this is Thinking || this is Acting || this is Paused || this is AwaitingConfirm || this is AwaitingAnswer
 }
 
+enum class TaskPlanStatus {
+    PENDING,
+    ACTIVE,
+    DONE
+}
+
+data class TaskPlanItem(
+    val title: String,
+    val status: TaskPlanStatus = TaskPlanStatus.PENDING
+)
+
 data class PermissionSnapshot(
     val accessibilityEnabled: Boolean = false,
     val overlayEnabled: Boolean = false,

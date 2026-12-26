@@ -103,7 +103,7 @@
     <string name="settings_email_copied">Email copied to clipboard</string>
     <string name="settings_no_email_app">No email app found — address copied</string>
     <string name="help_diagnostics_title">Device &amp; App Diagnostics</string>
-    <string name="help_diagnostics_desc">Included automatically in the email body when you tap Send Email. No API keys are shared.</string>
+    <string name="help_diagnostics_desc">Device and app information.</string>
     <string name="help_copy_diagnostics">Copy diagnostics</string>
     <string name="help_diagnostics_copied">Diagnostics copied to clipboard</string>
     <string name="setup_title">Permissions</string>
@@ -146,6 +146,7 @@
     <string name="overlay_cancel">Cancel</string>
     <string name="overlay_confirm_title">Confirm Action</string>
     <string name="overlay_question_title">Question</string>
+    <string name="task_plan_title">Plan</string>
     <string name="overlay_pause">Pause</string>
     <string name="overlay_resume">Resume</string>
     <string name="overlay_test_label">SkyPilot Ready</string>

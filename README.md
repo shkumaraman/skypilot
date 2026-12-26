@@ -35,14 +35,14 @@
 | Package / File | Responsibility |
 | :--- | :--- |
 | `SkyPilotApp.kt` | Manual DI container; wires config, AI client, web search client, overlay, agent loop, TTS, STT, and local command router |
-| `agent/` | `AgentLoopController` (step loop, barge-in cancel, confirm/answer gates), `LocalCommandRouter` (0-token offline device commands), `AppSkillCache` |
+| `agent/` | `AgentLoopController` (step loop, optional task plan, barge-in cancel, confirm/answer gates), `LocalCommandRouter` (0-token offline device commands), `AppSkillCache` |
 | `network/` | `ByokAiClient` (OkHttp OpenAI-compatible & Gemini native REST), `WebSearchClient` (zero-key web search & URL reader), `PromptBuilder`, `PromptRagEngine`, `MultilingualKeywords` (22 Indian languages), `ActionJsonParser` |
 | `accessibility/` | `SkyPilotAccessibilityService` (gestures, text, global actions), `UiTreeExtractor` (max 110 nodes) |
 | `capture/` | `ScreenCaptureService` (`MediaProjection` JPEG frames) |
 | `voice/` | `SpeechInputController` (`AudioRecord` + RMS VAD), `IndicConformerEngine` (`sherpa-onnx` NeMo-CTC), `IndicModelManager`, `VoiceSpeaker` (TTS) |
 | `device/` | `DeviceControlHelper` (app index/TTL, torch, brightness, DND), `ContactsAndCallHelper`, `CanvasDrawingHelper` |
 | `notifications/` | `SkyPilotNotificationListenerService` (read, dismiss, `RemoteInput` reply) |
-| `overlay/` | `OverlayManager` (floating orb, gesture visuals, confirm bar), `OverlayAnnotationView` |
+| `overlay/` | `OverlayManager` (floating orb, task plan / confirm card, gesture visuals), `OverlayAnnotationView` |
 | `ui/` | Native Material 3 Compose UI: slide-out drawer (`Settings` theme & dynamic color, `Help & Feedback` with device diagnostics), `Preferences`, `Console`, `Setup`, and `API` |
 | `config/` | `EncryptedConfigStore` (`AES/GCM/NoPadding`, `allowBackup="false"`) |
 | `model/` | `AgentModels` (actions, config, `VoiceLanguageMode`, endpoint presets) |
@@ -61,6 +61,8 @@
 ### LLM & Token Budgeting
 - `ByokAiClient` binds OkHttp calls to coroutine cancellation for instant barge-in abort (1 retry on transient timeout/DNS failure).
 - `PromptBuilder`: `MAX_ENCODED_NODES = 85`, `MAX_PROMPT_HISTORY = 10`, `MAX_MEMORY_CHARS = 3200`. Live frames are gated by `shouldAttachScreenshot`.
+- Persistent RAG `User guidance` keeps mid-task answers/barge-ins active across steps within a `4`-item / `360`-char budget.
+- Optional **Task Plan** lets multi-step tasks return compact `plan` + `plan_step` metadata (0 overhead on single-step tasks); displayed cleanly with an active loading indicator in the Console and floating overlay that clears on completion.
 - `ScreenCaptureService`: `MAX_FRAME_EDGE = 720`, `JPEG_QUALITY = 78`, `THROTTLE_MS = 1000`, `IDLE_THROTTLE_MS = 5000`.
 - `LocalCommandRouter` intercepts single-step device actions (torch, volume, brightness, DND, speaker, media, camera, settings, exact app launch, nav, time/date) before calling the LLM; skips multi-step/negation/question inputs.
 
@@ -75,4 +77,4 @@
 - Optional: `POST_NOTIFICATIONS` (API 33+), `READ_CONTACTS`, `CALL_PHONE`, Notification Listener, `WRITE_SETTINGS`, `ACCESS_NOTIFICATION_POLICY`, `MediaProjection`.
 - `call_contact`, `reply_notification`, and `ask_confirm` always block at `AgentPhase.AwaitingConfirm`.
 - Sideloaded APKs on Android 13+ require **App info → ⋮ → Allow restricted settings** before Accessibility can be enabled.
-- `ActionJsonParserTest.kt` covers parser, router, prompt gating, web search / `read_url`, and STT/VAD helpers via `./gradlew :app:testDebugUnitTest`.
+- `ActionJsonParserTest.kt` covers parser, task plan metadata, router, prompt gating, web search / `read_url`, 22-language RAG keywords, and STT/VAD helpers via `./gradlew :app:testDebugUnitTest`.

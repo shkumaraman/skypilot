@@ -785,8 +785,6 @@ class ActionJsonParserTest {
 
         val client = ByokAiClient()
         assertEquals(mapOf("thinkingLevel" to "low"), client.buildGeminiThinkingConfig("gemini-3.5-flash-lite"))
-        assertEquals(mapOf("thinkingBudget" to 0), client.buildGeminiThinkingConfig("gemini-2.5-flash"))
-        assertEquals(mapOf("thinkingBudget" to 128), client.buildGeminiThinkingConfig("gemini-2.5-pro"))
         assertNull(client.buildGeminiThinkingConfig("gemini-1.5-flash"))
 
         val bodyFast = client.buildGeminiBody("sys", "usr", null, 4096, "gemini-3.5-flash-lite", includeThinkingConfig = true)
@@ -1699,6 +1697,55 @@ class ActionJsonParserTest {
         for (q in visionQueries) {
             assertTrue("Expected vision trigger for '$q'", PromptBuilder.goalNeedsVision(q))
         }
+    }
+
+    @Test
+    fun testTaskPlanParsingAndPromptBlock() {
+        val parsed = ActionJsonParser.parse(
+            """
+            {
+              "action": "open_app",
+              "name_or_package": "Chrome",
+              "plan": ["Open Chrome", "Fill form", "Review details", "Submit", "Extra 5", "Extra 6", "Overflow 7"],
+              "plan_step": 1,
+              "reason": "Launch browser"
+            }
+            """.trimIndent(),
+            1080,
+            2400
+        ) as ParseResult.Success
+
+        assertEquals(6, parsed.plan?.size)
+        assertEquals("Open Chrome", parsed.plan?.first())
+        assertEquals(1, parsed.planStep)
+
+        val stepUpdate = ActionJsonParser.parse(
+            """{"action":"type","text":"Alex","active_step":2,"reason":"Type name"}""",
+            1080,
+            2400
+        ) as ParseResult.Success
+        assertNull(stepUpdate.plan)
+        assertEquals(2, stepUpdate.planStep)
+
+        val prompt = PromptBuilder.buildUserPrompt(
+            goal = "Fill form in Chrome",
+            latestBargeIn = null,
+            stepNumber = 3,
+            maxSteps = 20,
+            foregroundPackage = "com.android.chrome",
+            history = emptyList(),
+            nodes = emptyList(),
+            hasImageFrame = false,
+            taskPlan = listOf(
+                com.example.model.TaskPlanItem("Open Chrome", com.example.model.TaskPlanStatus.DONE),
+                com.example.model.TaskPlanItem("Fill form", com.example.model.TaskPlanStatus.ACTIVE),
+                com.example.model.TaskPlanItem("Review details", com.example.model.TaskPlanStatus.PENDING)
+            )
+        )
+        assertTrue(prompt.contains("Plan:"))
+        assertTrue(prompt.contains("1. [done] Open Chrome"))
+        assertTrue(prompt.contains("2. [active] Fill form"))
+        assertTrue(prompt.contains("3. [pending] Review details"))
     }
 }
 

@@ -44,10 +44,12 @@ import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -86,6 +88,8 @@ import com.example.model.PerceptionMode
 import com.example.model.PermissionSnapshot
 import com.example.model.StepLogEntry
 import com.example.model.StepStatus
+import com.example.model.TaskPlanItem
+import com.example.model.TaskPlanStatus
 import com.example.ui.components.StatusPulseDot
 import com.example.ui.components.StudioSectionCard
 import com.example.ui.components.TelemetryPill
@@ -100,6 +104,7 @@ fun ConsoleScreen(
     currentStep: Int,
     commandInput: String,
     logs: List<StepLogEntry>,
+    taskPlan: List<TaskPlanItem> = emptyList(),
     isOrbVisible: Boolean,
     isListening: Boolean,
     isMicReady: Boolean,
@@ -207,6 +212,15 @@ fun ConsoleScreen(
                 }
             }
 
+            if (taskPlan.isNotEmpty() && phase !is AgentPhase.AwaitingAnswer && phase !is AgentPhase.AwaitingConfirm) {
+                item {
+                    TaskPlanCard(
+                        items = taskPlan,
+                        isRunning = phase.isActive
+                    )
+                }
+            }
+
             if (phase is AgentPhase.Completed) {
                 item {
                     StatusResultBanner(
@@ -279,7 +293,7 @@ private fun ConsoleHeaderRow(
     val colors = MaterialTheme.colorScheme
 
     val (statusLabel, accentColor, bgColor, pulsing) = when {
-        phase is AgentPhase.Thinking -> Quad("Thinking", colors.primary, colors.primaryContainer, true)
+        phase is AgentPhase.Thinking -> Quad("Working", colors.primary, colors.primaryContainer, true)
         phase is AgentPhase.Acting -> Quad(phase.label, colors.primary, colors.primaryContainer, true)
         phase is AgentPhase.Paused -> Quad("Paused", semantic.onWarningContainer, semantic.warningContainer, false)
         phase is AgentPhase.AwaitingAnswer -> Quad("Question", colors.primary, colors.primaryContainer, true)
@@ -790,6 +804,84 @@ private fun AskUserQuestionCard(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onPrimaryContainer
         )
+    }
+}
+
+@Composable
+private fun TaskPlanCard(
+    items: List<TaskPlanItem>,
+    isRunning: Boolean
+) {
+    val colors = MaterialTheme.colorScheme
+    val semantic = MaterialTheme.semanticColors
+    StudioSectionCard(
+        containerColor = colors.surfaceContainerHigh
+    ) {
+        Text(
+            text = stringResource(R.string.task_plan_title),
+            style = MaterialTheme.typography.titleSmall,
+            color = colors.onSurfaceVariant
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("task_plan_card"),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            items.forEach { item ->
+                val showSpinner = isRunning && item.status == TaskPlanStatus.ACTIVE
+                val showDone = item.status == TaskPlanStatus.DONE
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier.size(18.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        when {
+                            showSpinner -> CircularProgressIndicator(
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .testTag("task_plan_spinner"),
+                                strokeWidth = 2.dp,
+                                color = colors.primary
+                            )
+                            showDone -> Icon(
+                                imageVector = Icons.Outlined.CheckCircle,
+                                contentDescription = null,
+                                tint = semantic.success,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .testTag("task_plan_done_icon")
+                            )
+                            else -> Surface(
+                                modifier = Modifier.size(14.dp),
+                                shape = CircleShape,
+                                color = Color.Transparent,
+                                border = androidx.compose.foundation.BorderStroke(
+                                    width = 1.5.dp,
+                                    color = colors.outlineVariant
+                                )
+                            ) {}
+                        }
+                    }
+                    Text(
+                        text = item.title,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (showSpinner) FontWeight.Medium else FontWeight.Normal,
+                        color = when {
+                            showSpinner -> colors.onSurface
+                            showDone -> colors.onSurfaceVariant
+                            else -> colors.onSurfaceVariant.copy(alpha = 0.72f)
+                        },
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
     }
 }
 

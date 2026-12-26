@@ -2,7 +2,12 @@ package com.example.overlay
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.ColorStateList
+import android.content.res.Configuration
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -21,11 +26,15 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import com.example.R
 import com.example.model.AgentPhase
 import com.example.model.AnnotationShape
+import com.example.model.AppThemeMode
 import com.example.model.OverlayVisual
+import com.example.model.TaskPlanItem
+import com.example.model.TaskPlanStatus
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -58,6 +67,14 @@ class OverlayManager(
     private var confirmReasonView: TextView? = null
     private var confirmActionsRow: LinearLayout? = null
     private var confirmApproveView: TextView? = null
+    private var statusPillBg: GradientDrawable? = null
+    private var confirmApproveBg: GradientDrawable? = null
+    private var pauseButtonView: TextView? = null
+    private var closeButtonView: TextView? = null
+    private var planRowsContainer: LinearLayout? = null
+    private var taskPlanItems: List<TaskPlanItem> = emptyList()
+    private var themeMode: AppThemeMode = AppThemeMode.SYSTEM
+    private var dynamicColorEnabled: Boolean = true
     private var currentPhase: AgentPhase = AgentPhase.Idle
     private var currentStep: Int = 0
     private var currentMaxSteps: Int = 20
@@ -162,6 +179,21 @@ class OverlayManager(
         }
     }
 
+    fun updateTaskPlan(items: List<TaskPlanItem>) {
+        mainHandler.post {
+            taskPlanItems = items
+            if (attached) renderState()
+        }
+    }
+
+    fun updateTheme(mode: AppThemeMode, dynamicEnabled: Boolean) {
+        mainHandler.post {
+            themeMode = mode
+            dynamicColorEnabled = dynamicEnabled
+            if (attached) renderState()
+        }
+    }
+
     fun updateListening(
         continuousMode: Boolean,
         isListening: Boolean,
@@ -198,24 +230,35 @@ class OverlayManager(
     }
 
     private fun renderState() {
+        val p = resolvePalette()
         val hasSpeechError = !speechErrorText.isNullOrBlank()
         val ringColor = when {
-            speakingTtsNow -> EMERALD
-            listeningNow && micReadyNow -> AMBER
-            listeningNow -> BLUE
-            currentPhase is AgentPhase.Thinking || currentPhase is AgentPhase.Acting -> BLUE
-            currentPhase is AgentPhase.AwaitingAnswer -> BLUE
-            currentPhase is AgentPhase.Paused || currentPhase is AgentPhase.AwaitingConfirm -> AMBER_DARK
-            pausedForMediaNow -> BORDER
-            continuousMic -> AMBER
-            currentPhase is AgentPhase.Completed -> EMERALD
-            currentPhase is AgentPhase.Error || hasSpeechError -> CRIMSON
-            else -> BORDER
+            speakingTtsNow -> p.success
+            listeningNow && micReadyNow -> p.warning
+            listeningNow -> p.primary
+            currentPhase is AgentPhase.Thinking || currentPhase is AgentPhase.Acting -> p.primary
+            currentPhase is AgentPhase.AwaitingAnswer -> p.primary
+            currentPhase is AgentPhase.Paused || currentPhase is AgentPhase.AwaitingConfirm -> p.warning
+            pausedForMediaNow -> p.outlineVariant
+            continuousMic -> p.warning
+            currentPhase is AgentPhase.Completed -> p.success
+            currentPhase is AgentPhase.Error || hasSpeechError -> p.error
+            else -> p.outlineVariant
         }
+        orbBg?.setColor(p.surfaceContainerHigh)
         orbBg?.setStroke(
-            dp(if (listeningNow || (continuousMic && !pausedForMediaNow) || speakingTtsNow || currentPhase.isActive) 3 else 2),
+            dp(if (listeningNow || (continuousMic && !pausedForMediaNow) || speakingTtsNow || currentPhase.isActive) 3 else 1),
             ringColor
         )
+        statusPillBg?.setColor(p.surfaceContainerHigh)
+        statusPillBg?.setStroke(dp(1), p.outlineVariant)
+        statusText?.setTextColor(p.onSurface)
+        pauseButton?.setTextColor(p.warning)
+        closeButtonView?.setTextColor(p.error)
+        confirmCardBg?.setColor(p.surfaceContainerHigh)
+        confirmReasonView?.setTextColor(p.onSurface)
+        confirmApproveBg?.setColor(p.primary)
+        confirmApproveView?.setTextColor(p.onPrimary)
 
         val showPill = listeningNow || continuousMic || speakingTtsNow || pausedForMediaNow ||
             currentPhase.isActive || currentPhase is AgentPhase.Error ||
@@ -226,7 +269,7 @@ class OverlayManager(
             listeningText.isNotBlank() -> listeningText
             hasSpeechError -> speechErrorText.orEmpty()
             speakingTtsNow -> context.getString(R.string.voice_status_speaking)
-            currentPhase is AgentPhase.Thinking -> "S$currentStep/$currentMaxSteps · Thinking"
+            currentPhase is AgentPhase.Thinking -> "S$currentStep/$currentMaxSteps · Working"
             currentPhase is AgentPhase.Acting -> "S$currentStep/$currentMaxSteps · ${(currentPhase as AgentPhase.Acting).label}"
             currentPhase is AgentPhase.Paused -> "Paused"
             currentPhase is AgentPhase.AwaitingAnswer -> "Question"
@@ -250,27 +293,114 @@ class OverlayManager(
 
         when (val phase = currentPhase) {
             is AgentPhase.AwaitingConfirm -> {
-                confirmCardBg?.setStroke(dp(1), AMBER)
+                confirmCardBg?.setStroke(dp(1), p.warning)
                 confirmTitleView?.text = context.getString(R.string.overlay_confirm_title)
-                confirmTitleView?.setTextColor(AMBER_DARK)
+                confirmTitleView?.setTextColor(p.warning)
+                confirmReasonView?.visibility = View.VISIBLE
                 confirmReasonView?.text = phase.reason
                 confirmReasonView?.setPadding(0, dp(4), 0, dp(8))
+                planRowsContainer?.visibility = View.GONE
                 confirmApproveView?.text = context.getString(R.string.overlay_approve)
                 confirmActionsRow?.visibility = View.VISIBLE
                 confirmCard?.visibility = View.VISIBLE
             }
             is AgentPhase.AwaitingAnswer -> {
-                confirmCardBg?.setStroke(dp(1), BLUE)
+                confirmCardBg?.setStroke(dp(1), p.primary)
                 confirmTitleView?.text = context.getString(R.string.overlay_question_title)
-                confirmTitleView?.setTextColor(BLUE)
+                confirmTitleView?.setTextColor(p.primary)
+                confirmReasonView?.visibility = View.VISIBLE
                 confirmReasonView?.text = phase.question
                 confirmReasonView?.setPadding(0, dp(4), 0, dp(4))
+                planRowsContainer?.visibility = View.GONE
                 confirmActionsRow?.visibility = View.GONE
                 confirmCard?.visibility = View.VISIBLE
             }
             else -> {
-                confirmCard?.visibility = View.GONE
+                val showPlan = currentPhase.isActive && taskPlanItems.isNotEmpty()
+                if (showPlan) {
+                    confirmCardBg?.setStroke(dp(1), p.outlineVariant)
+                    confirmTitleView?.text = context.getString(R.string.task_plan_title)
+                    confirmTitleView?.setTextColor(p.onSurfaceVariant)
+                    confirmReasonView?.visibility = View.GONE
+                    confirmActionsRow?.visibility = View.GONE
+                    renderPlanRows(taskPlanItems, isRunning = currentPhase.isActive, p = p)
+                    planRowsContainer?.visibility = View.VISIBLE
+                    confirmCard?.visibility = View.VISIBLE
+                } else {
+                    planRowsContainer?.visibility = View.GONE
+                    confirmCard?.visibility = View.GONE
+                }
             }
+        }
+    }
+
+    private fun renderPlanRows(items: List<TaskPlanItem>, isRunning: Boolean, p: OverlayPalette) {
+        val container = planRowsContainer ?: return
+        container.removeAllViews()
+        items.take(6).forEachIndexed { idx, item ->
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, if (idx == 0) dp(6) else dp(7), 0, if (idx == items.lastIndex) dp(6) else 0)
+            }
+            val showSpinner = isRunning && item.status == TaskPlanStatus.ACTIVE
+            val showDone = item.status == TaskPlanStatus.DONE
+
+            val indicatorSlot = FrameLayout(context).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply {
+                    marginEnd = dp(10)
+                }
+            }
+            when {
+                showSpinner -> {
+                    val spinner = ProgressBar(context).apply {
+                        isIndeterminate = true
+                        layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
+                        indeterminateTintList = ColorStateList.valueOf(p.primary)
+                    }
+                    indicatorSlot.addView(spinner)
+                }
+                showDone -> {
+                    val checkView = CircleCheckView(context, p.success).apply {
+                        layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
+                    }
+                    indicatorSlot.addView(checkView)
+                }
+                else -> {
+                    val ringView = View(context).apply {
+                        layoutParams = FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER)
+                        background = GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL
+                            setColor(Color.TRANSPARENT)
+                            setStroke(dp(1), p.outlineVariant)
+                        }
+                    }
+                    indicatorSlot.addView(ringView)
+                }
+            }
+            row.addView(indicatorSlot)
+
+            val textView = TextView(context).apply {
+                text = item.title
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                setTextColor(
+                    when {
+                        showSpinner -> p.onSurface
+                        showDone -> p.onSurfaceVariant
+                        else -> p.onSurfaceVariant
+                    }
+                )
+                alpha = when {
+                    showSpinner -> 1f
+                    showDone -> 0.86f
+                    else -> 0.65f
+                }
+                typeface = if (showSpinner) m3MediumTypeface else Typeface.DEFAULT
+            }
+            row.addView(textView)
+            container.addView(row)
         }
     }
 
@@ -317,18 +447,24 @@ class OverlayManager(
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = dp(18)
-            y = dp(140)
+            x = dp(10)
+            y = dp(132)
         }
 
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.START
+            clipChildren = false
+            clipToPadding = false
         }
 
         val topRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+            clipToPadding = false
+            // Reserve space so the 1.14x mic pulse (~+4dp per side) and elevation shadow never clip at window edges.
+            setPadding(dp(8), dp(8), dp(8), dp(8))
         }
 
         val bg = GradientDrawable().apply {
@@ -361,25 +497,27 @@ class OverlayManager(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                marginStart = dp(8)
+                marginStart = dp(10)
             }
             setPadding(dp(12), dp(2), dp(6), dp(2))
             minimumHeight = dp(48)
             elevation = dp(6).toFloat()
-            background = GradientDrawable().apply {
+            val pillDrawable = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(24).toFloat()
-                setColor(Color.argb(246, 255, 255, 255))
-                setStroke(dp(1), BORDER)
+                setColor(resolvePalette().surfaceContainerHigh)
+                setStroke(dp(1), resolvePalette().outlineVariant)
             }
+            statusPillBg = pillDrawable
+            background = pillDrawable
             visibility = View.GONE
         }
         statusPill = pill
 
         val label = TextView(context).apply {
-            setTextColor(INK)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setTextColor(resolvePalette().onSurface)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = m3MediumTypeface
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             maxWidth = dp(170)
@@ -389,9 +527,9 @@ class OverlayManager(
 
         val pause = TextView(context).apply {
             text = context.getString(R.string.overlay_pause)
-            setTextColor(AMBER_DARK)
+            setTextColor(resolvePalette().warning)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = m3MediumTypeface
             gravity = Gravity.CENTER
             minWidth = dp(52)
             minHeight = dp(48)
@@ -403,9 +541,9 @@ class OverlayManager(
 
         val close = TextView(context).apply {
             text = "×"
-            setTextColor(CRIMSON)
+            setTextColor(resolvePalette().error)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = m3MediumTypeface
             gravity = Gravity.CENTER
             minWidth = dp(48)
             minHeight = dp(48)
@@ -413,6 +551,7 @@ class OverlayManager(
             contentDescription = context.getString(R.string.console_stop_all_desc)
             setOnClickListener { onCloseOrb() }
         }
+        closeButtonView = close
 
         pill.addView(label)
         pill.addView(pause)
@@ -444,10 +583,10 @@ class OverlayManager(
                         moved = true
                         mainHandler.removeCallbacks(longPressRunnable)
                         val (screenW, screenH) = currentScreenSize()
-                        val maxX = (screenW - dp(66)).coerceAtLeast(dp(6))
-                        val maxY = (screenH - dp(84)).coerceAtLeast(dp(24))
-                        params.x = (startX + dx).coerceIn(dp(6), maxX)
-                        params.y = (startY + dy).coerceIn(dp(24), maxY)
+                        val maxX = (screenW - dp(74)).coerceAtLeast(dp(2))
+                        val maxY = (screenH - dp(92)).coerceAtLeast(dp(16))
+                        params.x = (startX + dx).coerceIn(dp(2), maxX)
+                        params.y = (startY + dy).coerceIn(dp(16), maxY)
                         if (attached) {
                             try {
                                 windowManager.updateViewLayout(root, params)
@@ -487,18 +626,19 @@ class OverlayManager(
     }
 
     private fun buildConfirmCard(): LinearLayout {
+        val p = resolvePalette()
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(dp(270), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(276), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(8)
             }
-            elevation = dp(8).toFloat()
-            setPadding(dp(14), dp(12), dp(14), dp(8))
+            elevation = dp(6).toFloat()
+            setPadding(dp(16), dp(14), dp(16), dp(12))
             val cardBg = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(16).toFloat()
-                setColor(WHITE)
-                setStroke(dp(1), AMBER)
+                cornerRadius = dp(20).toFloat()
+                setColor(p.surfaceContainerHigh)
+                setStroke(dp(1), p.outlineVariant)
             }
             confirmCardBg = cardBg
             background = cardBg
@@ -506,14 +646,14 @@ class OverlayManager(
 
         val title = TextView(context).apply {
             text = context.getString(R.string.overlay_confirm_title)
-            setTextColor(AMBER_DARK)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setTextColor(p.warning)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = m3MediumTypeface
         }
         confirmTitleView = title
 
         val reason = TextView(context).apply {
-            setTextColor(INK)
+            setTextColor(p.onSurface)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setPadding(0, dp(4), 0, dp(8))
             maxLines = 4
@@ -529,9 +669,9 @@ class OverlayManager(
 
         val cancel = TextView(context).apply {
             text = context.getString(R.string.overlay_cancel)
-            setTextColor(CRIMSON)
+            setTextColor(p.error)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = m3MediumTypeface
             gravity = Gravity.CENTER
             minHeight = dp(48)
             minWidth = dp(76)
@@ -541,26 +681,35 @@ class OverlayManager(
 
         val approve = TextView(context).apply {
             text = context.getString(R.string.overlay_approve)
-            setTextColor(WHITE)
+            setTextColor(p.onPrimary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = m3MediumTypeface
             gravity = Gravity.CENTER
             minHeight = dp(48)
             minWidth = dp(92)
-            setPadding(dp(14), 0, dp(14), 0)
-            background = GradientDrawable().apply {
+            setPadding(dp(16), 0, dp(16), 0)
+            val approveDrawable = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(12).toFloat()
-                setColor(BLUE)
+                cornerRadius = dp(24).toFloat()
+                setColor(p.primary)
             }
+            confirmApproveBg = approveDrawable
+            background = approveDrawable
             setOnClickListener { onConfirmApprove() }
         }
         confirmApproveView = approve
+
+        val planContainer = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        planRowsContainer = planContainer
 
         row.addView(cancel)
         row.addView(approve)
         card.addView(title)
         card.addView(reason)
+        card.addView(planContainer)
         card.addView(row)
         return card
     }
@@ -592,6 +741,10 @@ class OverlayManager(
         confirmReasonView = null
         confirmActionsRow = null
         confirmApproveView = null
+        confirmApproveBg = null
+        statusPillBg = null
+        closeButtonView = null
+        planRowsContainer = null
         attached = false
         _isOrbVisible.value = false
     }
@@ -618,18 +771,110 @@ class OverlayManager(
         }
     }
 
+    private val m3MediumTypeface: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+
+    private fun resolvePalette(): OverlayPalette {
+        val isDark = when (themeMode) {
+            AppThemeMode.DARK -> true
+            AppThemeMode.LIGHT -> false
+            AppThemeMode.SYSTEM ->
+                (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                    Configuration.UI_MODE_NIGHT_YES
+        }
+        val canDynamic = dynamicColorEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        fun sysColor(resId: Int, fallback: Int): Int {
+            return if (canDynamic) runCatching { context.getColor(resId) }.getOrDefault(fallback) else fallback
+        }
+        return if (isDark) {
+            OverlayPalette(
+                primary = sysColor(android.R.color.system_accent1_200, DARK_PRIMARY),
+                onPrimary = sysColor(android.R.color.system_accent1_800, DARK_ON_PRIMARY),
+                surfaceContainerHigh = sysColor(android.R.color.system_neutral1_800, DARK_SURFACE_HIGH),
+                onSurface = sysColor(android.R.color.system_neutral1_100, DARK_ON_SURFACE),
+                onSurfaceVariant = sysColor(android.R.color.system_neutral2_200, DARK_ON_SURFACE_VARIANT),
+                outlineVariant = sysColor(android.R.color.system_neutral2_700, DARK_OUTLINE_VARIANT),
+                success = DARK_SUCCESS,
+                warning = DARK_WARNING,
+                error = DARK_ERROR
+            )
+        } else {
+            OverlayPalette(
+                primary = sysColor(android.R.color.system_accent1_600, LIGHT_PRIMARY),
+                onPrimary = Color.WHITE,
+                surfaceContainerHigh = sysColor(android.R.color.system_neutral1_50, LIGHT_SURFACE_HIGH),
+                onSurface = sysColor(android.R.color.system_neutral1_900, LIGHT_ON_SURFACE),
+                onSurfaceVariant = sysColor(android.R.color.system_neutral2_700, LIGHT_ON_SURFACE_VARIANT),
+                outlineVariant = sysColor(android.R.color.system_neutral2_200, LIGHT_OUTLINE_VARIANT),
+                success = LIGHT_SUCCESS,
+                warning = LIGHT_WARNING,
+                error = LIGHT_ERROR
+            )
+        }
+    }
+
     private fun dp(value: Int): Int = (value * density).toInt()
+
+    private data class OverlayPalette(
+        val primary: Int,
+        val onPrimary: Int,
+        val surfaceContainerHigh: Int,
+        val onSurface: Int,
+        val onSurfaceVariant: Int,
+        val outlineVariant: Int,
+        val success: Int,
+        val warning: Int,
+        val error: Int
+    )
+
+    private class CircleCheckView(
+        context: Context,
+        private val strokeColor: Int
+    ) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = strokeColor
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        private val checkPath = Path()
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val stroke = (width.coerceAtMost(height) * 0.11f).coerceAtLeast(1.8f)
+            paint.strokeWidth = stroke
+            val cx = width / 2f
+            val cy = height / 2f
+            val radius = (width.coerceAtMost(height) - stroke) / 2f
+            canvas.drawCircle(cx, cy, radius, paint)
+
+            checkPath.reset()
+            checkPath.moveTo(cx - radius * 0.38f, cy + radius * 0.02f)
+            checkPath.lineTo(cx - radius * 0.10f, cy + radius * 0.30f)
+            checkPath.lineTo(cx + radius * 0.42f, cy - radius * 0.26f)
+            canvas.drawPath(checkPath, paint)
+        }
+    }
 
     companion object {
         private const val LONG_PRESS_TIMEOUT_MS = 650L
         private val WHITE = Color.rgb(255, 255, 255)
-        private val BORDER = Color.rgb(220, 227, 236)
-        private val INK = Color.rgb(20, 24, 31)
-        private val INK_MUTED = Color.rgb(107, 114, 128)
-        private val BLUE = Color.rgb(2, 132, 199)
-        private val AMBER = Color.rgb(229, 160, 0)
-        private val AMBER_DARK = Color.rgb(180, 83, 9)
-        private val EMERALD = Color.rgb(15, 157, 88)
-        private val CRIMSON = Color.rgb(220, 38, 38)
+        private val BORDER = Color.rgb(193, 199, 206)
+        private val LIGHT_PRIMARY = Color.rgb(0, 100, 148)
+        private val LIGHT_SURFACE_HIGH = Color.rgb(241, 244, 248)
+        private val LIGHT_ON_SURFACE = Color.rgb(24, 28, 32)
+        private val LIGHT_ON_SURFACE_VARIANT = Color.rgb(65, 71, 77)
+        private val LIGHT_OUTLINE_VARIANT = Color.rgb(193, 199, 206)
+        private val LIGHT_SUCCESS = Color.rgb(20, 108, 46)
+        private val LIGHT_WARNING = Color.rgb(140, 83, 0)
+        private val LIGHT_ERROR = Color.rgb(186, 26, 26)
+        private val DARK_PRIMARY = Color.rgb(142, 205, 255)
+        private val DARK_ON_PRIMARY = Color.rgb(0, 52, 79)
+        private val DARK_SURFACE_HIGH = Color.rgb(39, 43, 47)
+        private val DARK_ON_SURFACE = Color.rgb(224, 226, 231)
+        private val DARK_ON_SURFACE_VARIANT = Color.rgb(193, 199, 206)
+        private val DARK_OUTLINE_VARIANT = Color.rgb(65, 71, 77)
+        private val DARK_SUCCESS = Color.rgb(122, 216, 142)
+        private val DARK_WARNING = Color.rgb(255, 186, 90)
+        private val DARK_ERROR = Color.rgb(255, 180, 171)
     }
 }

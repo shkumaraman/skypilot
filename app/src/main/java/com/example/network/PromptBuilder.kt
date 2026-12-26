@@ -4,6 +4,8 @@ import com.example.model.ActionHistoryEntry
 import com.example.model.CanvasBounds
 import com.example.model.PerceptionMode
 import com.example.model.ScreenNode
+import com.example.model.TaskPlanItem
+import com.example.model.TaskPlanStatus
 import com.example.model.UserMemoryProfile
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
@@ -125,13 +127,14 @@ remember{fact} | forget{query} | ask_user{question} | ask_confirm{reason} | done
 
 Rules:
 1. Prefer 1-step tools; finish with done.
-2. Ask user only if not covered by Goal/User guidance.
-3. Sequences/tables: write full items.
-4. Draw: draw_path (normalized) or draw_text.
+2. Ask only if not in Goal/User guidance.
+3. Sequences/tables: full items.
+4. Draw: draw_path (norm) or draw_text.
 5. Off-screen -> scroll_find/scroll; sliders -> drag b:[l,t,r,b].
 6. "this app/popup" -> close_current.
 7. Screen/Current local time -> answer in done.
 8. Follow User guidance, Recent actions, memory, URGENT BARGE-IN.
+Optional plan: "plan":[...], "plan_step":1..N.
 Ex: {"action":"tap","x":540,"y":960,"reason":"Tap send"}
         """.trimIndent()
     }
@@ -171,6 +174,7 @@ Rules:
 4. "this app/popup" (any language) -> close_current.
 5. Screen summary/date/time -> answer directly in done using Current local time.
 6. Strictly follow User guidance, Recent actions, Saved memory, URGENT BARGE-IN UPDATE.
+7. Multi-step tasks only: include optional "plan":["step1",...] (<=5 short items) and "plan_step":1..N.
 Ex: {"action":"tap","x":540,"y":960,"reason":"Tap send"}
         """.trimIndent()
     }
@@ -196,7 +200,8 @@ Ex: {"action":"tap","x":540,"y":960,"reason":"Tap send"}
         cachedFlowHint: String? = null,
         enableRagMemory: Boolean = false,
         enableUiDelta: Boolean = false,
-        taskInstructions: List<String> = emptyList()
+        taskInstructions: List<String> = emptyList(),
+        taskPlan: List<TaskPlanItem> = emptyList()
     ): String {
         val sb = StringBuilder()
         sb.appendLine("Goal: $goal")
@@ -225,6 +230,17 @@ Ex: {"action":"tap","x":540,"y":960,"reason":"Tap send"}
             if (budgeted.isNotEmpty()) {
                 sb.appendLine("User guidance (follow for this task):")
                 budgeted.forEach { sb.appendLine("- $it") }
+            }
+        }
+        if (taskPlan.isNotEmpty()) {
+            sb.appendLine("Plan:")
+            taskPlan.take(6).forEachIndexed { idx, item ->
+                val stateLabel = when (item.status) {
+                    TaskPlanStatus.DONE -> "done"
+                    TaskPlanStatus.ACTIVE -> "active"
+                    TaskPlanStatus.PENDING -> "pending"
+                }
+                sb.appendLine("${idx + 1}. [$stateLabel] ${item.title}")
             }
         }
         sb.appendLine("Step: $stepNumber/$maxSteps | App: $foregroundPackage")

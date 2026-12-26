@@ -15,6 +15,8 @@ import com.example.model.OverlayVisual
 import com.example.model.PerceptionMode
 import com.example.model.StepLogEntry
 import com.example.model.StepStatus
+import com.example.model.TaskPlanItem
+import com.example.model.TaskPlanStatus
 import com.example.network.ActionJsonParser
 import com.example.network.AiResponse
 import com.example.network.ByokAiClient
@@ -80,6 +82,9 @@ class AgentLoopController(
     private val _logs = MutableStateFlow<List<StepLogEntry>>(emptyList())
     val logs: StateFlow<List<StepLogEntry>> = _logs.asStateFlow()
 
+    private val _taskPlan = MutableStateFlow<List<TaskPlanItem>>(emptyList())
+    val taskPlan: StateFlow<List<TaskPlanItem>> = _taskPlan.asStateFlow()
+
     fun start(goal: String) {
         val trimmed = goal.trim()
         if (trimmed.isEmpty()) return
@@ -100,6 +105,8 @@ class AgentLoopController(
         resetRepeatTracker = true
         history.clear()
         _currentStep.value = 0
+        _taskPlan.value = emptyList()
+        overlayManager.updateTaskPlan(emptyList())
         appendLog(0, "GOAL", trimmed, StepStatus.OK)
         overlayManager.show()
         setPhase(AgentPhase.Thinking(1), 1, config.maxSteps)
@@ -212,6 +219,7 @@ class AgentLoopController(
             overlayManager.hide()
         }
         if (resetPhase) {
+            clearActivePlanSpinner()
             val wasActive = _phase.value.isActive
             setPhase(AgentPhase.Idle, _currentStep.value, configProvider().maxSteps)
             if (wasActive) {
@@ -424,7 +432,8 @@ class AgentLoopController(
                     cachedFlowHint = cachedFlowHint,
                     enableRagMemory = true,
                     enableUiDelta = true,
-                    taskInstructions = taskInstructions.toList()
+                    taskInstructions = taskInstructions.toList(),
+                    taskPlan = _taskPlan.value
                 )
                 previousPackage = fgPkg
                 previousNodes = nodes
@@ -474,7 +483,10 @@ class AgentLoopController(
 
                 val parsed = ActionJsonParser.parse(rawResponse, screenW, screenH, canvasBounds)
                 val action = when (parsed) {
-                    is ParseResult.Success -> parsed.action
+                    is ParseResult.Success -> {
+                        applyPlanUpdate(parsed.plan, parsed.planStep)
+                        parsed.action
+                    }
                     is ParseResult.Failure -> {
                         appendLog(step, "PARSE", parsed.error, StepStatus.ERROR, latency)
                         recordHistory(step, "invalid_json", parsed.error)
@@ -497,6 +509,7 @@ class AgentLoopController(
                                 doneSummary = action.summary
                             )
                         }
+                        completeTaskPlan()
                         appendLog(step, "DONE", action.summary, StepStatus.OK, latency)
                         overlayManager.clearAnnotations()
                         setPhase(AgentPhase.Completed(action.summary), step, maxSteps)
@@ -1059,12 +1072,54 @@ class AgentLoopController(
         _logs.value = (_logs.value + entry).takeLast(60)
     }
 
+    private fun applyPlanUpdate(planTitles: List<String>?, planStep: Int?) {
+        if (planTitles == null && planStep == null) return
+        val baseTitles = planTitles ?: _taskPlan.value.map { it.title }
+        if (baseTitles.isEmpty()) return
+        val currentActiveIndex = _taskPlan.value.indexOfFirst { it.status == TaskPlanStatus.ACTIVE }
+            .takeIf { it >= 0 } ?: 0
+        val activeZeroBased = if (planStep != null) {
+            (planStep - 1).coerceIn(0, baseTitles.lastIndex)
+        } else {
+            currentActiveIndex.coerceIn(0, baseTitles.lastIndex)
+        }
+        val updated = baseTitles.mapIndexed { idx, title ->
+            val status = when {
+                idx < activeZeroBased -> TaskPlanStatus.DONE
+                idx == activeZeroBased -> TaskPlanStatus.ACTIVE
+                else -> TaskPlanStatus.PENDING
+            }
+            TaskPlanItem(title = title, status = status)
+        }
+        _taskPlan.value = updated
+        overlayManager.updateTaskPlan(updated)
+    }
+
+    private fun completeTaskPlan() {
+        val current = _taskPlan.value
+        if (current.isEmpty()) return
+        val completed = current.map { it.copy(status = TaskPlanStatus.DONE) }
+        _taskPlan.value = completed
+        overlayManager.updateTaskPlan(completed)
+    }
+
+    private fun clearActivePlanSpinner() {
+        val current = _taskPlan.value
+        if (current.none { it.status == TaskPlanStatus.ACTIVE }) return
+        val cleared = current.map { item ->
+            if (item.status == TaskPlanStatus.ACTIVE) item.copy(status = TaskPlanStatus.PENDING) else item
+        }
+        _taskPlan.value = cleared
+        overlayManager.updateTaskPlan(cleared)
+    }
+
     private fun setPhase(phase: AgentPhase, step: Int, maxSteps: Int) {
         _phase.value = phase
         overlayManager.updatePhase(phase, step, maxSteps)
     }
 
     private fun finishWithError(message: String, step: Int, maxSteps: Int) {
+        clearActivePlanSpinner()
         appendLog(step, "ERROR", message, StepStatus.ERROR)
         setPhase(AgentPhase.Error(message), step, maxSteps)
     }
