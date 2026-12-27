@@ -434,12 +434,6 @@ class ScreenCaptureService : Service() {
             return _latestFrameBase64.value
         }
 
-        suspend fun captureFreshFrameOrLatest(maxWaitMs: Long = 220L): String? {
-            if (!_isCapturing.value) return null
-            val before = armFreshFrame()
-            return awaitFrameAfter(before, maxWaitMs)
-        }
-
         fun start(context: Context, resultCode: Int, data: Intent) {
             val intent = Intent(context, ScreenCaptureService::class.java).apply {
                 putExtra(EXTRA_RESULT_CODE, resultCode)

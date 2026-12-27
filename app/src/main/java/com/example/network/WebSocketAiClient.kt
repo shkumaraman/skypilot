@@ -227,8 +227,7 @@ class WebSocketAiClient(
                 val parts = modelTurn?.get("parts") as? List<*>
                 if (!parts.isNullOrEmpty()) {
                     val nonThought = parts.filter { (it as? Map<*, *>)?.get("thought") != true }
-                    val effective = nonThought.ifEmpty { parts }
-                    for (part in effective) {
+                    for (part in nonThought) {
                         val t = (part as? Map<*, *>)?.get("text")?.toString()
                         if (!t.isNullOrEmpty()) {
                             state.textBuffer.append(t)
@@ -274,8 +273,7 @@ class WebSocketAiClient(
     private fun shouldRetryGeminiAudioModality(message: String): Boolean {
         val lower = message.lowercase()
         return lower.contains("modalit") ||
-            (lower.contains("audio") && lower.contains("text")) ||
-            lower.contains("not support")
+            (lower.contains("audio") && (lower.contains("text") || lower.contains("not support")))
     }
 
     private suspend fun executeOpenAiRealtime(
@@ -652,7 +650,7 @@ class WebSocketAiClient(
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                     if (finished.get()) return
                     val final = state.bestText()
-                    if (final != null) {
+                    if (final != null && code == 1000) {
                         finish(
                             AiResponse.Success(final, System.currentTimeMillis() - started),
                             socket = webSocket,
@@ -674,15 +672,6 @@ class WebSocketAiClient(
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                     if (finished.get()) return
-                    val final = state.bestText()
-                    if (final != null && response == null) {
-                        finish(
-                            AiResponse.Success(final, System.currentTimeMillis() - started),
-                            socket = webSocket,
-                            cancelSocket = true
-                        )
-                        return
-                    }
                     val httpCode = response?.code
                     val detail = sanitizeError(
                         t.message ?: response?.message ?: "connection failed",
@@ -789,7 +778,7 @@ class WebSocketAiClient(
             return true
         }
         val serverContent = map["serverContent"] as? Map<*, *>
-        if (serverContent?.get("turnComplete") == true || serverContent?.get("generationComplete") == true) {
+        if (serverContent?.get("turnComplete") == true) {
             return true
         }
         val choices = map["choices"] as? List<*>
