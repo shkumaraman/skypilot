@@ -18,6 +18,7 @@ import android.provider.Settings
 import android.text.TextUtils
 import android.util.DisplayMetrics
 import android.util.TypedValue
+import android.view.Choreographer
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -36,10 +37,14 @@ import com.example.model.OverlayVisual
 import com.example.model.TaskPlanItem
 import com.example.model.TaskPlanStatus
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
 import kotlin.math.abs
 
 class OverlayManager(
@@ -89,8 +94,14 @@ class OverlayManager(
     private var speechErrorText: String? = null
     private var micLevel: Float = 0f
     private var attached = false
+    @Volatile
+    private var gesturePassThroughActive = false
+    @Volatile
+    private var hiddenForCaptureActive = false
+    private var captureHideCount = 0
     private var longPressTriggered = false
     private val longPressRunnable = Runnable {
+        if (gesturePassThroughActive || hiddenForCaptureActive) return@Runnable
         longPressTriggered = true
         orbFrame?.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         onCloseOrb()
@@ -110,6 +121,7 @@ class OverlayManager(
                     attachOrbLayer()
                     attached = true
                     _isOrbVisible.value = true
+                    syncOrbWindowTouchAndVisibility()
                 } catch (_: Exception) {
                     hideInternal()
                     return@post
@@ -124,25 +136,104 @@ class OverlayManager(
     }
 
     suspend fun setGesturePassThrough(enabled: Boolean) {
-        withContext(Dispatchers.Main.immediate) {
-            val root = rootContainer ?: return@withContext
-            val params = orbLayoutParams ?: return@withContext
-            if (!attached) return@withContext
+        val shouldWait = withContext(Dispatchers.Main.immediate) {
+            gesturePassThroughActive = enabled
             if (enabled) {
                 mainHandler.removeCallbacks(longPressRunnable)
             }
-            val newFlags = if (enabled) {
-                params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-            } else {
-                params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-            }
-            if (params.flags != newFlags) {
-                params.flags = newFlags
-                try {
-                    windowManager.updateViewLayout(root, params)
-                } catch (_: Exception) {
+            syncOrbWindowTouchAndVisibility()
+            enabled && attached
+        }
+        if (shouldWait) {
+            awaitNextFrameAndSettle(extraDelayMs = 45L)
+        }
+    }
+
+    suspend fun <T> withOverlayHiddenForCapture(
+        settleAfterFrameMs: Long = 45L,
+        block: suspend () -> T
+    ): T {
+        val shouldWait = withContext(Dispatchers.Main.immediate) {
+            captureHideCount += 1
+            hiddenForCaptureActive = true
+            mainHandler.removeCallbacks(longPressRunnable)
+            syncOrbWindowTouchAndVisibility()
+            attached
+        }
+        if (shouldWait) {
+            awaitNextFrameAndSettle(extraDelayMs = settleAfterFrameMs)
+        }
+        return try {
+            block()
+        } finally {
+            withContext(NonCancellable + Dispatchers.Main.immediate) {
+                captureHideCount = (captureHideCount - 1).coerceAtLeast(0)
+                if (captureHideCount == 0) {
+                    hiddenForCaptureActive = false
+                    syncOrbWindowTouchAndVisibility()
                 }
             }
+        }
+    }
+
+    private fun syncOrbWindowTouchAndVisibility() {
+        val shouldHideOrb = gesturePassThroughActive || hiddenForCaptureActive
+        val shouldHideAnnotations = hiddenForCaptureActive
+        val shouldPassThrough = shouldHideOrb
+
+        annotationView?.visibility = if (shouldHideAnnotations) View.INVISIBLE else View.VISIBLE
+        val root = rootContainer ?: return
+        val params = orbLayoutParams ?: return
+        if (!attached) return
+
+        val desiredVisibility = if (shouldHideOrb) View.INVISIBLE else View.VISIBLE
+        if (root.visibility != desiredVisibility) {
+            root.visibility = desiredVisibility
+        }
+        val newFlags = if (shouldPassThrough) {
+            params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        } else {
+            params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        }
+        if (params.flags != newFlags) {
+            params.flags = newFlags
+            try {
+                windowManager.updateViewLayout(root, params)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private suspend fun awaitNextFrameAndSettle(extraDelayMs: Long) {
+        withContext(Dispatchers.Main.immediate) {
+            suspendCancellableCoroutine<Unit> { continuation ->
+                var completed = false
+                val timeoutRunnable = Runnable {
+                    if (!completed) {
+                        completed = true
+                        if (continuation.isActive) continuation.resume(Unit)
+                    }
+                }
+                val frameCallback = Choreographer.FrameCallback {
+                    if (!completed) {
+                        completed = true
+                        mainHandler.removeCallbacks(timeoutRunnable)
+                        if (continuation.isActive) continuation.resume(Unit)
+                    }
+                }
+                Choreographer.getInstance().postFrameCallback(frameCallback)
+                mainHandler.postDelayed(timeoutRunnable, 60L)
+                continuation.invokeOnCancellation {
+                    completed = true
+                    mainHandler.post {
+                        mainHandler.removeCallbacks(timeoutRunnable)
+                        Choreographer.getInstance().removeFrameCallback(frameCallback)
+                    }
+                }
+            }
+        }
+        if (extraDelayMs > 0L) {
+            delay(extraDelayMs)
         }
     }
 
@@ -154,6 +245,7 @@ class OverlayManager(
                     attachOrbLayer()
                     attached = true
                     _isOrbVisible.value = true
+                    syncOrbWindowTouchAndVisibility()
                 } catch (_: Exception) {
                     return@post
                 }
@@ -469,6 +561,7 @@ class OverlayManager(
             WindowManager.LayoutParams.WRAP_CONTENT,
             overlayType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
@@ -561,7 +654,9 @@ class OverlayManager(
             minHeight = dp(48)
             setPadding(dp(8), 0, dp(8), 0)
             visibility = View.GONE
-            setOnClickListener { onTogglePause() }
+            setOnClickListener {
+                if (!gesturePassThroughActive && !hiddenForCaptureActive) onTogglePause()
+            }
         }
         pauseButton = pause
 
@@ -575,7 +670,9 @@ class OverlayManager(
             minHeight = dp(48)
             setPadding(dp(4), 0, dp(4), 0)
             contentDescription = context.getString(R.string.console_stop_all_desc)
-            setOnClickListener { onCloseOrb() }
+            setOnClickListener {
+                if (!gesturePassThroughActive && !hiddenForCaptureActive) onCloseOrb()
+            }
         }
         closeButtonView = close
 
@@ -590,6 +687,10 @@ class OverlayManager(
         var moved = false
 
         orb.setOnTouchListener { _, event ->
+            if (gesturePassThroughActive || hiddenForCaptureActive) {
+                mainHandler.removeCallbacks(longPressRunnable)
+                return@setOnTouchListener false
+            }
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     startX = params.x
@@ -703,7 +804,9 @@ class OverlayManager(
             minHeight = dp(48)
             minWidth = dp(76)
             setPadding(dp(12), 0, dp(12), 0)
-            setOnClickListener { onConfirmCancel() }
+            setOnClickListener {
+                if (!gesturePassThroughActive && !hiddenForCaptureActive) onConfirmCancel()
+            }
         }
 
         val approve = TextView(context).apply {
@@ -722,7 +825,9 @@ class OverlayManager(
             }
             confirmApproveBg = approveDrawable
             background = approveDrawable
-            setOnClickListener { onConfirmApprove() }
+            setOnClickListener {
+                if (!gesturePassThroughActive && !hiddenForCaptureActive) onConfirmApprove()
+            }
         }
         confirmApproveView = approve
 
@@ -774,6 +879,9 @@ class OverlayManager(
         closeButtonView = null
         planRowsContainer = null
         attached = false
+        gesturePassThroughActive = false
+        hiddenForCaptureActive = false
+        captureHideCount = 0
         _isOrbVisible.value = false
     }
 

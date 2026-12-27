@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Zero-backend BYOK Android phone-use agent</strong><br />
-  Offline IndicConformer INT8 (22 Indian languages + English) · OpenAI &amp; Gemini REST · Scheduled Automation · Zero-Key Web Search · Keystore AES-256-GCM
+  Offline IndicConformer INT8 (22 Indian languages + English) · REST &amp; WebSocket BYOK · Tap Safety Guards · Scheduled Automation · Keystore AES-256-GCM
 </p>
 
 <p align="center">
@@ -35,22 +35,22 @@
 | Package / File | Responsibility |
 | :--- | :--- |
 | `SkyPilotApp.kt` | App container wiring config, AI/search clients, overlay, agent loop, voice, and local commands |
-| `agent/` | Step-by-step agent loop (stuck protection, task plan, voice barge-in), local 0-token command router, and skill cache |
-| `network/` | OpenAI-compatible & Gemini REST client, hybrid semantic/keyword RAG, prompt builder, and zero-key web search |
-| `accessibility/` | Accessibility gesture/text/scroll execution, keyboard-safe gesture clamping, and UI tree extraction |
-| `capture/` | `MediaProjection` on-demand screen capture |
+| `agent/` | Step-by-step agent loop (stuck protection, task plan, voice barge-in), zero-token tap safety guards (`ActionSafetyGuard`), local command router, and skill cache |
+| `network/` | OpenAI/Gemini REST & universal WebSocket client (`Gemini Live`, `OpenAI Realtime`, `Custom WS`), hybrid RAG, prompt builder, and zero-key web search |
+| `accessibility/` | Accessibility gesture/text/scroll execution, keyboard-safe gesture clamping, and background-window UI tree extraction |
+| `capture/` | `MediaProjection` on-demand screen capture with fresh-frame sync |
 | `voice/` | Offline `sherpa-onnx` IndicConformer STT, adaptive far-field VAD + audio capture, and TTS output |
 | `device/` | App launcher index, torch, brightness, DND, contacts/calls, and canvas drawing helpers |
 | `notifications/` | Notification listener for reading, dismissing, and inline replies |
 | `schedules/` | Room-backed scheduled tasks, exact alarms, boot/time re-scheduling, lock-screen handling, and runner service |
-| `overlay/` | Material 3 floating orb, task plan / confirmation cards, and gesture pass-through safety |
+| `overlay/` | Material 3 floating orb, task plan / confirmation cards, gesture pass-through, and hidden-for-capture safety |
 | `ui/` | Compose M3 screens: Navigation drawer (`Tasks`, `Settings`, `Help & Feedback`), `Console`, `Setup`, `API`, `Preferences` |
 | `config/` & `model/` | Encrypted local config store, agent actions, model presets, and 22 Indian languages + English modes |
 
 ## Core Capabilities
 
 - **Offline Voice STT (`sherpa-onnx`)**: Downloads quantized IndicConformer models on demand for English (India) and 22 Indian languages. Uses far-field audio preprocessing (hardware noise suppression + AGC, high-pass filter, adaptive VAD) and pauses automatically during phone calls without stealing media focus.
-- **BYOK AI & Hybrid Memory**: Connects directly to OpenAI-compatible or Gemini REST endpoints using your own API key. Combines keyword/bigram/IDF RAG with optional embedding-based semantic memory, silent on-demand `see_screen` vision, zero-token local device commands, unlimited steps with loop/stuck protection, and keyboard-safe gestures.
+- **BYOK AI & Hybrid Memory**: Connects directly via REST (OpenAI-compatible, Gemini) or WebSocket (`Gemini Live`, `OpenAI Realtime`, `Custom WS`) using your own API key. Combines keyword/bigram/IDF RAG with optional embedding-based semantic memory, silent on-demand `see_screen` vision (hiding the overlay during capture), zero-token local device commands, unlimited steps with loop/stuck protection, and keyboard-safe gestures.
 - **Zero-Key Web Search**: Built-in `search_web` (DuckDuckGo Lite with Wikipedia fallback) and `read_url` reader with private/local network SSRF filtering.
 - **Scheduled Tasks (`Tasks` in drawer)**:
   - **Prompt** or **Media/Message** queue modes, with an optional **Target App** pre-launched locally before invoking the agent.
@@ -61,7 +61,7 @@
 
 - **Required at runtime**: Accessibility Service, Display over other apps (`SYSTEM_ALERT_WINDOW`), Microphone (`RECORD_AUDIO`).
 - **Optional**: Exact Alarms (API 31+), Notifications (API 33+), Screen Capture (`MediaProjection`), Contacts & Phone, Notification Access, System/DND settings.
-- **Confirmations**: Interactive calls, notification replies, and explicit confirmations always pause for user approval.
+- **Safety Guards (0 extra tokens)**: Pre-tap screen/target verification (`GUARD`), user approval for risky/destructive/financial taps, calls, and notification replies, plus automatic Back rollback on unexpected app redirects (`ROLLBACK`).
 - **Sideloaded APKs (Android 13+)**: Enable **App info → ⋮ → Allow restricted settings** before turning on Accessibility.
-- **Tests**: Unit and Robolectric tests cover action parsing, prompt/RAG logic, gesture clamping, audio preprocessing, web safety, and task scheduling (`./gradlew :app:testDebugUnitTest`).
+- **Tests**: Unit and Robolectric tests cover action parsing, WebSocket handling, tap safety guards, prompt/RAG logic, gesture clamping, audio preprocessing, and task scheduling (`./gradlew :app:testDebugUnitTest`).
 

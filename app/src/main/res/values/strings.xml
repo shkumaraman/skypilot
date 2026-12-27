@@ -51,8 +51,10 @@
     <string name="settings_provider_format">Provider Format</string>
     <string name="settings_presets">Quick Presets</string>
     <string name="settings_base_url">Base URL / Endpoint</string>
+    <string name="settings_ws_url_hint">Accepts wss://, ws:// (local), or https:// (auto-converted to wss://).</string>
     <string name="settings_api_key">API Key</string>
     <string name="settings_model_name">Model Name</string>
+    <string name="settings_model_name_optional">Model Name (Optional)</string>
     <string name="settings_perception_title">Screen Perception</string>
     <string name="settings_perception_desc">UI Tree grabs screenshots only on demand; Live Frame streams Screen Cast every step.</string>
     <string name="settings_perception_tree">Fast UI Tree</string>

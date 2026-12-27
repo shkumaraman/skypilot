@@ -52,6 +52,7 @@ class ByokAiClient(
         .readTimeout(6, TimeUnit.SECONDS)
         .writeTimeout(5, TimeUnit.SECONDS)
         .build()
+    private val webSocketClient = WebSocketAiClient(client)
     private val moshi = Moshi.Builder().build()
     private val mapAdapter = moshi.adapter<Map<String, Any?>>(
         Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
@@ -66,7 +67,7 @@ class ByokAiClient(
             systemPrompt = "Reply with {\"status\":\"ok\"}.",
             userPrompt = "Ping",
             imageBase64Jpeg = null,
-            maxTokens = if (config.providerFormat == ProviderFormat.GEMINI_NATIVE) 512 else 128,
+            maxTokens = if (config.providerFormat == ProviderFormat.GEMINI_NATIVE || config.providerFormat.isWebSocket) 512 else 128,
             retryOnTimeout = false
         )) {
             is AiResponse.Success -> TestConnectionResult.Success(
@@ -166,6 +167,10 @@ class ByokAiClient(
             when (config.providerFormat) {
                 ProviderFormat.OPENAI_COMPATIBLE -> requestOpenAiEmbedding(config, cleanText)
                 ProviderFormat.GEMINI_NATIVE -> requestGeminiEmbedding(config, cleanText)
+                ProviderFormat.GEMINI_LIVE_WS,
+                ProviderFormat.OPENAI_REALTIME_WS,
+                ProviderFormat.CUSTOM_WS ->
+                    EmbeddingResult.Unsupported("Embeddings are skipped in WebSocket mode.")
             }
         } catch (ce: CancellationException) {
             throw ce
@@ -404,6 +409,17 @@ class ByokAiClient(
                         maxTokens,
                         includeThinkingConfig = config.fastThinkingEnabled,
                         started = started
+                    )
+                    ProviderFormat.GEMINI_LIVE_WS,
+                    ProviderFormat.OPENAI_REALTIME_WS,
+                    ProviderFormat.CUSTOM_WS -> AttemptOutcome.Done(
+                        webSocketClient.requestCompletion(
+                            config = config,
+                            systemPrompt = systemPrompt,
+                            userPrompt = userPrompt,
+                            imageBase64Jpeg = imageBase64Jpeg,
+                            maxTokens = maxTokens
+                        )
                     )
                 }
                 when (outcome) {
@@ -805,10 +821,26 @@ class ByokAiClient(
     private fun validateConfig(config: AgentConfig): String? {
         val url = config.baseUrl.trim()
         if (url.isEmpty()) return "Base URL is required."
-        if (!url.startsWith("https://") && !url.startsWith("http://")) {
-            return "Base URL must start with https:// or http://."
+        val isWsFormat = config.providerFormat.isWebSocket
+        val hasValidScheme = if (isWsFormat) {
+            url.startsWith("wss://", ignoreCase = true) ||
+                url.startsWith("ws://", ignoreCase = true) ||
+                url.startsWith("https://", ignoreCase = true) ||
+                url.startsWith("http://", ignoreCase = true)
+        } else {
+            url.startsWith("https://", ignoreCase = true) ||
+                url.startsWith("http://", ignoreCase = true)
         }
-        if (config.modelName.trim().isEmpty()) return "Model name is required."
+        if (!hasValidScheme) {
+            return if (isWsFormat) {
+                "Base URL must start with wss://, ws://, https://, or http://."
+            } else {
+                "Base URL must start with https:// or http://."
+            }
+        }
+        if (config.providerFormat != ProviderFormat.CUSTOM_WS && config.modelName.trim().isEmpty()) {
+            return "Model name is required."
+        }
         val parsedUri = runCatching { URI(url) }.getOrNull()
         val host = parsedUri?.host?.lowercase()?.removePrefix("[")?.removeSuffix("]").orEmpty()
         if (host.isEmpty()) return "Base URL is invalid."

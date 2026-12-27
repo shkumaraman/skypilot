@@ -281,6 +281,8 @@ class AgentLoopController(
         var semanticTargetQuery = currentGoal
         var semanticComputedForQuery: String? = null
         val executedActions = mutableListOf<AgentAction>()
+        val approvedRiskyLabels = mutableSetOf<String>()
+        val autoBackedTransitions = mutableSetOf<String>()
         ScreenCaptureService.setAgentActive(true)
         try {
             val initService = SkyPilotAccessibilityService.instance
@@ -407,13 +409,28 @@ class AgentLoopController(
                     appendLog(step, "INFO", "Screen Cast is off; using UI Tree + on-demand vision", StepStatus.SKIPPED)
                 }
 
-                val frame = when (captureSource) {
-                    PromptBuilder.VisionCaptureSource.SCREEN_CAST_LIVE,
-                    PromptBuilder.VisionCaptureSource.ON_DEMAND_CAST ->
-                        ScreenCaptureService.captureFreshFrameOrLatest()
-                    PromptBuilder.VisionCaptureSource.ON_DEMAND_ACCESSIBILITY ->
-                        service.captureOnDemandScreenshotBase64()
-                    PromptBuilder.VisionCaptureSource.NONE -> null
+                val frame = if (captureSource == PromptBuilder.VisionCaptureSource.NONE) {
+                    null
+                } else {
+                    if (captureSource == PromptBuilder.VisionCaptureSource.ON_DEMAND_ACCESSIBILITY) {
+                        service.awaitOnDemandScreenshotThrottle()
+                    }
+                    val isCastCapture = captureSource == PromptBuilder.VisionCaptureSource.SCREEN_CAST_LIVE ||
+                        captureSource == PromptBuilder.VisionCaptureSource.ON_DEMAND_CAST
+                    overlayManager.withOverlayHiddenForCapture(
+                        settleAfterFrameMs = if (isCastCapture) 16L else 45L
+                    ) {
+                        when (captureSource) {
+                            PromptBuilder.VisionCaptureSource.SCREEN_CAST_LIVE,
+                            PromptBuilder.VisionCaptureSource.ON_DEMAND_CAST -> {
+                                val baseline = ScreenCaptureService.armFreshFrame()
+                                ScreenCaptureService.awaitFrameAfter(baseline, maxWaitMs = 450L)
+                            }
+                            PromptBuilder.VisionCaptureSource.ON_DEMAND_ACCESSIBILITY ->
+                                service.captureOnDemandScreenshotBase64()
+                            PromptBuilder.VisionCaptureSource.NONE -> null
+                        }
+                    }
                 }
 
                 val frameFingerprint = buildFrameFingerprint(frame)
@@ -727,14 +744,27 @@ class AgentLoopController(
                         }
 
                         setPhase(AgentPhase.Acting(step, action.actionName), step, maxSteps)
-                        val outcome = when (action) {
-                            is AgentAction.CallContact -> executeCallWithConfirm(service, action, step, maxSteps)
-                            is AgentAction.ReplyNotification -> executeReplyWithConfirm(service, action, step, maxSteps)
-                            else -> executeAction(service, action, canvasBounds)
+                        val guardBlockReason = checkTapSafetyGuard(
+                            service = service,
+                            action = action,
+                            plannedPkg = fgPkg,
+                            plannedNodes = nodes,
+                            step = step,
+                            maxSteps = maxSteps,
+                            approvedRiskyLabels = approvedRiskyLabels
+                        )
+                        val outcome = if (guardBlockReason != null) {
+                            guardBlockReason
+                        } else {
+                            when (action) {
+                                is AgentAction.CallContact -> executeCallWithConfirm(service, action, step, maxSteps)
+                                is AgentAction.ReplyNotification -> executeReplyWithConfirm(service, action, step, maxSteps)
+                                else -> executeAction(service, action, canvasBounds)
+                            }
                         }
                         lastExecutedAction = action
                         lastExecutedOutcome = outcome
-                        lastStepExecutedAction = true
+                        lastStepExecutedAction = guardBlockReason == null
                         val isError = outcome.startsWith("Failed")
                         val isBlockedOrCancelled = isBlockedOrCancelledOutcome(outcome)
                         if (!isError && !isBlockedOrCancelled) {
@@ -749,17 +779,56 @@ class AgentLoopController(
                             isBlockedOrCancelled -> StepStatus.SKIPPED
                             else -> StepStatus.OK
                         }
+                        val badge = if (outcome.startsWith("Blocked:")) "GUARD" else action.actionName.uppercase()
                         val detail = action.reason.ifBlank { action.compactSignature() }
-                        appendLog(step, action.actionName.uppercase(), "$detail · $outcome", status, latency)
+                        appendLog(step, badge, "$detail · $outcome", status, latency)
                         recordHistory(step, action.compactSignature(), outcome, action.reason)
-                        if (action is AgentAction.ScrollFind && outcome.startsWith("Failed")) {
+                        if (outcome.startsWith("Blocked:")) {
+                            recoveryHint = outcome.removePrefix("Blocked:").trim()
+                        } else if (outcome.startsWith("Cancelled risky tap")) {
+                            recoveryHint = "User cancelled the risky tap ($outcome). Do NOT retry that button — choose a safe alternative or ask_user."
+                        } else if (action is AgentAction.ScrollFind && outcome.startsWith("Failed")) {
                             recoveryHint = "scroll_find did not find '${action.query}'. Try another direction, Search, switching tabs/menus, going Back, or ask_user if unsure."
                         } else if (consecutiveRepeats >= 1) {
                             recoveryHint = "Action ${action.actionName} just repeated (${consecutiveRepeats + 1}x). Check if the goal is already done (if so, return done), use ask_user if you need clarification, or try a different approach."
                         }
-                        interruptibleDelay(settleDelayMs(action))
-                        if (liveConfig.perceptionMode == PerceptionMode.LIVE_FRAME && ScreenCaptureService.isCapturing.value) {
-                            ScreenCaptureService.requestFreshFrame()
+                        if (guardBlockReason == null) {
+                            interruptibleDelay(settleDelayMs(action))
+                            if (!isError && !isBlockedOrCancelled && isTapAction(action)) {
+                                val afterPkg = service.captureScreenState().first
+                                if (afterPkg.isNotBlank() && afterPkg != fgPkg) {
+                                    val afterLabel = DeviceControlHelper.resolveAppLabelForPackage(service, afterPkg)
+                                    val transitionKey = "$fgPkg->$afterPkg"
+                                    if (!autoBackedTransitions.contains(transitionKey) &&
+                                        ActionSafetyGuard.shouldAutoBackOnUnexpectedApp(
+                                            action = action,
+                                            beforePackage = fgPkg,
+                                            afterPackage = afterPkg,
+                                            goal = currentGoal,
+                                            ownPackageName = service.packageName,
+                                            afterAppLabel = afterLabel
+                                        )
+                                    ) {
+                                        autoBackedTransitions.add(transitionKey)
+                                        if (service.pressBack()) {
+                                            interruptibleDelay(350L)
+                                            val beforeLabel = DeviceControlHelper.resolveAppLabelForPackage(service, fgPkg)
+                                                .ifBlank { fgPkg }
+                                            val displayAfter = afterLabel.ifBlank { afterPkg }
+                                            appendLog(
+                                                step,
+                                                "ROLLBACK",
+                                                "Unexpected jump to $displayAfter — pressed Back to return to $beforeLabel",
+                                                StepStatus.SKIPPED
+                                            )
+                                            recoveryHint = "Previous tap unexpectedly opened $displayAfter, so I pressed Back to return to $beforeLabel. Try a different control or ask_user if you meant to open $displayAfter."
+                                        }
+                                    }
+                                }
+                            }
+                            if (liveConfig.perceptionMode == PerceptionMode.LIVE_FRAME && ScreenCaptureService.isCapturing.value) {
+                                ScreenCaptureService.requestFreshFrame()
+                            }
                         }
                     }
                 }
@@ -814,8 +883,83 @@ class AgentLoopController(
         }
     }
 
+    private fun isTapAction(action: AgentAction): Boolean {
+        return action is AgentAction.Tap ||
+            action is AgentAction.DoubleTap ||
+            action is AgentAction.LongPress ||
+            action is AgentAction.TapText
+    }
+
+    private suspend fun checkTapSafetyGuard(
+        service: SkyPilotAccessibilityService,
+        action: AgentAction,
+        plannedPkg: String,
+        plannedNodes: List<com.example.model.ScreenNode>,
+        step: Int,
+        maxSteps: Int,
+        approvedRiskyLabels: MutableSet<String>
+    ): String? {
+        if (!isTapAction(action)) return null
+        val (livePkg, liveNodes) = service.captureScreenState()
+        val targetNode = when (action) {
+            is AgentAction.Tap -> {
+                val check = ActionSafetyGuard.verifyTapTarget(
+                    action.x, action.y, plannedPkg, plannedNodes, livePkg, liveNodes
+                )
+                if (check is ActionSafetyGuard.TapCheckResult.Block) {
+                    return "Blocked: ${check.reason}"
+                }
+                ActionSafetyGuard.findNodeAtPoint(liveNodes, action.x, action.y)
+            }
+            is AgentAction.DoubleTap -> {
+                val check = ActionSafetyGuard.verifyTapTarget(
+                    action.x, action.y, plannedPkg, plannedNodes, livePkg, liveNodes
+                )
+                if (check is ActionSafetyGuard.TapCheckResult.Block) {
+                    return "Blocked: ${check.reason}"
+                }
+                ActionSafetyGuard.findNodeAtPoint(liveNodes, action.x, action.y)
+            }
+            is AgentAction.LongPress -> {
+                val check = ActionSafetyGuard.verifyTapTarget(
+                    action.x, action.y, plannedPkg, plannedNodes, livePkg, liveNodes
+                )
+                if (check is ActionSafetyGuard.TapCheckResult.Block) {
+                    return "Blocked: ${check.reason}"
+                }
+                ActionSafetyGuard.findNodeAtPoint(liveNodes, action.x, action.y)
+            }
+            is AgentAction.TapText -> {
+                val pkgCheck = ActionSafetyGuard.verifyPackageMatch(plannedPkg, livePkg)
+                if (pkgCheck is ActionSafetyGuard.TapCheckResult.Block) {
+                    return "Blocked: ${pkgCheck.reason}"
+                }
+                ActionSafetyGuard.findNodeForTapText(liveNodes, action.query)
+            }
+            else -> null
+        }
+
+        if (!unattendedRun) {
+            val riskyLabel = ActionSafetyGuard.detectRiskyTapLabel(targetNode, action)
+            if (riskyLabel != null) {
+                val key = riskyLabel.lowercase()
+                if (!approvedRiskyLabels.contains(key)) {
+                    val approved = awaitUserConfirmation(step, maxSteps, "Confirm risky tap on '$riskyLabel'?")
+                    if (approved) {
+                        approvedRiskyLabels.add(key)
+                    } else {
+                        return "Cancelled risky tap on '$riskyLabel'"
+                    }
+                }
+            }
+        }
+        return null
+    }
+
     private fun isBlockedOrCancelledOutcome(outcome: String): Boolean {
-        return outcome.startsWith("Cancelled") || outcome.startsWith("Multiple contacts matched")
+        return outcome.startsWith("Cancelled") ||
+            outcome.startsWith("Blocked:") ||
+            outcome.startsWith("Multiple contacts matched")
     }
 
     private fun buildScreenFingerprint(pkg: String, nodes: List<com.example.model.ScreenNode>): String {
@@ -1018,13 +1162,13 @@ class AgentLoopController(
         val guardOrb = usesScreenTouchGesture(action)
         if (guardOrb) {
             overlayManager.setGesturePassThrough(true)
-            delay(40L)
         }
         return try {
             executeActionInternal(service, action, canvasBounds)
         } finally {
             if (guardOrb) {
                 withContext(NonCancellable) {
+                    delay(50L)
                     overlayManager.setGesturePassThrough(false)
                 }
             }

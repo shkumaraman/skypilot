@@ -416,16 +416,28 @@ class ScreenCaptureService : Service() {
             }
         }
 
-        suspend fun captureFreshFrameOrLatest(maxWaitMs: Long = 220L): String? {
+        fun armFreshFrame(): Long {
+            val seq = frameSeq.get()
+            if (_isCapturing.value) {
+                forceNextFrame = true
+            }
+            return seq
+        }
+
+        suspend fun awaitFrameAfter(baselineSeq: Long, maxWaitMs: Long = 450L): String? {
             if (!_isCapturing.value) return null
-            val before = frameSeq.get()
-            forceNextFrame = true
             var waited = 0L
-            while (waited < maxWaitMs && _isCapturing.value && frameSeq.get() == before) {
-                delay(30L)
-                waited += 30L
+            while (waited < maxWaitMs && _isCapturing.value && frameSeq.get() == baselineSeq) {
+                delay(25L)
+                waited += 25L
             }
             return _latestFrameBase64.value
+        }
+
+        suspend fun captureFreshFrameOrLatest(maxWaitMs: Long = 220L): String? {
+            if (!_isCapturing.value) return null
+            val before = armFreshFrame()
+            return awaitFrameAfter(before, maxWaitMs)
         }
 
         fun start(context: Context, resultCode: Int, data: Intent) {

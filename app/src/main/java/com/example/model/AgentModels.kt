@@ -1,8 +1,14 @@
 package com.example.model
 
-enum class ProviderFormat(val label: String) {
+enum class ProviderFormat(
+    val label: String,
+    val isWebSocket: Boolean = false
+) {
     OPENAI_COMPATIBLE("OpenAI-Compatible"),
-    GEMINI_NATIVE("Gemini Native")
+    GEMINI_NATIVE("Gemini Native"),
+    GEMINI_LIVE_WS("Gemini Live (WebSocket)", isWebSocket = true),
+    OPENAI_REALTIME_WS("OpenAI Realtime (WebSocket)", isWebSocket = true),
+    CUSTOM_WS("Custom WebSocket", isWebSocket = true)
 }
 
 enum class PerceptionMode(val label: String) {
@@ -90,6 +96,20 @@ data class EndpointPreset(
                 modelName = "gemini-3.5-flash-lite"
             ),
             EndpointPreset(
+                id = "gemini_live_ws",
+                label = "Gemini Live (WS)",
+                format = ProviderFormat.GEMINI_LIVE_WS,
+                baseUrl = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent",
+                modelName = "gemini-4-live"
+            ),
+            EndpointPreset(
+                id = "openai_realtime_ws",
+                label = "OpenAI Realtime (WS)",
+                format = ProviderFormat.OPENAI_REALTIME_WS,
+                baseUrl = "wss://api.openai.com/v1/realtime",
+                modelName = "gpt-4o-realtime-preview"
+            ),
+            EndpointPreset(
                 id = "nvidia",
                 label = "NVIDIA",
                 format = ProviderFormat.OPENAI_COMPATIBLE,
@@ -102,6 +122,13 @@ data class EndpointPreset(
                 format = ProviderFormat.OPENAI_COMPATIBLE,
                 baseUrl = "http://10.0.2.2:11434/v1",
                 modelName = "llama3.2-vision"
+            ),
+            EndpointPreset(
+                id = "custom_ws",
+                label = "Custom WebSocket",
+                format = ProviderFormat.CUSTOM_WS,
+                baseUrl = "wss://",
+                modelName = ""
             )
         )
     }

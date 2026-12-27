@@ -223,6 +223,11 @@ fun ApiScreen(
                             value = config.baseUrl,
                             onValueChange = onBaseUrlChange,
                             label = { Text(text = stringResource(R.string.settings_base_url)) },
+                            supportingText = if (config.providerFormat.isWebSocket) {
+                                { Text(text = stringResource(R.string.settings_ws_url_hint)) }
+                            } else {
+                                null
+                            },
                             singleLine = true,
                             shape = MaterialTheme.shapes.medium,
                             modifier = Modifier
@@ -263,7 +268,17 @@ fun ApiScreen(
                         OutlinedTextField(
                             value = config.modelName,
                             onValueChange = onModelNameChange,
-                            label = { Text(text = stringResource(R.string.settings_model_name)) },
+                            label = {
+                                Text(
+                                    text = stringResource(
+                                        if (config.providerFormat == ProviderFormat.CUSTOM_WS) {
+                                            R.string.settings_model_name_optional
+                                        } else {
+                                            R.string.settings_model_name
+                                        }
+                                    )
+                                )
+                            },
                             singleLine = true,
                             shape = MaterialTheme.shapes.medium,
                             modifier = Modifier

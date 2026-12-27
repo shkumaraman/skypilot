@@ -179,9 +179,86 @@ class SkyPilotAccessibilityService : AccessibilityService() {
         return captureScreenState().second
     }
 
+    private fun acquireTargetWindowRoot(): AccessibilityNodeInfo? {
+        val activeRoot = try {
+            rootInActiveWindow
+        } catch (_: Exception) {
+            null
+        }
+        val activePkg = activeRoot?.packageName?.toString().orEmpty()
+        if (activeRoot != null && activePkg.isNotBlank() && activePkg != packageName) {
+            return activeRoot
+        }
+
+        // If SkyPilot's own floating overlay window intercepted focus (or active root is null),
+        // scan interactive windows top-to-bottom to read the real app/system window behind it.
+        val activeWindows = try {
+            windows
+        } catch (_: Exception) {
+            null
+        }
+        if (activeWindows != null) {
+            var matchedRoot: AccessibilityNodeInfo? = null
+            try {
+                val sorted = activeWindows.sortedByDescending { it.layer }
+                for (win in sorted) {
+                    if (win.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD ||
+                        win.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY
+                    ) {
+                        continue
+                    }
+                    val root = try {
+                        win.root
+                    } catch (_: Exception) {
+                        null
+                    } ?: continue
+                    val pkg = root.packageName?.toString().orEmpty()
+                    if (pkg.isBlank() || pkg == packageName) {
+                        root.safeRecycle()
+                        continue
+                    }
+                    val isTargetApp = win.type == AccessibilityWindowInfo.TYPE_APPLICATION
+                    val isInteractiveSystem = win.type == AccessibilityWindowInfo.TYPE_SYSTEM &&
+                        isLikelyInteractiveSystemWindow(pkg, win)
+                    if (isTargetApp || isInteractiveSystem) {
+                        matchedRoot = root
+                        break
+                    }
+                    root.safeRecycle()
+                }
+            } finally {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                    for (win in activeWindows) {
+                        try {
+                            @Suppress("DEPRECATION")
+                            win.recycle()
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+            }
+            if (matchedRoot != null) {
+                activeRoot?.safeRecycle()
+                return matchedRoot
+            }
+        }
+        return activeRoot
+    }
+
+    private fun isLikelyInteractiveSystemWindow(pkg: String, win: AccessibilityWindowInfo): Boolean {
+        val (screenW, screenH) = getScreenSize()
+        val rect = Rect()
+        win.getBoundsInScreen(rect)
+        val largeEnough = rect.width() >= (screenW * 0.4f).toInt() &&
+            rect.height() >= (screenH * 0.25f).toInt()
+        if (!largeEnough) return false
+        val lower = pkg.lowercase()
+        return lower.contains("systemui") || lower.contains("permissioncontroller") || lower == "android"
+    }
+
     fun captureScreenState(): Pair<String, List<ScreenNode>> {
         val (w, h) = getScreenSize()
-        val root = rootInActiveWindow
+        val root = acquireTargetWindowRoot()
         return try {
             val activePkg = root?.packageName?.toString()?.takeIf { it.isNotBlank() }
             if (activePkg != null && activePkg != packageName) {
@@ -374,7 +451,7 @@ class SkyPilotAccessibilityService : AccessibilityService() {
     }
 
     fun performAccessibilityScroll(direction: ScrollDirection): Boolean {
-        val root = rootInActiveWindow ?: return false
+        val root = acquireTargetWindowRoot() ?: return false
         val actionId = when (direction) {
             ScrollDirection.DOWN, ScrollDirection.RIGHT -> AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
             ScrollDirection.UP, ScrollDirection.LEFT -> AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
@@ -415,7 +492,7 @@ class SkyPilotAccessibilityService : AccessibilityService() {
     }
 
     fun typeText(text: String): Boolean {
-        val root = rootInActiveWindow ?: return false
+        val root = acquireTargetWindowRoot() ?: return false
         return try {
             val focused = findEditableNode(root) ?: return false
             focused.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
@@ -436,7 +513,7 @@ class SkyPilotAccessibilityService : AccessibilityService() {
     suspend fun tapText(query: String): Pair<Boolean, ScreenPoint?> {
         val needle = query.trim()
         if (needle.isEmpty()) return false to null
-        val root = rootInActiveWindow ?: return false to null
+        val root = acquireTargetWindowRoot() ?: return false to null
         val match = try {
             findBestMatchingNode(root, needle)
         } finally {
@@ -571,7 +648,7 @@ class SkyPilotAccessibilityService : AccessibilityService() {
         delay(540L)
 
         val (w, h) = getScreenSize()
-        val recentsRoot = rootInActiveWindow
+        val recentsRoot = acquireTargetWindowRoot()
         val swiped = try {
             performOemSmartRecentsDismiss(recentsRoot, fgLabel, w, h)
         } finally {
@@ -579,7 +656,7 @@ class SkyPilotAccessibilityService : AccessibilityService() {
         }
         delay(380L)
 
-        val afterPkg = rootInActiveWindow?.let { root ->
+        val afterPkg = acquireTargetWindowRoot()?.let { root ->
             try {
                 root.packageName?.toString().orEmpty()
             } finally {
@@ -615,12 +692,17 @@ class SkyPilotAccessibilityService : AccessibilityService() {
     @Volatile
     private var lastOnDemandScreenshotMs: Long = 0L
 
-    suspend fun captureOnDemandScreenshotBase64(): String? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+    suspend fun awaitOnDemandScreenshotThrottle() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         val elapsed = System.currentTimeMillis() - lastOnDemandScreenshotMs
         if (elapsed in 0 until 1050L) {
             delay((1050L - elapsed).coerceAtMost(550L))
         }
+    }
+
+    suspend fun captureOnDemandScreenshotBase64(): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        awaitOnDemandScreenshotThrottle()
         val softwareBitmap = withTimeoutOrNull(1800L) {
             suspendCancellableCoroutine<Bitmap?> { continuation ->
                 try {
@@ -705,7 +787,7 @@ class SkyPilotAccessibilityService : AccessibilityService() {
 
     fun pressEnter(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
-        val root = rootInActiveWindow ?: return false
+        val root = acquireTargetWindowRoot() ?: return false
         return try {
             val focused = findEditableNode(root) ?: return false
             val ok = focused.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
@@ -727,7 +809,7 @@ class SkyPilotAccessibilityService : AccessibilityService() {
     }
 
     fun copySelection(): Boolean {
-        val root = rootInActiveWindow ?: return false
+        val root = acquireTargetWindowRoot() ?: return false
         return try {
             val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
                 ?: root.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)
@@ -742,7 +824,7 @@ class SkyPilotAccessibilityService : AccessibilityService() {
     }
 
     fun pasteText(): Boolean {
-        val root = rootInActiveWindow ?: return false
+        val root = acquireTargetWindowRoot() ?: return false
         return try {
             val focused = findEditableNode(root) ?: return false
             focused.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
@@ -755,7 +837,7 @@ class SkyPilotAccessibilityService : AccessibilityService() {
     }
 
     fun clearText(): Boolean {
-        val root = rootInActiveWindow ?: return false
+        val root = acquireTargetWindowRoot() ?: return false
         return try {
             val focused = findEditableNode(root) ?: return false
             focused.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
@@ -771,7 +853,7 @@ class SkyPilotAccessibilityService : AccessibilityService() {
     }
 
     fun deleteChars(count: Int = 1): Boolean {
-        val root = rootInActiveWindow ?: return false
+        val root = acquireTargetWindowRoot() ?: return false
         return try {
             val focused = findEditableNode(root) ?: return false
             focused.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
@@ -815,7 +897,7 @@ class SkyPilotAccessibilityService : AccessibilityService() {
     }
 
     fun selectAll(): Boolean {
-        val root = rootInActiveWindow ?: return false
+        val root = acquireTargetWindowRoot() ?: return false
         return try {
             val focused = findEditableNode(root) ?: return false
             focused.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
