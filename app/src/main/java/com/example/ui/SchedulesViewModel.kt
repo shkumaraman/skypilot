@@ -371,7 +371,7 @@ class SchedulesViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             val ok = repository.setEnabled(schedule, enabled)
             if (!ok && enabled) {
-                _statusBanner.value = "Choose a future time before enabling this schedule."
+                _statusBanner.value = "Choose a future time before enabling this task."
             }
         }
     }

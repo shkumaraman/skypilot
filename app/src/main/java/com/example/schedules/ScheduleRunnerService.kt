@@ -77,7 +77,7 @@ class ScheduleRunnerService : Service() {
                     this,
                     scheduleId,
                     scheduleTitle,
-                    "Schedule not found",
+                    "Task not found",
                     succeeded = false
                 )
                 return
@@ -117,7 +117,7 @@ class ScheduleRunnerService : Service() {
                 ScheduleMode.MEDIA_QUEUE -> executeMediaQueueMode(app, schedule, loaded.items)
             }
         } catch (_: CancellationException) {
-            app.agentController.stop(hideOrb = false, reason = "Schedule cancelled")
+            app.agentController.stop(hideOrb = false, reason = "Task cancelled")
         } catch (e: Exception) {
             ScheduleNotificationHelper.postResultNotification(
                 this,
@@ -362,7 +362,7 @@ class ScheduleRunnerService : Service() {
 
     private fun stopExecutionAndSelf() {
         val app = applicationContext as? SkyPilotApp
-        app?.agentController?.stop(hideOrb = false, reason = "Schedule stopped by user")
+        app?.agentController?.stop(hideOrb = false, reason = "Task stopped by user")
         runnerJob?.cancel()
         runnerJob = null
         releaseCpuWakeLock()
