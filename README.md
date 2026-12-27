@@ -38,7 +38,7 @@
 | `agent/` | `AgentLoopController` (unlimited or capped step loop with stuck detection, optional task plan, barge-in cancel, confirm/answer gates), `LocalCommandRouter` (0-token offline device commands), `AppSkillCache` |
 | `network/` | `ByokAiClient` (OkHttp OpenAI-compatible & Gemini native REST), `WebSearchClient` (zero-key web search & URL reader), `PromptBuilder`, `PromptRagEngine`, `MultilingualKeywords` (22 Indian languages), `ActionJsonParser` |
 | `accessibility/` | `SkyPilotAccessibilityService` (gestures, text, global actions, `ACTION_SCROLL` fallback), `KeyboardSafeGestureHelper` (IME-window-aware swipe/scroll clamping), `UiTreeExtractor` (max 110 nodes) |
-| `capture/` | `ScreenCaptureService` (`MediaProjection` JPEG frames) |
+| `capture/` | `ScreenCaptureService` (`MediaProjection` JPEG frames with rotation-aware resize) |
 | `voice/` | `SpeechInputController` (`AudioRecord` + RMS VAD), `IndicConformerEngine` (`sherpa-onnx` NeMo-CTC), `IndicModelManager`, `VoiceSpeaker` (TTS) |
 | `device/` | `DeviceControlHelper` (app index/TTL, torch, brightness, DND), `ContactsAndCallHelper`, `CanvasDrawingHelper` |
 | `notifications/` | `SkyPilotNotificationListenerService` (read, dismiss, `RemoteInput` reply) |
@@ -60,8 +60,8 @@
 - Continuous listening vs single-utterance is gated strictly by `AgentConfig.handsFreeMic`.
 
 ### LLM & Token Budgeting
-- `ByokAiClient` binds OkHttp calls to coroutine cancellation for instant barge-in abort (1 retry on transient timeout/DNS failure).
-- `PromptBuilder`: `MAX_ENCODED_NODES = 85`, `MAX_PROMPT_HISTORY = 10`, `MAX_MEMORY_CHARS = 3200`. Live frames are gated by `shouldAttachScreenshot`.
+- `ByokAiClient` binds OkHttp calls to coroutine cancellation for instant barge-in abort (1 retry on transient timeout/DNS failure, plus automatic fallback removing `temperature` and switching to `max_completion_tokens` for reasoning models).
+- `PromptBuilder`: `MAX_ENCODED_NODES = 85`, `MAX_PROMPT_HISTORY = 10`, `MAX_MEMORY_CHARS = 3200`. Live frames are gated by `shouldAttachScreenshot`, and `PromptRagEngine` caps encoded UI nodes at `55`.
 - Persistent RAG `User guidance` keeps mid-task answers/barge-ins active across steps within a `4`-item / `360`-char budget.
 - Optional **Task Plan** lets multi-step tasks return compact `plan` + `plan_step` metadata (0 overhead on single-step tasks); displayed cleanly in the Console and Material 3 floating overlay with a loading circle for the active step and circle-check marks for completed steps (status label: `Working`).
 - **Unlimited Steps (default `∞`)**: runs until `done` or stopped manually, with a `5`–`60`–`∞` slider in **Preferences** and automatic stuck protection (pauses after 6 unchanged screen steps or 4 repeated failed actions).
@@ -73,16 +73,16 @@
 ### Web Search & URL Reader
 - `WebSearchClient` provides zero-API-key live search using DuckDuckGo Lite with Wikipedia Search API fallback.
 - Available to the agent in the background via `search_web` and `read_url` actions (toggleable in **Preferences**).
-- `read_url` validates public `http`/`https` hosts, blocks localhost/private/link-local IPs, caps response size at 512 KB, and strips scripts/styles into readable plain text.
+- `read_url` validates public `http`/`https` hosts, blocks localhost, private/link-local/CGNAT/ULA IPv4 & IPv6 addresses, checks DNS-resolved IPs on every redirect hop (max 5 redirects), caps response size at 512 KB, and strips scripts/styles into readable plain text.
 
 ### Scheduled Tasks (`schedules/`)
-- Accessible from the slide-out navigation drawer (**Tasks**), with a saved list (enable/disable toggle, run now, tap-to-edit, delete confirmation, `+` FAB) and a full-screen editor (`CreateScheduleScreen`). The internal `schedules/` package and `skypilot_schedules.db` schema remain unchanged for stability.
+- Accessible from the slide-out navigation drawer (**Tasks**), with a saved list (enable/disable toggle, tap-to-edit, delete confirmation, `+` FAB) and a full-screen editor (`CreateScheduleScreen`). Tasks run automatically on schedule (no manual Play / Run now button). The internal `schedules/` package and `skypilot_schedules.db` database name remain unchanged for stability.
 - **Shared Optional Target App**: Both modes offer a searchable **Target App** picker. When selected, `ScheduleRunnerService` launches that app locally before invoking the AI agent (0 AI tokens spent navigating to it).
 - **Two Modes**:
   1. **Prompt**: runs the multi-line **AI Prompt** directly through SkyPilot's `AgentLoopController` in unattended mode.
-  2. **Media/Message**: dynamic ordered queue of `IMAGE` (picked via zero-permission Android Photo Picker and copied immediately into `context.filesDir/schedules/`) and `MESSAGE` items, each with a `x1`–`x99` repeat count plus a multi-line **AI Prompt** textarea for destination/send instructions. No manual delay/interval slider.
-- **Persistence**: Local Room database (`skypilot_schedules.db`) with `ScheduleEntity`, `QueueItemEntity` (`ON DELETE CASCADE`), and automatic cleanup of orphaned internal image files on delete or cancelled edits.
-- **Alarms & Wakeup**: Uses `AlarmManager.setExactAndAllowWhileIdle()` (`SCHEDULE_EXACT_ALARM`), `ScheduleBootReceiver` (re-arms enabled tasks on `BOOT_COMPLETED` / `QUICKBOOT_POWERON` / `TIME_SET` / `TIMEZONE_CHANGED`), and `WakeLock` (`ACQUIRE_CAUSES_WAKEUP`).
+  2. **Media/Message**: dynamic ordered queue of `IMAGE` (picked via zero-permission Android Photo Picker and copied immediately into `context.filesDir/schedules/`) and `MESSAGE` items, each with a `x1`–`x99` repeat count, an optional per-item **Schedule time** toggle with Date/Time picker (`QueueItemEntity.scheduledTimeMillis`) so individual items can be sent staggered over time, plus a multi-line **AI Prompt** textarea for destination/send instructions.
+- **Persistence**: Local Room database (`skypilot_schedules.db`, schema v2 with `MIGRATION_1_2`) with `ScheduleEntity`, `QueueItemEntity` (`ON DELETE CASCADE`, `scheduledTimeMillis`), and automatic cleanup of orphaned internal image files on delete or cancelled edits.
+- **Alarms & Wakeup**: Uses `AlarmManager.setExactAndAllowWhileIdle()` (`SCHEDULE_EXACT_ALARM`) for both task-level and per-item scheduled alarms, `ScheduleBootReceiver` (re-arms enabled tasks on `BOOT_COMPLETED` / `QUICKBOOT_POWERON` / `TIME_SET` / `TIMEZONE_CHANGED`), and `WakeLock` (`ACQUIRE_CAUSES_WAKEUP`).
 - **Lock Screen Handling**:
   - **None**: proceeds immediately after waking the screen.
   - **Swipe** (non-secure lock): performs one local upward swipe via `SkyPilotAccessibilityService` (0 AI tokens) and verifies unlock; falls back to notification if still locked.
@@ -99,4 +99,4 @@
 - Optional: `POST_NOTIFICATIONS` (API 33+), `SCHEDULE_EXACT_ALARM` (API 31+, also listed in **Setup**), `READ_CONTACTS`, `CALL_PHONE`, Notification Listener, `WRITE_SETTINGS`, `ACCESS_NOTIFICATION_POLICY`, `MediaProjection`.
 - `call_contact`, `reply_notification`, and `ask_confirm` always block at `AgentPhase.AwaitingConfirm` during interactive sessions (bypassed only during explicit unattended scheduled runs).
 - Sideloaded APKs on Android 13+ require **App info → ⋮ → Allow restricted settings** before Accessibility can be enabled.
-- Unit tests (`ActionJsonParserTest`, `KeyboardSafeGestureHelperTest`, `UnlimitedStepsTest`, `SchedulesLogicTest`) cover parser, task plan metadata, keyboard-safe gesture clamping, unlimited step normalization, router, prompt gating, web search / `read_url`, 22-language RAG keywords, STT/VAD helpers, and scheduled task repeat/validation/queue expansion via `./gradlew :app:testDebugUnitTest`.
+- Unit tests (`ActionJsonParserTest`, `KeyboardSafeGestureHelperTest`, `UnlimitedStepsTest`, `SchedulesLogicTest`, `IndicAudioPreprocessTest`) cover parser, task plan metadata, keyboard-safe gesture clamping, unlimited step normalization, router, prompt gating, web search / `read_url`, 22-language RAG keywords, STT/VAD audio preprocessing helpers, and scheduled task repeat/validation/queue expansion via `./gradlew :app:testDebugUnitTest`.
