@@ -33,6 +33,12 @@ sealed class TestConnectionResult {
     data class Failure(val message: String) : TestConnectionResult()
 }
 
+sealed class EmbeddingResult {
+    data class Success(val vector: FloatArray) : EmbeddingResult()
+    data class Unsupported(val reason: String) : EmbeddingResult()
+    data class TransientError(val reason: String) : EmbeddingResult()
+}
+
 class ByokAiClient(
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -41,6 +47,11 @@ class ByokAiClient(
         .build()
 ) {
 
+    private val embeddingClient: OkHttpClient = client.newBuilder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(6, TimeUnit.SECONDS)
+        .writeTimeout(5, TimeUnit.SECONDS)
+        .build()
     private val moshi = Moshi.Builder().build()
     private val mapAdapter = moshi.adapter<Map<String, Any?>>(
         Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
@@ -89,6 +100,141 @@ class ByokAiClient(
         return when {
             clean.endsWith("/chat/completions") -> clean
             else -> "$clean/chat/completions"
+        }
+    }
+
+    internal fun buildOpenAiEmbeddingsUrl(baseUrl: String): String {
+        val clean = baseUrl.trim().trimEnd('/')
+        return when {
+            clean.endsWith("/embeddings") -> clean
+            clean.endsWith("/chat/completions") -> clean.removeSuffix("/chat/completions") + "/embeddings"
+            else -> "$clean/embeddings"
+        }
+    }
+
+    internal fun buildGeminiEmbeddingUrl(baseUrl: String, modelName: String): String {
+        val clean = baseUrl.trim().trimEnd('/')
+            .replace(Regex("""/models/[^/:]+:generateContent$"""), "")
+        val cleanModel = modelName.trim().removePrefix("models/")
+        return if (clean.endsWith(":embedContent")) {
+            clean
+        } else {
+            "$clean/models/$cleanModel:embedContent"
+        }
+    }
+
+    internal fun extractOpenAiEmbedding(rawJson: String): FloatArray? {
+        return try {
+            val map = mapAdapter.fromJson(rawJson) ?: return null
+            val data = map["data"] as? List<*> ?: return null
+            val first = data.firstOrNull() as? Map<*, *> ?: return null
+            val values = first["embedding"] as? List<*> ?: return null
+            toFloatArray(values)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    internal fun extractGeminiEmbedding(rawJson: String): FloatArray? {
+        return try {
+            val map = mapAdapter.fromJson(rawJson) ?: return null
+            val embedding = map["embedding"] as? Map<*, *> ?: return null
+            val values = embedding["values"] as? List<*> ?: return null
+            toFloatArray(values)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun toFloatArray(values: List<*>): FloatArray? {
+        if (values.isEmpty()) return null
+        val out = FloatArray(values.size)
+        for (i in values.indices) {
+            val n = (values[i] as? Number)?.toFloat() ?: return null
+            if (!n.isFinite()) return null
+            out[i] = n
+        }
+        return out
+    }
+
+    suspend fun requestEmbedding(config: AgentConfig, inputText: String): EmbeddingResult = withContext(Dispatchers.IO) {
+        val cleanText = inputText.trim().take(500)
+        if (cleanText.isEmpty()) return@withContext EmbeddingResult.TransientError("Empty input.")
+        val validationError = validateConfig(config)
+        if (validationError != null) return@withContext EmbeddingResult.Unsupported(validationError)
+        try {
+            when (config.providerFormat) {
+                ProviderFormat.OPENAI_COMPATIBLE -> requestOpenAiEmbedding(config, cleanText)
+                ProviderFormat.GEMINI_NATIVE -> requestGeminiEmbedding(config, cleanText)
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            EmbeddingResult.TransientError(e.message ?: "Embedding request failed.")
+        }
+    }
+
+    private suspend fun requestOpenAiEmbedding(config: AgentConfig, text: String): EmbeddingResult {
+        val url = buildOpenAiEmbeddingsUrl(config.baseUrl)
+        val model = if (config.baseUrl.contains("openrouter.ai", ignoreCase = true)) {
+            "openai/text-embedding-3-small"
+        } else {
+            "text-embedding-3-small"
+        }
+        val bodyJson = mapAdapter.toJson(mapOf("model" to model, "input" to text))
+        val reqBuilder = Request.Builder()
+            .url(url)
+            .header("Content-Type", "application/json")
+            .post(bodyJson.toRequestBody(jsonMediaType))
+        if (config.apiKey.isNotBlank()) {
+            reqBuilder.header("Authorization", "Bearer ${config.apiKey.trim()}")
+        }
+        val (code, raw) = executeCancellable(reqBuilder.build(), embeddingClient)
+        return when {
+            code in 200..299 -> {
+                val vec = extractOpenAiEmbedding(raw)
+                if (vec != null) EmbeddingResult.Success(vec)
+                else EmbeddingResult.Unsupported("Endpoint returned unsupported embedding format.")
+            }
+            code in UNSUPPORTED_EMBEDDING_CODES ->
+                EmbeddingResult.Unsupported(formatHttpError(code, raw))
+            else ->
+                EmbeddingResult.TransientError(formatHttpError(code, raw))
+        }
+    }
+
+    private suspend fun requestGeminiEmbedding(
+        config: AgentConfig,
+        text: String,
+        modelName: String = "gemini-embedding-001",
+        allowFallback: Boolean = true
+    ): EmbeddingResult {
+        val url = buildGeminiEmbeddingUrl(config.baseUrl, modelName)
+        val bodyJson = mapAdapter.toJson(
+            mapOf("content" to mapOf("parts" to listOf(mapOf("text" to text))))
+        )
+        val reqBuilder = Request.Builder()
+            .url(url)
+            .header("Content-Type", "application/json")
+            .post(bodyJson.toRequestBody(jsonMediaType))
+        if (config.apiKey.isNotBlank()) {
+            reqBuilder.header("x-goog-api-key", config.apiKey.trim())
+        }
+        val (code, raw) = executeCancellable(reqBuilder.build(), embeddingClient)
+        return when {
+            code in 200..299 -> {
+                val vec = extractGeminiEmbedding(raw)
+                if (vec != null) EmbeddingResult.Success(vec)
+                else EmbeddingResult.Unsupported("Gemini returned unsupported embedding format.")
+            }
+            (code == 404 || code == 400) && allowFallback &&
+                !raw.contains("api key", ignoreCase = true) &&
+                !raw.contains("api_key", ignoreCase = true) ->
+                requestGeminiEmbedding(config, text, modelName = "text-embedding-004", allowFallback = false)
+            code in UNSUPPORTED_EMBEDDING_CODES ->
+                EmbeddingResult.Unsupported(formatHttpError(code, raw))
+            else ->
+                EmbeddingResult.TransientError(formatHttpError(code, raw))
         }
     }
 
@@ -309,9 +455,12 @@ class ByokAiClient(
         AiResponse.Failure("Request failed", System.currentTimeMillis() - started)
     }
 
-    private suspend fun executeCancellable(request: Request): Pair<Int, String> {
+    private suspend fun executeCancellable(
+        request: Request,
+        targetClient: OkHttpClient = client
+    ): Pair<Int, String> {
         return suspendCancellableCoroutine { cont ->
-            val call = client.newCall(request)
+            val call = targetClient.newCall(request)
             cont.invokeOnCancellation {
                 try {
                     call.cancel()
@@ -693,6 +842,7 @@ class ByokAiClient(
         internal const val DEFAULT_ACTION_MAX_TOKENS = 4096
         internal const val COMPACT_RETRY_MAX_TOKENS = 1024
         private val TRANSIENT_HTTP_CODES = setOf(429, 502, 503, 504)
+        private val UNSUPPORTED_EMBEDDING_CODES = setOf(400, 404, 405, 422, 501)
         private val OPENAI_REASONING_MODEL_REGEX = Regex("""(?:^|[/_:-])(o1|o3|o4)(?:$|[/_:-])""")
         private val REASONING_MODEL_MARKERS = listOf(
             "gpt-5",

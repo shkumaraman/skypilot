@@ -96,11 +96,12 @@ class IndicConformerEngine {
     companion object {
         const val SAMPLE_RATE = 16_000
         private const val TAIL_PAD_MS = 160
-        private const val TARGET_PEAK = 0.78f
-        private const val MIN_NORMALIZE_PEAK = 0.03f
-        private const val MAX_NORMALIZE_PEAK = 0.75f
-        private const val MIN_NORMALIZE_RMS = 0.012f
-        private const val MAX_GAIN = 6.0f
+        private const val TARGET_PEAK = 0.80f
+        private const val MIN_NORMALIZE_PEAK = 0.012f
+        private const val MAX_NORMALIZE_PEAK = 0.78f
+        private const val MIN_NORMALIZE_RMS = 0.004f
+        private const val MAX_GAIN = 12.0f
+        private const val HPF_ALPHA = 0.97f
 
         private val PUNCT_ONLY_REGEX = Regex("^[\\s.,!?;:'\"।\\-–—…]+$")
 
@@ -112,13 +113,18 @@ class IndicConformerEngine {
 
             var peak = 0f
             var sqSum = 0.0
-            val centered = FloatArray(samples.size)
+            val filtered = FloatArray(samples.size)
+            var prevX = 0f
+            var prevY = 0f
             for (i in samples.indices) {
-                val v = samples[i] - mean
-                centered[i] = v
-                val a = kotlin.math.abs(v)
+                val x = samples[i] - mean
+                val y = HPF_ALPHA * (prevY + x - prevX)
+                prevX = x
+                prevY = y
+                filtered[i] = y
+                val a = kotlin.math.abs(y)
                 if (a > peak) peak = a
-                sqSum += (v * v).toDouble()
+                sqSum += (y * y).toDouble()
             }
             val rms = kotlin.math.sqrt(sqSum / samples.size).toFloat()
             val gain = if (peak in MIN_NORMALIZE_PEAK..MAX_NORMALIZE_PEAK && rms >= MIN_NORMALIZE_RMS) {
@@ -128,9 +134,9 @@ class IndicConformerEngine {
             }
 
             val padSamples = ((sampleRate.coerceAtLeast(8_000) * TAIL_PAD_MS) / 1000)
-            val out = FloatArray(centered.size + padSamples)
-            for (i in centered.indices) {
-                out[i] = (centered[i] * gain).coerceIn(-0.99f, 0.99f)
+            val out = FloatArray(filtered.size + padSamples)
+            for (i in filtered.indices) {
+                out[i] = (filtered[i] * gain).coerceIn(-0.99f, 0.99f)
             }
             return out
         }

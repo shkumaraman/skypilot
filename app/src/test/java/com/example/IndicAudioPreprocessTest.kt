@@ -21,9 +21,9 @@ class IndicAudioPreprocessTest {
         // Includes 160ms trailing silence (2560 samples at 16 kHz).
         assertEquals(sampleCount + 2560, out.size)
 
-        // Quiet signal should be boosted toward target peak (~0.78) after removing DC offset.
+        // Quiet signal should be boosted toward target peak (~0.80) after removing DC offset.
         val peak = out.take(sampleCount).maxOf { abs(it) }
-        assertTrue("Expected boosted peak near 0.78, got $peak", peak in 0.72f..0.82f)
+        assertTrue("Expected boosted peak near 0.80, got $peak", peak in 0.74f..0.85f)
 
         // Mean of active portion should be near 0 (DC offset removed).
         val mean = out.take(sampleCount).average()
@@ -44,18 +44,21 @@ class IndicAudioPreprocessTest {
     }
 
     @Test
-    fun capsGainAndPreventsClipping() {
+    fun boostsFarFieldSpeechAndCapsGainWithoutClipping() {
         val sampleCount = 800
+        val farField = FloatArray(sampleCount) { i -> if (i % 2 == 0) 0.018f else -0.018f }
+        val farOut = IndicConformerEngine.preprocessAudio(farField, IndicConformerEngine.SAMPLE_RATE)
+        val farPeak = farOut.take(sampleCount).maxOf { abs(it) }
+        // Far-field speech ~0.018 boosted up to ~0.22 (12x cap, well above unboosted level)
+        assertTrue("Expected far-field speech boost ~0.22, got $farPeak", farPeak in 0.18f..0.26f)
+
         val veryQuietWithSpike = FloatArray(sampleCount) { i ->
-            when {
-                i % 2 == 0 -> 0.04f
-                else -> -0.04f
-            }
+            if (i % 2 == 0) 0.04f else -0.04f
         }
         val out = IndicConformerEngine.preprocessAudio(veryQuietWithSpike, IndicConformerEngine.SAMPLE_RATE)
-        // Peak 0.04 boosted by maxGain=6 -> 0.24 (not blown up to 0.78).
+        // Peak 0.04 boosted by maxGain=12 -> ~0.48 (not blown up to 0.80).
         val peak = out.take(sampleCount).maxOf { abs(it) }
-        assertTrue("Expected capped gain peak ~0.24, got $peak", peak in 0.20f..0.28f)
+        assertTrue("Expected capped gain peak ~0.48, got $peak", peak in 0.42f..0.54f)
         assertTrue(out.all { it in -0.99f..0.99f })
     }
 }

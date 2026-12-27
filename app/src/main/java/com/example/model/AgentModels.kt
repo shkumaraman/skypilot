@@ -523,6 +523,10 @@ sealed class AgentAction {
         override val actionName: String = "take_screenshot"
     }
 
+    data class SeeScreen(override val reason: String = "") : AgentAction() {
+        override val actionName: String = "see_screen"
+    }
+
     data class LockScreen(override val reason: String = "") : AgentAction() {
         override val actionName: String = "lock_screen"
     }
@@ -635,6 +639,7 @@ sealed class AgentAction {
             is DismissNotification -> "dismiss_notification(${target.take(16)})"
             is OpenQuickSettings -> "quick_settings()"
             is TakeScreenshot -> "take_screenshot()"
+            is SeeScreen -> "see_screen()"
             is LockScreen -> "lock_screen()"
             is SetBrightness -> "set_brightness(${if (auto) "auto" else level?.toString() ?: delta})"
             is SetDnd -> "set_dnd($mode)"
@@ -760,6 +765,13 @@ enum class TaskPlanStatus {
 data class TaskPlanItem(
     val title: String,
     val status: TaskPlanStatus = TaskPlanStatus.PENDING
+)
+
+data class RecentTaskSummary(
+    val goal: String,
+    val outcomeSummary: String,
+    val targetPackage: String = "",
+    val timestampMs: Long = System.currentTimeMillis()
 )
 
 data class PermissionSnapshot(

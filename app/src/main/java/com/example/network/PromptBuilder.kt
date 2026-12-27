@@ -3,6 +3,7 @@ package com.example.network
 import com.example.model.ActionHistoryEntry
 import com.example.model.CanvasBounds
 import com.example.model.PerceptionMode
+import com.example.model.RecentTaskSummary
 import com.example.model.ScreenNode
 import com.example.model.TaskPlanItem
 import com.example.model.TaskPlanStatus
@@ -122,19 +123,20 @@ set_alarm{hour:0-23,minute,label} | set_timer{seconds,label} | toggle_torch{mode
 open_camera{mode:photo|video|selfie} | lock_screen | volume{direction:up|down|mute|unmute} | notifications | quick_settings
 set_brightness{level?:0-100,delta?:up|down,auto?:bool} | set_dnd{mode:on|off|priority|alarms|toggle}
 open_settings{section:wifi|bluetooth|display|sound|battery|apps|storage|accessibility|main}
-take_screenshot | wait{ms} | annotate{x,y,label,shape:circle|arrow|box}
+see_screen | take_screenshot | wait{ms} | annotate{x,y,label,shape:circle|arrow|box}
 remember{fact} | forget{query} | ask_user{question} | ask_confirm{reason} | done{summary}
 
 Rules:
 1. Prefer 1-step tools; finish with done.
 2. Ask only if not in Goal/User guidance.
-3. Sequences/tables: full items.
-4. Draw: draw_path (norm) or draw_text.
-5. Off-screen -> scroll_find/scroll; sliders -> drag b:[l,t,r,b].
-6. "this app/popup" -> close_current.
-7. Screen/Current local time -> answer in done.
-8. Follow User guidance, Recent actions, memory, URGENT BARGE-IN.
-Optional plan: "plan":[...], "plan_step":1..N.
+3. Lists/tables: full items.
+4. Draw: draw_path(norm)/draw_text.
+5. Forms: scroll all fields; sliders: drag b:[l,t,r,b].
+6. Unclear UI: see_screen. Skip blank/box taps.
+7. "this app/popup"->close_current.
+8. Screen/Current local time->done.
+9. Follow guidance, history, memory, BARGE-IN.
+Plan: "plan":[...],"plan_step":1..N.
 Ex: {"action":"tap","x":540,"y":960,"reason":"Tap send"}
         """.trimIndent()
     }
@@ -169,12 +171,14 @@ $actionsBlock
 
 Rules:
 1. Prefer 1-step tools; finish with done.
-2. Ask user only when required info isn't covered by Goal or User guidance.
-3. Sequences/counts/tables/alphabets: write full items, no shorthand.
-4. "this app/popup" (any language) -> close_current.
-5. Screen summary/date/time -> answer directly in done using Current local time.
-6. Strictly follow User guidance, Recent actions, Saved memory, URGENT BARGE-IN UPDATE.
-7. Multi-step tasks only: include optional "plan":["step1",...] (<=5 short items) and "plan_step":1..N.
+2. Ask only if missing from Goal/User guidance.
+3. Lists/tables: full items, no shorthand.
+4. Forms: scroll down for more fields before done.
+5. Unclear UI -> see_screen; avoid blank/container taps.
+6. "this app/popup" -> close_current.
+7. Screen/date/time -> answer in done.
+8. Follow guidance, history, memory, BARGE-IN.
+9. Multi-step: optional "plan":[<=5], "plan_step":1..N.
 Ex: {"action":"tap","x":540,"y":960,"reason":"Tap send"}
         """.trimIndent()
     }
@@ -202,7 +206,10 @@ Ex: {"action":"tap","x":540,"y":960,"reason":"Tap send"}
         enableUiDelta: Boolean = false,
         taskInstructions: List<String> = emptyList(),
         taskPlan: List<TaskPlanItem> = emptyList(),
-        keyboardTopPx: Int? = null
+        keyboardTopPx: Int? = null,
+        recentTasks: List<RecentTaskSummary> = emptyList(),
+        semanticFactScores: Map<String, Double> = emptyMap(),
+        semanticTaskScores: Map<String, Double> = emptyMap()
     ): String {
         val sb = StringBuilder()
         sb.appendLine("Goal: $goal")
@@ -271,6 +278,20 @@ Ex: {"action":"tap","x":540,"y":960,"reason":"Tap send"}
         if (!recoveryHint.isNullOrBlank()) {
             sb.appendLine("RECOVERY: $recoveryHint")
         }
+        if (recentTasks.isNotEmpty()) {
+            val relevantTasks = PromptRagEngine.selectRecentTasks(
+                goal = goal,
+                foregroundPackage = foregroundPackage,
+                recentTasks = recentTasks,
+                semanticScores = semanticTaskScores
+            )
+            if (relevantTasks.isNotEmpty()) {
+                sb.appendLine("Recent tasks:")
+                relevantTasks.forEach { task ->
+                    sb.appendLine("- \"${task.goal.take(70)}\" -> ${task.outcomeSummary.take(90)}")
+                }
+            }
+        }
         if (memoryProfile.hasAnyData()) {
             val instr = if (enableRagMemory) {
                 PromptRagEngine.selectCustomInstructions(goal, foregroundPackage, memoryProfile.customInstructions)
@@ -282,7 +303,12 @@ Ex: {"action":"tap","x":540,"y":960,"reason":"Tap send"}
             }
             if (memoryProfile.rememberedFacts.isNotEmpty()) {
                 val included = if (enableRagMemory) {
-                    PromptRagEngine.selectRelevantFacts(goal, foregroundPackage, memoryProfile.rememberedFacts)
+                    PromptRagEngine.selectRelevantFacts(
+                        goal = goal,
+                        foregroundPackage = foregroundPackage,
+                        facts = memoryProfile.rememberedFacts,
+                        semanticScores = semanticFactScores
+                    )
                 } else {
                     selectFactsWithinBudget(memoryProfile.rememberedFacts, MAX_MEMORY_CHARS)
                 }

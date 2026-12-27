@@ -51,11 +51,13 @@ class AgentLoopController(
     private val onRememberFact: (String) -> Boolean = { false },
     private val onForgetFact: (String) -> Int = { 0 },
     private val skillCache: AppSkillCache? = null,
-    private val webSearchClient: WebSearchClient = WebSearchClient()
+    private val webSearchClient: WebSearchClient = WebSearchClient(),
+    private val semanticMemoryIndex: com.example.network.SemanticMemoryIndex? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val idSeq = AtomicLong(1L)
     private val history = ArrayDeque<ActionHistoryEntry>()
+    private val recentTasks = ArrayDeque<com.example.model.RecentTaskSummary>()
 
     private var loopJob: Job? = null
     private var inFlightAiDeferred: Deferred<AiResponse>? = null
@@ -259,10 +261,12 @@ class AgentLoopController(
         val isUnlimited = maxSteps <= 0
         var loggedMissingFrame = false
         var previousFingerprint: String? = null
+        var previousFrameFingerprint: String? = null
         var previousPackage: String? = null
         var previousNodes: List<com.example.model.ScreenNode> = emptyList()
         var lastExecutedAction: AgentAction? = null
         var lastExecutedOutcome = ""
+        var lastStepExecutedAction = false
         var consecutiveRepeats = 0
         var consecutiveNoProgress = 0
         var recoveryHint: String? = null
@@ -272,6 +276,10 @@ class AgentLoopController(
         var startStep = 1
         var usedAskOrBargeIn = false
         var unattendedAskCount = 0
+        var semanticFactScores: Map<String, Double> = emptyMap()
+        var semanticTaskScores: Map<String, Double> = emptyMap()
+        var semanticTargetQuery = currentGoal
+        var semanticComputedForQuery: String? = null
         val executedActions = mutableListOf<AgentAction>()
         ScreenCaptureService.setAgentActive(true)
         try {
@@ -330,6 +338,7 @@ class AgentLoopController(
                     }
                     if (allCachedOk && pendingBargeIn == null) {
                         val doneSummary = cachedSkill.doneSummary.ifBlank { "Done" }
+                        recordRecentTask(currentGoal, doneSummary, initialPkg)
                         appendLog(cachedSkill.replayJsonSteps.size, "DONE", "$doneSummary (0 tokens)", StepStatus.OK, latencyMs = 0L)
                         overlayManager.clearAnnotations()
                         setPhase(AgentPhase.Completed(doneSummary), cachedSkill.replayJsonSteps.size, maxSteps)
@@ -346,6 +355,7 @@ class AgentLoopController(
                     resetRepeatTracker = false
                     lastExecutedAction = null
                     lastExecutedOutcome = ""
+                    lastStepExecutedAction = false
                     consecutiveRepeats = 0
                     consecutiveNoProgress = 0
                     recoveryHint = null
@@ -366,33 +376,9 @@ class AgentLoopController(
                 val keyboardBounds = service.getKeyboardBounds()
                 val canvasBounds = UiTreeExtractor.inferCanvasBounds(nodes, screenW, screenH)
                 val fingerprint = buildScreenFingerprint(fgPkg, nodes)
-                val screenChanged = previousFingerprint?.let { it != fingerprint }
+                val uiChanged = previousFingerprint?.let { it != fingerprint }
                 previousFingerprint = fingerprint
-
-                if (screenChanged == true) {
-                    consecutiveNoProgress = 0
-                } else if (screenChanged == false && lastExecutedAction != null && isScreenChangingAction(lastExecutedAction)) {
-                    consecutiveNoProgress += 1
-                    if (consecutiveNoProgress >= 6) {
-                        finishWithError(
-                            "Stopped: screen did not change for $consecutiveNoProgress steps in a row. Check the screen or guide me.",
-                            step,
-                            maxSteps
-                        )
-                        return
-                    }
-                    if (recoveryHint == null) {
-                        recoveryHint = if (consecutiveNoProgress >= 3) {
-                            "Screen unchanged for $consecutiveNoProgress steps after ${lastExecutedAction.actionName}. Try scrolling, Back, another control, ask_user, or done if finished."
-                        } else {
-                            "Screen did not change after ${lastExecutedAction.actionName}. Check the UI tree/image for other controls, search, tabs, scroll directions, or Back."
-                        }
-                    }
-                } else if (screenChanged == false && lastExecutedAction != null && recoveryHint == null) {
-                    if (lastExecutedAction is AgentAction.Tap || lastExecutedAction is AgentAction.TapText || lastExecutedAction is AgentAction.Scroll) {
-                        recoveryHint = "Screen did not change after ${lastExecutedAction.actionName}. Check the UI tree/image for other controls, search, tabs, scroll directions, or Back."
-                    }
-                }
+                var screenChanged = uiChanged
 
                 val hasRealCanvas = canvasBounds.detectedBy == "canvas_view" ||
                     PromptRagEngine.needsDrawing(currentGoal, fgPkg)
@@ -403,7 +389,7 @@ class AgentLoopController(
                     foregroundPackage = fgPkg,
                     nodes = nodes,
                     canvasBounds = effectiveCanvasBounds,
-                    screenChanged = screenChanged,
+                    screenChanged = uiChanged,
                     lastActionName = lastExecutedAction?.actionName,
                     requestedVisual = requestedVisualNextStep,
                     ownPackageName = service.packageName
@@ -429,6 +415,50 @@ class AgentLoopController(
                         service.captureOnDemandScreenshotBase64()
                     PromptBuilder.VisionCaptureSource.NONE -> null
                 }
+
+                val frameFingerprint = buildFrameFingerprint(frame)
+                val frameChanged = if (frameFingerprint != null && previousFrameFingerprint != null) {
+                    frameFingerprint != previousFrameFingerprint
+                } else {
+                    false
+                }
+                if (frameFingerprint != null) {
+                    previousFrameFingerprint = frameFingerprint
+                }
+                if (frameChanged) {
+                    screenChanged = true
+                }
+
+                if (screenChanged == true) {
+                    consecutiveNoProgress = 0
+                } else if (
+                    screenChanged == false &&
+                    lastStepExecutedAction &&
+                    lastExecutedAction != null &&
+                    isScreenChangingAction(lastExecutedAction)
+                ) {
+                    consecutiveNoProgress += 1
+                    if (consecutiveNoProgress >= 6) {
+                        finishWithError(
+                            "Stopped: screen did not change for $consecutiveNoProgress steps in a row. Check the screen or guide me.",
+                            step,
+                            maxSteps
+                        )
+                        return
+                    }
+                    if (recoveryHint == null) {
+                        recoveryHint = if (consecutiveNoProgress >= 3) {
+                            "Screen unchanged for $consecutiveNoProgress steps after ${lastExecutedAction.actionName}. Try see_screen, scrolling, Back, another control, ask_user, or done if finished."
+                        } else {
+                            "Screen did not change after ${lastExecutedAction.actionName}. Check the UI tree/image (or call see_screen) for other controls, search, tabs, scroll directions, or Back."
+                        }
+                    }
+                } else if (screenChanged == false && lastStepExecutedAction && lastExecutedAction != null && recoveryHint == null) {
+                    if (lastExecutedAction is AgentAction.Tap || lastExecutedAction is AgentAction.TapText || lastExecutedAction is AgentAction.Scroll) {
+                        recoveryHint = "Screen did not change after ${lastExecutedAction.actionName}. Check the UI tree/image (or call see_screen) for other controls, search, tabs, scroll directions, or Back."
+                    }
+                }
+                lastStepExecutedAction = false
 
                 val bargeInNote = pendingBargeIn
                 pendingBargeIn = null
@@ -464,6 +494,39 @@ class AgentLoopController(
                     recoveryHint = recoveryHint,
                     ownPackageName = service.packageName
                 )
+                val activeRecentTasks = if (unattendedRun) {
+                    emptyList()
+                } else {
+                    synchronized(recentTasks) { recentTasks.toList() }
+                }
+                if (!bargeInNote.isNullOrBlank()) {
+                    semanticTargetQuery = "$currentGoal | $bargeInNote".take(500)
+                } else if (!userAnswerNote.isNullOrBlank()) {
+                    semanticTargetQuery = "$currentGoal | $userAnswerNote".take(500)
+                }
+                if (semanticMemoryIndex != null && semanticComputedForQuery != semanticTargetQuery) {
+                    val fetchedFacts = if (liveConfig.memoryProfile.rememberedFacts.isNotEmpty()) {
+                        semanticMemoryIndex.retrieveFactScores(
+                            config = liveConfig,
+                            query = semanticTargetQuery,
+                            facts = liveConfig.memoryProfile.rememberedFacts
+                        )
+                    } else {
+                        emptyMap()
+                    }
+                    val fetchedTasks = if (activeRecentTasks.isNotEmpty()) {
+                        semanticMemoryIndex.retrieveRecentTaskScores(
+                            config = liveConfig,
+                            query = semanticTargetQuery,
+                            tasks = activeRecentTasks
+                        )
+                    } else {
+                        emptyMap()
+                    }
+                    semanticFactScores = fetchedFacts
+                    semanticTaskScores = fetchedTasks
+                    semanticComputedForQuery = semanticTargetQuery
+                }
                 val userPrompt = PromptBuilder.buildUserPrompt(
                     goal = currentGoal,
                     latestBargeIn = bargeInNote,
@@ -486,7 +549,10 @@ class AgentLoopController(
                     enableUiDelta = false,
                     taskInstructions = taskInstructions.toList(),
                     taskPlan = _taskPlan.value,
-                    keyboardTopPx = keyboardBounds?.top
+                    keyboardTopPx = keyboardBounds?.top,
+                    recentTasks = activeRecentTasks,
+                    semanticFactScores = semanticFactScores,
+                    semanticTaskScores = semanticTaskScores
                 )
                 previousPackage = fgPkg
                 previousNodes = nodes
@@ -562,6 +628,7 @@ class AgentLoopController(
                                 doneSummary = action.summary
                             )
                         }
+                        recordRecentTask(currentGoal, action.summary, fgPkg)
                         completeTaskPlan()
                         appendLog(step, "DONE", action.summary, StepStatus.OK, latency)
                         overlayManager.clearAnnotations()
@@ -667,12 +734,13 @@ class AgentLoopController(
                         }
                         lastExecutedAction = action
                         lastExecutedOutcome = outcome
+                        lastStepExecutedAction = true
                         val isError = outcome.startsWith("Failed")
                         val isBlockedOrCancelled = isBlockedOrCancelledOutcome(outcome)
                         if (!isError && !isBlockedOrCancelled) {
                             executedActions.add(action)
                         }
-                        if (action is AgentAction.TakeScreenshot) {
+                        if (action is AgentAction.SeeScreen || action is AgentAction.TakeScreenshot) {
                             requestedVisualNextStep = true
                             ScreenCaptureService.requestFreshFrame()
                         }
@@ -724,7 +792,11 @@ class AgentLoopController(
             is AgentAction.SearchWeb,
             is AgentAction.ReadUrl,
             is AgentAction.Wait,
+            is AgentAction.SeeScreen,
             is AgentAction.TakeScreenshot,
+            is AgentAction.DrawPath,
+            is AgentAction.DrawText,
+            is AgentAction.ReplyNotification,
             is AgentAction.RememberFact,
             is AgentAction.ForgetFact,
             is AgentAction.SetClipboard,
@@ -747,8 +819,32 @@ class AgentLoopController(
     }
 
     private fun buildScreenFingerprint(pkg: String, nodes: List<com.example.model.ScreenNode>): String {
-        val summary = nodes.take(14).joinToString("|") { "${it.text}:${it.contentDescription}:${it.x},${it.y}" }
-        return "$pkg#${nodes.size}#$summary"
+        var h1 = 1125899906842597L
+        var h2 = -3750763034362895579L
+        for (node in nodes) {
+            h1 = h1 * 31L + node.text.hashCode()
+            h1 = h1 * 31L + node.contentDescription.hashCode()
+            h1 = h1 * 31L + node.hint.hashCode()
+            h1 = h1 * 31L + node.x * 397 + node.y
+            h2 = h2 * 1099511628211L xor ((if (node.selected) 1L else 0L) or
+                (if (node.enabled) 2L else 0L) or
+                (when (node.checked) { true -> 4L; false -> 8L; null -> 0L }))
+            h2 = h2 * 1099511628211L xor node.text.length.toLong()
+        }
+        return "$pkg#${nodes.size}#${h1.toULong().toString(16)}#${h2.toULong().toString(16)}"
+    }
+
+    private fun buildFrameFingerprint(frameBase64: String?): String? {
+        if (frameBase64.isNullOrEmpty()) return null
+        val len = frameBase64.length
+        val step = (len / 48).coerceAtLeast(1)
+        var hash = len.toLong() * 1315423911L
+        var idx = 0
+        while (idx < len) {
+            hash = hash * 31L + frameBase64[idx].code
+            idx += step
+        }
+        return "${len}_${hash.toULong().toString(16)}"
     }
 
     private fun isEquivalentAction(a: AgentAction, b: AgentAction): Boolean {
@@ -808,6 +904,7 @@ class AgentLoopController(
             is AgentAction.LockScreen,
             is AgentAction.SetBrightness,
             is AgentAction.SetDnd,
+            is AgentAction.SeeScreen -> 60L
             is AgentAction.TakeScreenshot,
             is AgentAction.Annotate,
             is AgentAction.RememberFact,
@@ -921,7 +1018,7 @@ class AgentLoopController(
         val guardOrb = usesScreenTouchGesture(action)
         if (guardOrb) {
             overlayManager.setGesturePassThrough(true)
-            delay(20L)
+            delay(40L)
         }
         return try {
             executeActionInternal(service, action, canvasBounds)
@@ -1120,6 +1217,7 @@ class AgentLoopController(
             is AgentAction.ScrollFind -> service.scrollFind(action.query, action.direction, action.maxScrolls)
             is AgentAction.OpenNotifications -> if (service.openNotifications()) "opened notifications" else "Failed notifications"
             is AgentAction.OpenQuickSettings -> if (service.openQuickSettings()) "opened quick settings" else "Failed quick settings"
+            is AgentAction.SeeScreen -> "captured screen image for next step"
             is AgentAction.TakeScreenshot -> if (service.takeScreenshotAction()) "screenshot taken" else "Failed screenshot"
             is AgentAction.PressEnter -> if (service.pressEnter()) "entered" else "Failed enter"
             is AgentAction.SetClipboard -> if (service.setClipboard(action.text)) "copied" else "Failed clipboard"
@@ -1295,7 +1393,34 @@ class AgentLoopController(
         setPhase(AgentPhase.Error(message), step, maxSteps)
     }
 
+    fun clearRecentTasks() {
+        synchronized(recentTasks) {
+            recentTasks.clear()
+        }
+    }
+
+    private fun recordRecentTask(goal: String, summary: String, targetPackage: String) {
+        if (unattendedRun) return
+        val cleanGoal = goal.trim().take(80)
+        val cleanSummary = summary.trim().take(110)
+        if (cleanGoal.isEmpty() || cleanSummary.isEmpty()) return
+        synchronized(recentTasks) {
+            recentTasks.addLast(
+                com.example.model.RecentTaskSummary(
+                    goal = cleanGoal,
+                    outcomeSummary = cleanSummary,
+                    targetPackage = targetPackage.trim(),
+                    timestampMs = System.currentTimeMillis()
+                )
+            )
+            while (recentTasks.size > MAX_RECENT_TASKS) {
+                recentTasks.removeFirst()
+            }
+        }
+    }
+
     companion object {
         private const val MAX_HISTORY = 12
+        private const val MAX_RECENT_TASKS = 5
     }
 }

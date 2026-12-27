@@ -481,6 +481,7 @@ object ActionJsonParser {
             }
             "quick_settings" -> ParseResult.Success(AgentAction.OpenQuickSettings(reason))
             "take_screenshot" -> ParseResult.Success(AgentAction.TakeScreenshot(reason))
+            "see_screen", "inspect_screen", "look_screen" -> ParseResult.Success(AgentAction.SeeScreen(reason))
             "lock_screen", "lock_phone", "lock" -> ParseResult.Success(AgentAction.LockScreen(reason))
             "set_brightness", "brightness" -> {
                 val rawMode = (map["mode"] ?: map["delta"] ?: map["direction"])?.toString()?.trim()?.lowercase().orEmpty()

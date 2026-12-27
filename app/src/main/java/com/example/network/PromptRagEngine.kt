@@ -1,10 +1,12 @@
 package com.example.network
 
 import com.example.model.CanvasBounds
+import com.example.model.RecentTaskSummary
 import com.example.model.ScreenNode
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import java.util.Locale
+import kotlin.math.ln
 
 data class UiPromptPayload(
     val isDelta: Boolean,
@@ -17,7 +19,28 @@ object PromptRagEngine {
 
     private const val MAX_ENCODED_NODES = 55
     private val SLIDER_CLASSES = setOf("SeekBar", "Slider")
+    private val SCROLL_CONTAINER_CLASSES = setOf(
+        "WebView", "ScrollView", "HorizontalScrollView", "NestedScrollView",
+        "RecyclerView", "ListView", "ViewPager", "ViewPager2"
+    )
     private val WORD_SPLIT_REGEX = Regex("[\\s,.;:!?()\\[\\]{}\"'/\\\\|+=*#@~`]+")
+    private val STOPWORDS = setOf(
+        "the", "is", "are", "am", "was", "were", "to", "in", "on", "at", "of", "for", "from",
+        "and", "or", "with", "by", "as", "an", "a", "be", "my", "me", "you", "your", "please",
+        "pls", "can", "could", "will", "would", "just", "now", "here", "there", "very",
+        "kar", "karo", "kardo", "karna", "kiya", "do", "de", "dedo", "dena", "hai", "hain",
+        "ho", "hoga", "ko", "se", "ka", "ki", "ke", "ne", "par", "pe", "ek", "aur", "bhi",
+        "ab", "ye", "yah", "yeh", "wo", "woh", "mera", "meri", "mere", "tum", "aap", "mujhe"
+    )
+    private val FOLLOW_UP_MARKERS = setOf(
+        "it", "its", "that", "this", "same", "again", "continue", "next", "more", "undo",
+        "previous", "last", "earlier", "before", "then", "also", "edit", "change", "fix",
+        "dubara", "dobara", "wahi", "vahi", "usse", "use", "usko", "uska", "uski", "uske",
+        "unhe", "inko", "pichla", "pichli", "pichle", "phir", "fir", "reply", "bhej", "bhejo",
+        "वही", "उसे", "उसको", "उसका", "उसकी", "दोबारा", "फिर", "पिछला", "पिछली", "पिछले", "भी"
+    )
+    const val DEFAULT_RECENT_TASK_TTL_MS = 45 * 60 * 1000L
+    const val MIN_SEMANTIC_SIMILARITY = 0.42
 
     private val USEFUL_CLASSES = setOf(
         "EditText", "AutoCompleteTextView", "Button", "ImageButton", "ImageView",
@@ -77,7 +100,7 @@ object PromptRagEngine {
         val wideFallback = recoveryHint != null || tokens.isEmpty()
 
         val lines = mutableListOf<String>()
-        lines += "tap{x,y} | tap_text{query} | back | home | close_current{mode:auto|popup|app|all} | wait{ms} | ask_user{question} | ask_confirm{reason} | done{summary}"
+        lines += "tap{x,y} | tap_text{query} | see_screen | back | home | close_current{mode:auto|popup|app|all} | wait{ms} | ask_user{question} | ask_confirm{reason} | done{summary}"
 
         val needsGestureOrScroll = wideFallback ||
             nodes.any { it.scrollable } ||
@@ -85,10 +108,14 @@ object PromptRagEngine {
             tokens.any {
                 it in setOf(
                     "scroll", "swipe", "drag", "zoom", "pinch", "find", "list",
-                    "slider", "seek", "map", "gallery", "long", "double", "feed"
+                    "slider", "seek", "map", "gallery", "long", "double", "feed",
+                    "form", "fill", "website", "webpage", "page", "submit",
+                    "signup", "register", "login", "survey", "field"
                 )
             } ||
-            lowerGoal.contains("dhoond") || lowerGoal.contains("dhund") || lowerGoal.contains("niche") || lowerGoal.contains("upar")
+            lowerGoal.contains("dhoond") || lowerGoal.contains("dhund") ||
+            lowerGoal.contains("niche") || lowerGoal.contains("upar") ||
+            lowerGoal.contains("bhar")
         if (needsGestureOrScroll) {
             lines += "double_tap{x,y} | long_press{x,y} | swipe{x1,y1,x2,y2} | drag{x1,y1,x2,y2,hold_ms?} | pinch_zoom{x,y,direction:in|out,span} | scroll{direction:up|down|left|right} | scroll_find{query,direction,max_scrolls}"
         }
@@ -169,38 +196,113 @@ object PromptRagEngine {
         return lines.joinToString("\n")
     }
 
+    private fun tokenizeCore(text: String): List<String> {
+        return text.lowercase(Locale.ROOT)
+            .split(WORD_SPLIT_REGEX)
+            .filter { it.length >= 2 && it !in STOPWORDS }
+    }
+
+    private fun buildBigrams(tokens: List<String>): Set<String> {
+        if (tokens.size < 2) return emptySet()
+        val out = HashSet<String>(tokens.size)
+        for (i in 0 until tokens.lastIndex) {
+            out.add("${tokens[i]} ${tokens[i + 1]}")
+        }
+        return out
+    }
+
+    private fun buildIdfMap(documents: List<String>): Map<String, Double> {
+        if (documents.isEmpty()) return emptyMap()
+        val docFreq = HashMap<String, Int>()
+        for (doc in documents) {
+            val seen = tokenizeExpanded(doc)
+            for (tok in seen) {
+                if (tok !in STOPWORDS) {
+                    docFreq[tok] = (docFreq[tok] ?: 0) + 1
+                }
+            }
+        }
+        val n = documents.size.toDouble()
+        return docFreq.mapValues { (_, df) ->
+            ln(1.0 + n / (1.0 + df.toDouble())) + 0.5
+        }
+    }
+
+    private fun tokensPrefixMatch(a: String, b: String): Boolean {
+        if (a.length < 4 || b.length < 4) return false
+        val prefixLen = minOf(a.length, b.length).coerceAtMost(5)
+        if (prefixLen < 4) return false
+        val shorter = if (a.length <= b.length) a else b
+        val longer = if (a.length <= b.length) b else a
+        return longer.startsWith(shorter.take(prefixLen)) &&
+            kotlin.math.abs(a.length - b.length) <= 4
+    }
+
+    private fun scoreTextRelevance(
+        queryTokens: Set<String>,
+        queryBigrams: Set<String>,
+        targetText: String,
+        idfMap: Map<String, Double>
+    ): Double {
+        if (queryTokens.isEmpty() || targetText.isBlank()) return 0.0
+        val lower = targetText.lowercase(Locale.ROOT)
+        val rawDocTokens = tokenizeCore(targetText)
+        val docTokens = tokenizeExpanded(targetText).filterNot { it in STOPWORDS }.toSet()
+        val docBigrams = buildBigrams(rawDocTokens)
+        var score = 0.0
+        for (qt in queryTokens) {
+            if (qt.length < 2 || qt in STOPWORDS) continue
+            val weight = idfMap[qt] ?: 1.2
+            when {
+                qt in docTokens -> score += 12.0 * weight
+                docTokens.any { tokensPrefixMatch(qt, it) } -> score += 6.5 * weight
+                qt.length >= 4 && lower.contains(qt) -> score += 4.5 * weight
+            }
+        }
+        if (queryBigrams.isNotEmpty() && docBigrams.isNotEmpty()) {
+            val sharedPhrases = queryBigrams.count { it in docBigrams }
+            if (sharedPhrases > 0) {
+                score += sharedPhrases * 10.0
+            }
+        }
+        return score
+    }
+
+    private fun semanticBoost(cosine: Double?): Double {
+        if (cosine == null || cosine < MIN_SEMANTIC_SIMILARITY) return 0.0
+        return ((cosine - 0.35) / 0.65).coerceIn(0.0, 1.0) * 32.0
+    }
+
     fun selectRelevantFacts(
         goal: String,
         foregroundPackage: String,
         facts: List<String>,
         topK: Int = 4,
-        maxChars: Int = 700
+        maxChars: Int = 700,
+        semanticScores: Map<String, Double> = emptyMap()
     ): List<String> {
         if (facts.isEmpty()) return emptyList()
         val lowerGoal = goal.lowercase(Locale.ROOT)
-        val queryTokens = tokenizeExpanded("$goal $foregroundPackage")
-        val explicitMemoryIntent = queryTokens.any {
+        val rawQuery = "$goal $foregroundPackage"
+        val queryTokens = tokenizeExpanded(rawQuery).filterNot { it in STOPWORDS }.toSet()
+        val queryBigrams = buildBigrams(tokenizeCore(rawQuery))
+        val explicitMemoryIntent = tokenizeExpanded(rawQuery).any {
             it in setOf("remember", "memory", "forget", "profile", "fact", "preference", "saved")
         } || lowerGoal.contains("mera ") || lowerGoal.contains("meri ") ||
             lowerGoal.contains("mere ") || lowerGoal.contains("my ") ||
             lowerGoal.contains("naam") || lowerGoal.contains("address") ||
             lowerGoal.contains("email") || lowerGoal.contains("number")
 
+        val idfMap = buildIdfMap(facts)
         val scored = facts.mapIndexed { idx, fact ->
-            val factLower = fact.lowercase(Locale.ROOT)
-            val factTokens = tokenizeExpanded(fact)
-            var score = 0
-            for (qt in queryTokens) {
-                if (qt.length >= 2 && (qt in factTokens || factLower.contains(qt))) {
-                    score += 10
-                }
-            }
-            // Mild recency tie-breaker
-            if (score > 0 || explicitMemoryIntent) {
-                score += (idx + 1)
+            var score = scoreTextRelevance(queryTokens, queryBigrams, fact, idfMap) +
+                semanticBoost(semanticScores[fact])
+            if (score > 0.0 || explicitMemoryIntent) {
+                // Mild recency tie-breaker
+                score += (idx + 1) * 0.5
             }
             idx to score
-        }.filter { it.second > 0 }
+        }.filter { it.second > 0.0 }
             .sortedByDescending { it.second }
 
         if (scored.isEmpty()) return emptyList()
@@ -227,17 +329,23 @@ object PromptRagEngine {
         val trimmed = customInstructions.trim()
         if (trimmed.isEmpty()) return ""
         if (trimmed.length <= 280) return trimmed
-        val queryTokens = tokenizeExpanded("$goal $foregroundPackage")
-        val relevantLines = trimmed.lineSequence()
+        val lines = trimmed.lineSequence()
             .map { it.trim() }
             .filter { it.isNotEmpty() }
-            .filter { line ->
-                val lower = line.lowercase(Locale.ROOT)
-                queryTokens.any { lower.contains(it) }
-            }
             .toList()
-        return if (relevantLines.isNotEmpty()) {
-            relevantLines.joinToString("\n").take(450)
+        val rawQuery = "$goal $foregroundPackage"
+        val queryTokens = tokenizeExpanded(rawQuery).filterNot { it in STOPWORDS }.toSet()
+        val queryBigrams = buildBigrams(tokenizeCore(rawQuery))
+        val idfMap = buildIdfMap(lines)
+        val rankedLines = lines.mapIndexed { idx, line ->
+            idx to scoreTextRelevance(queryTokens, queryBigrams, line, idfMap)
+        }.filter { it.second > 0.0 }
+            .sortedByDescending { it.second }
+            .take(5)
+            .sortedBy { it.first }
+            .map { lines[it.first] }
+        return if (rankedLines.isNotEmpty()) {
+            rankedLines.joinToString("\n").take(450)
         } else {
             trimmed.take(280)
         }
@@ -266,7 +374,10 @@ object PromptRagEngine {
         if (deduped.isEmpty()) return emptyList()
 
         val lastIndex = deduped.lastIndex
-        val queryTokens = tokenizeExpanded("$goal $foregroundPackage")
+        val rawQuery = "$goal $foregroundPackage"
+        val queryTokens = tokenizeExpanded(rawQuery).filterNot { it in STOPWORDS }.toSet()
+        val queryBigrams = buildBigrams(tokenizeCore(rawQuery))
+        val idfMap = buildIdfMap(deduped)
         val chosen = mutableListOf<Int>()
         var usedChars = 0
 
@@ -275,13 +386,7 @@ object PromptRagEngine {
         usedChars += deduped[lastIndex].length + 2
 
         val candidateIndices = (0 until lastIndex).sortedByDescending { idx ->
-            val lower = deduped[idx].lowercase(Locale.ROOT)
-            val tokens = tokenizeExpanded(lower)
-            val matchScore = queryTokens.count { qt ->
-                qt.length >= 2 && (qt in tokens || lower.contains(qt))
-            } * 10
-            // Tie-break by recency.
-            matchScore + idx
+            scoreTextRelevance(queryTokens, queryBigrams, deduped[idx], idfMap) + idx * 0.6
         }
 
         for (idx in candidateIndices) {
@@ -292,6 +397,77 @@ object PromptRagEngine {
             usedChars += cost
         }
         return chosen.sorted().map { deduped[it] }
+    }
+
+    fun isFollowUpGoal(goal: String): Boolean {
+        val rawTokens = goal.lowercase(Locale.ROOT)
+            .split(WORD_SPLIT_REGEX)
+            .filter { it.length >= 2 }
+        return rawTokens.any { it in FOLLOW_UP_MARKERS }
+    }
+
+    fun selectRecentTasks(
+        goal: String,
+        foregroundPackage: String,
+        recentTasks: List<RecentTaskSummary>,
+        maxItems: Int = 2,
+        maxChars: Int = 240,
+        nowMs: Long = System.currentTimeMillis(),
+        ttlMs: Long = DEFAULT_RECENT_TASK_TTL_MS,
+        semanticScores: Map<String, Double> = emptyMap()
+    ): List<RecentTaskSummary> {
+        if (recentTasks.isEmpty()) return emptyList()
+        val fresh = recentTasks.filter { task ->
+            val age = nowMs - task.timestampMs
+            age in 0L..ttlMs && task.goal.isNotBlank() && task.outcomeSummary.isNotBlank()
+        }
+        if (fresh.isEmpty()) return emptyList()
+
+        val followUp = isFollowUpGoal(goal)
+        val rawQuery = goal
+        val queryTokens = tokenizeExpanded(rawQuery).filterNot { it in STOPWORDS }.toSet()
+        val queryBigrams = buildBigrams(tokenizeCore(rawQuery))
+        val docs = fresh.map { "${it.goal} ${it.outcomeSummary}" }
+        val semanticDocs = fresh.map { "${it.goal} — ${it.outcomeSummary}" }
+        val idfMap = buildIdfMap(docs)
+        val isNonLauncherFg = foregroundPackage.isNotBlank() &&
+            !foregroundPackage.contains("launcher", ignoreCase = true)
+
+        val scored = fresh.mapIndexed { idx, task ->
+            val semSim = semanticScores[semanticDocs[idx]] ?: semanticScores[docs[idx]]
+            var score = scoreTextRelevance(queryTokens, queryBigrams, docs[idx], idfMap) +
+                semanticBoost(semSim)
+            val sameApp = isNonLauncherFg && task.targetPackage.isNotBlank() &&
+                task.targetPackage == foregroundPackage
+            val isLatest = idx == fresh.lastIndex
+            if (followUp && isLatest) {
+                score += 100.0
+            } else if (followUp) {
+                score += (idx + 1) * 2.0
+            }
+            if (sameApp && score > 0.0) {
+                score += 5.0
+            }
+            val qualifies = (followUp && isLatest) ||
+                score >= 10.0 ||
+                (sameApp && score >= 6.0)
+            Triple(idx, score, qualifies)
+        }.filter { it.third }
+            .sortedByDescending { it.second }
+
+        if (scored.isEmpty()) return emptyList()
+
+        val chosenIndices = mutableListOf<Int>()
+        var usedChars = 0
+        for ((idx, _, _) in scored) {
+            if (chosenIndices.size >= maxItems) break
+            val task = fresh[idx]
+            val lineLen = task.goal.take(70).length + task.outcomeSummary.take(90).length + 10
+            if (usedChars + lineLen > maxChars && chosenIndices.isNotEmpty()) continue
+            chosenIndices.add(idx)
+            usedChars += lineLen
+        }
+        return chosenIndices.sorted().map { fresh[it] }
     }
 
     fun buildUiPromptPayload(
@@ -391,7 +567,9 @@ object PromptRagEngine {
                 }
                 if (node.resourceId.isNotEmpty()) put("r", node.resourceId.substringAfterLast('/').take(32))
                 if (shortCls in USEFUL_CLASSES) put("c", shortCls)
-                if (node.clickable) put("click", true)
+                val isUnlabeledScrollContainer = shortCls in SCROLL_CONTAINER_CLASSES &&
+                    cleanText.isEmpty() && cleanDesc.isEmpty() && cleanHint.isEmpty() && !node.editable
+                if (node.clickable && !isUnlabeledScrollContainer) put("click", true)
                 if (node.editable) put("edit", true)
                 if (node.scrollable) put("scroll", true)
                 if (node.selected) put("sel", true)
@@ -401,6 +579,7 @@ object PromptRagEngine {
                 put("y", node.y)
                 val needsBounds = node.hint == "canvas_surface" ||
                     shortCls in SLIDER_CLASSES ||
+                    isUnlabeledScrollContainer ||
                     (includeBoundsOnGeneralNodes && (node.clickable || node.editable || node.scrollable))
                 if (needsBounds && node.right > node.left && node.bottom > node.top) {
                     put("b", listOf(node.left, node.top, node.right, node.bottom))

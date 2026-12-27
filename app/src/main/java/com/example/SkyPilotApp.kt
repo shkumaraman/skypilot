@@ -61,6 +61,8 @@ class SkyPilotApp : Application() {
     lateinit var scheduleRepository: com.example.schedules.ScheduleRepository
         private set
 
+    private lateinit var semanticMemoryIndex: com.example.network.SemanticMemoryIndex
+
     private val _configState = MutableStateFlow(AgentConfig())
     val configState: StateFlow<AgentConfig> = _configState.asStateFlow()
 
@@ -130,6 +132,7 @@ class SkyPilotApp : Application() {
             }
         )
         overlayManager.updateTheme(_configState.value.themeMode, _configState.value.dynamicColorEnabled)
+        semanticMemoryIndex = com.example.network.SemanticMemoryIndex(this, aiClient)
         agentController = AgentLoopController(
             aiClient = aiClient,
             overlayManager = overlayManager,
@@ -137,7 +140,8 @@ class SkyPilotApp : Application() {
             onRememberFact = { fact -> addRememberedFact(fact) },
             onForgetFact = { query -> forgetRememberedFacts(query) },
             skillCache = com.example.agent.AppSkillCache(this),
-            webSearchClient = webSearchClient
+            webSearchClient = webSearchClient,
+            semanticMemoryIndex = semanticMemoryIndex
         )
 
         appScope.launch {
@@ -327,6 +331,7 @@ class SkyPilotApp : Application() {
 
     fun clearRememberedFacts() {
         val current = _configState.value
+        semanticMemoryIndex.clear()
         if (current.memoryProfile.rememberedFacts.isEmpty()) return
         updateStoredConfig(
             current.copy(

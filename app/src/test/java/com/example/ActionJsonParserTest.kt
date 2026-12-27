@@ -8,6 +8,7 @@ import com.example.network.ActionJsonParser
 import com.example.network.ByokAiClient
 import com.example.network.ParseResult
 import com.example.network.PromptBuilder
+import com.example.network.PromptRagEngine
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -237,20 +238,20 @@ class ActionJsonParserTest {
         assertEquals("ok", com.example.voice.IndicConformerEngine.sanitizeTranscript("▁ok  "))
         assertEquals("टॉर्च चालू करो", com.example.voice.IndicConformerEngine.sanitizeTranscript("टॉर्च▁चालू▁करो"))
 
-        // Adaptive RMS VAD threshold and noise floor clamping
-        val quietThreshold = com.example.voice.SpeechInputController.computeVadThreshold(0.005f)
+        // Adaptive RMS VAD threshold and noise floor clamping (far-field tuned)
+        val quietThreshold = com.example.voice.SpeechInputController.computeVadThreshold(0.0025f)
         val noisyThreshold = com.example.voice.SpeechInputController.computeVadThreshold(0.03f)
         val maxThreshold = com.example.voice.SpeechInputController.computeVadThreshold(0.2f)
-        assertEquals(0.020f, quietThreshold, 0.0001f)
+        assertEquals(0.009f, quietThreshold, 0.0001f)
         assertTrue(noisyThreshold > quietThreshold)
-        assertEquals(0.13f, maxThreshold, 0.0001f)
+        assertEquals(0.11f, maxThreshold, 0.0001f)
 
-        val roseFloor = com.example.voice.SpeechInputController.updateNoiseFloor(0.012f, 0.04f)
-        assertTrue(roseFloor > 0.012f)
-        val clampedHigh = com.example.voice.SpeechInputController.updateNoiseFloor(0.06f, 0.5f)
-        val clampedLow = com.example.voice.SpeechInputController.updateNoiseFloor(0.005f, 0.0f)
-        assertEquals(0.06f, clampedHigh, 0.0001f)
-        assertEquals(0.005f, clampedLow, 0.0001f)
+        val roseFloor = com.example.voice.SpeechInputController.updateNoiseFloor(0.006f, 0.04f)
+        assertTrue(roseFloor > 0.006f)
+        val clampedHigh = com.example.voice.SpeechInputController.updateNoiseFloor(0.055f, 0.5f)
+        val clampedLow = com.example.voice.SpeechInputController.updateNoiseFloor(0.0025f, 0.0f)
+        assertEquals(0.055f, clampedHigh, 0.0001f)
+        assertEquals(0.0025f, clampedLow, 0.0001f)
 
         // AudioRecord only yields during active phone/VoIP calls
         assertTrue(!com.example.voice.SpeechInputController.shouldYieldMicForCall(isInCallMode = false))
@@ -1762,6 +1763,250 @@ class ActionJsonParserTest {
         assertTrue(prompt.contains("2. [active] Fill form"))
         assertTrue(prompt.contains("3. [pending] Review details"))
     }
+
+    @Test
+    fun recentTaskMemoryRagAndHybridScoring() {
+        val now = 10_000_000L
+        val tasks = listOf(
+            com.example.model.RecentTaskSummary(
+                goal = "Find Rahul phone number",
+                outcomeSummary = "Found Rahul number 9876500000",
+                targetPackage = "com.google.android.contacts",
+                timestampMs = now - 60_000L
+            ),
+            com.example.model.RecentTaskSummary(
+                goal = "Check Delhi weather today",
+                outcomeSummary = "Delhi is 29C sunny",
+                targetPackage = "com.android.chrome",
+                timestampMs = now - 30_000L
+            ),
+            com.example.model.RecentTaskSummary(
+                goal = "Old expired note",
+                outcomeSummary = "Old summary",
+                targetPackage = "com.google.android.keep",
+                timestampMs = now - PromptRagEngine.DEFAULT_RECENT_TASK_TTL_MS - 10_000L
+            )
+        )
+
+        // Unrelated command gets 0 recent tasks (0 extra tokens)
+        val unrelated = PromptRagEngine.selectRecentTasks(
+            goal = "Open calculator",
+            foregroundPackage = "com.google.android.launcher",
+            recentTasks = tasks,
+            nowMs = now
+        )
+        assertTrue(unrelated.isEmpty())
+
+        // Follow-up phrase pulls the latest fresh task
+        val followUp = PromptRagEngine.selectRecentTasks(
+            goal = "Wahi dubara batao",
+            foregroundPackage = "com.google.android.launcher",
+            recentTasks = tasks,
+            nowMs = now
+        )
+        assertEquals(1, followUp.size)
+        assertEquals("Check Delhi weather today", followUp.first().goal)
+
+        // Topic match pulls the older relevant task and ignores expired ones
+        val matched = PromptRagEngine.selectRecentTasks(
+            goal = "Message Rahul hello",
+            foregroundPackage = "com.whatsapp",
+            recentTasks = tasks,
+            nowMs = now
+        )
+        assertTrue(matched.any { it.goal.contains("Rahul") })
+        assertTrue(matched.none { it.goal.contains("expired") })
+
+        // PromptBuilder omits "Recent tasks:" on unrelated commands and includes it on follow-ups
+        val zeroTokenPrompt = PromptBuilder.buildUserPrompt(
+            goal = "Open calculator",
+            latestBargeIn = null,
+            stepNumber = 1,
+            maxSteps = 20,
+            foregroundPackage = "com.google.android.launcher",
+            history = emptyList(),
+            nodes = emptyList(),
+            hasImageFrame = false,
+            recentTasks = tasks.map { it.copy(timestampMs = System.currentTimeMillis() - 10_000L) }
+        )
+        assertTrue(!zeroTokenPrompt.contains("Recent tasks:"))
+
+        val followUpPrompt = PromptBuilder.buildUserPrompt(
+            goal = "Send that again",
+            latestBargeIn = null,
+            stepNumber = 1,
+            maxSteps = 20,
+            foregroundPackage = "com.whatsapp",
+            history = emptyList(),
+            nodes = emptyList(),
+            hasImageFrame = false,
+            recentTasks = tasks.map { it.copy(timestampMs = System.currentTimeMillis() - 10_000L) }
+        )
+        assertTrue(followUpPrompt.contains("Recent tasks:"))
+
+        // Hybrid IDF + stopword scoring prefers rare topic match over common Hindi/English fillers
+        val facts = listOf(
+            "Ye mere ghar ka normal note hai jo roz ka hai",
+            "Office wifi password is blue_sky_42"
+        )
+        val factHits = PromptRagEngine.selectRelevantFacts(
+            goal = "Office wifi password kya hai",
+            foregroundPackage = "com.android.settings",
+            facts = facts
+        )
+        assertEquals(listOf("Office wifi password is blue_sky_42"), factHits)
+    }
+
+    @Test
+    fun semanticRagEmbeddingHelpersAndFusion() {
+        val client = ByokAiClient()
+
+        // 1. Embedding URL builders
+        assertEquals(
+            "https://api.openai.com/v1/embeddings",
+            client.buildOpenAiEmbeddingsUrl("https://api.openai.com/v1/")
+        )
+        assertEquals(
+            "https://openrouter.ai/api/v1/embeddings",
+            client.buildOpenAiEmbeddingsUrl("https://openrouter.ai/api/v1/chat/completions")
+        )
+        assertEquals(
+            "https://example.com/v1/embeddings",
+            client.buildOpenAiEmbeddingsUrl("https://example.com/v1/embeddings")
+        )
+        assertEquals(
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent",
+            client.buildGeminiEmbeddingUrl(
+                "https://generativelanguage.googleapis.com/v1beta",
+                "models/gemini-embedding-001"
+            )
+        )
+        assertEquals(
+            "https://generativelanguage.googleapis.com/v1beta/models/text-embedding-004:embedContent",
+            client.buildGeminiEmbeddingUrl(
+                "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+                "text-embedding-004"
+            )
+        )
+
+        // 2. Embedding JSON extractors
+        val openAiVec = client.extractOpenAiEmbedding("""{"data":[{"embedding":[0.25,0.5,-0.75]}]}""")
+        assertNotNull(openAiVec)
+        assertEquals(3, openAiVec!!.size)
+        assertEquals(0.25f, openAiVec[0], 1e-5f)
+        assertEquals(-0.75f, openAiVec[2], 1e-5f)
+        assertNull(client.extractOpenAiEmbedding("""{"data":[]}"""))
+        assertNull(client.extractOpenAiEmbedding("""not-json"""))
+
+        val geminiVec = client.extractGeminiEmbedding("""{"embedding":{"values":[1.0,0.0,0.5]}}""")
+        assertNotNull(geminiVec)
+        assertEquals(3, geminiVec!!.size)
+        assertEquals(0.5f, geminiVec[2], 1e-5f)
+        assertNull(client.extractGeminiEmbedding("""{"embedding":{}}"""))
+
+        // 3. Cosine similarity + provider key isolation
+        assertEquals(
+            1.0,
+            com.example.network.SemanticMemoryIndex.cosineSimilarity(
+                floatArrayOf(1f, 2f, 3f),
+                floatArrayOf(2f, 4f, 6f)
+            ),
+            1e-6
+        )
+        assertEquals(
+            0.0,
+            com.example.network.SemanticMemoryIndex.cosineSimilarity(
+                floatArrayOf(1f, 0f),
+                floatArrayOf(0f, 1f)
+            ),
+            1e-6
+        )
+        assertEquals(
+            -1.0,
+            com.example.network.SemanticMemoryIndex.cosineSimilarity(
+                floatArrayOf(1f, 0f),
+                floatArrayOf(-1f, 0f)
+            ),
+            1e-6
+        )
+        assertEquals(
+            0.0,
+            com.example.network.SemanticMemoryIndex.cosineSimilarity(
+                floatArrayOf(1f, 2f),
+                floatArrayOf(1f, 2f, 3f)
+            ),
+            1e-6
+        )
+        assertEquals(
+            0.0,
+            com.example.network.SemanticMemoryIndex.cosineSimilarity(
+                floatArrayOf(0f, 0f),
+                floatArrayOf(1f, 2f)
+            ),
+            1e-6
+        )
+
+        val openAiCfg = com.example.model.AgentConfig(
+            providerFormat = com.example.model.ProviderFormat.OPENAI_COMPATIBLE,
+            baseUrl = "https://api.openai.com/v1",
+            apiKey = "k",
+            modelName = "gpt-4o-mini"
+        )
+        val geminiCfg = openAiCfg.copy(
+            providerFormat = com.example.model.ProviderFormat.GEMINI_NATIVE,
+            baseUrl = "https://generativelanguage.googleapis.com/v1beta",
+            modelName = "gemini-2.5-flash"
+        )
+        val keyA = com.example.network.SemanticMemoryIndex.buildProviderKey(openAiCfg)!!
+        val keyB = com.example.network.SemanticMemoryIndex.buildProviderKey(geminiCfg)!!
+        assertTrue(keyA != keyB)
+        val entry1 = com.example.network.SemanticMemoryIndex.buildEntryKey(keyA, "  Hello World ")
+        val entry2 = com.example.network.SemanticMemoryIndex.buildEntryKey(keyA, "hello world")
+        assertEquals(entry1, entry2)
+        assertTrue(!entry1.contains("hello"))
+
+        // 4. Semantic fusion: zero exact lexical overlap still matches when cosine >= 0.42
+        val facts = listOf(
+            "User avoids lactose and dairy products",
+            "Favorite football club is Barcelona"
+        )
+        val semanticFactHits = PromptRagEngine.selectRelevantFacts(
+            goal = "Order a latte for morning",
+            foregroundPackage = "com.example.cafe",
+            facts = facts,
+            semanticScores = mapOf(
+                "User avoids lactose and dairy products" to 0.78,
+                "Favorite football club is Barcelona" to 0.38
+            )
+        )
+        assertEquals(listOf("User avoids lactose and dairy products"), semanticFactHits)
+
+        val now = 2_000_000_000L
+        val recentTasks = listOf(
+            com.example.model.RecentTaskSummary(
+                goal = "Book cab to airport",
+                outcomeSummary = "Confirmed pickup at 6 AM",
+                targetPackage = "com.ubercab",
+                timestampMs = now - 5 * 60_000L
+            ),
+            com.example.model.RecentTaskSummary(
+                goal = "Play workout playlist",
+                outcomeSummary = "Started music",
+                targetPackage = "com.spotify.music",
+                timestampMs = now - 2 * 60_000L
+            )
+        )
+        val semanticTaskHits = PromptRagEngine.selectRecentTasks(
+            goal = "Check my flight ride status",
+            foregroundPackage = "com.google.android.launcher",
+            recentTasks = recentTasks,
+            nowMs = now,
+            semanticScores = mapOf(
+                "Book cab to airport — Confirmed pickup at 6 AM" to 0.74,
+                "Play workout playlist — Started music" to 0.31
+            )
+        )
+        assertEquals(1, semanticTaskHits.size)
+        assertEquals("Book cab to airport", semanticTaskHits.first().goal)
+    }
 }
-
-
