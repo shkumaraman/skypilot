@@ -34,8 +34,26 @@ class ScheduleRepository(
         }
 
         val now = System.currentTimeMillis()
+        val isRepeating = schedule.repeatType != RepeatType.ONCE
+        val normalizedItems = if (schedule.mode == ScheduleMode.MEDIA_QUEUE) {
+            items.map { item ->
+                val resetItem = if (isRepeating) item.copy(isCompleted = false) else item
+                val itemTime = resetItem.scheduledTimeMillis ?: return@map resetItem
+                if (!isRepeating && resetItem.isCompleted) return@map resetItem
+                val nextItem = ScheduleTimeUtils.computeNextTriggerMillis(
+                    baseTriggerMillis = itemTime,
+                    repeatType = schedule.repeatType,
+                    repeatDaysMask = schedule.repeatDaysMask,
+                    nowMillis = now
+                ) ?: itemTime
+                resetItem.copy(scheduledTimeMillis = nextItem)
+            }
+        } else {
+            emptyList()
+        }
+        val pendingItems = if (isRepeating) normalizedItems else normalizedItems.filterNot { it.isCompleted }
         val hasUnscheduled = schedule.mode == ScheduleMode.PROMPT ||
-            items.any { it.scheduledTimeMillis == null }
+            pendingItems.any { it.scheduledTimeMillis == null }
         val nextTrigger = if (hasUnscheduled) {
             ScheduleTimeUtils.computeNextTriggerMillis(
                 baseTriggerMillis = schedule.triggerTimeMillis,
@@ -48,22 +66,8 @@ class ScheduleRepository(
         }
         val normalizedSchedule = schedule.copy(
             triggerTimeMillis = nextTrigger,
-            isRepeating = schedule.repeatType != RepeatType.ONCE
+            isRepeating = isRepeating
         )
-        val normalizedItems = if (normalizedSchedule.mode == ScheduleMode.MEDIA_QUEUE) {
-            items.map { item ->
-                val itemTime = item.scheduledTimeMillis ?: return@map item
-                val nextItem = ScheduleTimeUtils.computeNextTriggerMillis(
-                    baseTriggerMillis = itemTime,
-                    repeatType = normalizedSchedule.repeatType,
-                    repeatDaysMask = normalizedSchedule.repeatDaysMask,
-                    nowMillis = now
-                ) ?: itemTime
-                item.copy(scheduledTimeMillis = nextItem)
-            }
-        } else {
-            emptyList()
-        }
         val savedId = dao.saveScheduleWithItems(
             schedule = normalizedSchedule,
             items = normalizedItems
@@ -87,6 +91,13 @@ class ScheduleRepository(
         savedId
     }
 
+    suspend fun markQueueItemCompleted(scheduleId: Long, itemId: Long) =
+        withContext(Dispatchers.IO) {
+            val loaded = dao.getByIdWithItems(scheduleId) ?: return@withContext
+            if (loaded.schedule.repeatType != RepeatType.ONCE) return@withContext
+            dao.updateQueueItemCompleted(itemId, true)
+        }
+
     suspend fun setEnabled(schedule: ScheduleEntity, enabled: Boolean): Boolean =
         withContext(Dispatchers.IO) {
             val now = System.currentTimeMillis()
@@ -97,8 +108,13 @@ class ScheduleRepository(
                 return@withContext true
             }
 
+            val pendingItems = if (schedule.repeatType == RepeatType.ONCE) {
+                items.filterNot { it.isCompleted }
+            } else {
+                items
+            }
             val hasUnscheduled = schedule.mode == ScheduleMode.PROMPT ||
-                items.any { it.scheduledTimeMillis == null }
+                pendingItems.any { it.scheduledTimeMillis == null }
             val nextMain = if (hasUnscheduled) {
                 ScheduleTimeUtils.computeNextTriggerMillis(
                     baseTriggerMillis = schedule.triggerTimeMillis,
@@ -109,7 +125,7 @@ class ScheduleRepository(
             } else {
                 null
             }
-            val updatedItems = items.mapNotNull { item ->
+            val updatedItems = pendingItems.mapNotNull { item ->
                 val raw = item.scheduledTimeMillis ?: return@mapNotNull null
                 val next = ScheduleTimeUtils.computeNextTriggerMillis(
                     baseTriggerMillis = raw,
@@ -125,7 +141,7 @@ class ScheduleRepository(
             if (nextMain == null && updatedItems.isEmpty()) {
                 return@withContext false
             }
-            val targetTrigger = nextMain ?: updatedItems.minOf { it.scheduledTimeMillis!! }
+            val targetTrigger = nextMain ?: schedule.triggerTimeMillis
             dao.updateScheduleState(schedule.id, enabled = true, triggerTimeMillis = targetTrigger)
             val updated = schedule.copy(isEnabled = true, triggerTimeMillis = targetTrigger)
             alarmScheduler.cancelAllForSchedule(schedule.id, items.map { it.id })
@@ -177,13 +193,15 @@ class ScheduleRepository(
                     alarmScheduler.cancelItem(schedule.id, itemId)
                 }
                 if (schedule.repeatType == RepeatType.ONCE) {
+                    val remainingPending = items.filter { it.id != itemId && !it.isCompleted }
                     val hasPendingMain = (schedule.mode == ScheduleMode.PROMPT ||
-                        items.any { it.scheduledTimeMillis == null }) &&
+                        remainingPending.any { it.scheduledTimeMillis == null }) &&
                         schedule.triggerTimeMillis > now + 1_000L
-                    val hasOtherPendingItem = items.any {
-                        it.id != itemId && (it.scheduledTimeMillis ?: 0L) > now + 1_000L
-                    }
-                    if (!hasPendingMain && !hasOtherPendingItem) {
+                    val nextOtherItemTime = remainingPending
+                        .mapNotNull { it.scheduledTimeMillis }
+                        .filter { it > now + 1_000L }
+                        .minOrNull()
+                    if (!hasPendingMain && nextOtherItemTime == null) {
                         dao.updateScheduleState(schedule.id, enabled = false, triggerTimeMillis = schedule.triggerTimeMillis)
                     }
                 }
@@ -192,7 +210,9 @@ class ScheduleRepository(
 
             if (schedule.repeatType == RepeatType.ONCE) {
                 alarmScheduler.cancel(schedule.id)
-                val hasPendingItem = items.any { (it.scheduledTimeMillis ?: 0L) > now + 1_000L }
+                val hasPendingItem = items
+                    .filterNot { it.isCompleted }
+                    .any { (it.scheduledTimeMillis ?: 0L) > now + 1_000L }
                 if (!hasPendingItem) {
                     dao.updateScheduleState(schedule.id, enabled = false, triggerTimeMillis = schedule.triggerTimeMillis)
                 }
@@ -235,8 +255,13 @@ class ScheduleRepository(
         now: Long
     ): Boolean {
         var armedAny = false
+        val pendingItems = if (schedule.repeatType == RepeatType.ONCE) {
+            items.filterNot { it.isCompleted }
+        } else {
+            items
+        }
         val hasUnscheduled = schedule.mode == ScheduleMode.PROMPT ||
-            items.any { it.scheduledTimeMillis == null }
+            pendingItems.any { it.scheduledTimeMillis == null }
         if (hasUnscheduled) {
             val nextMain = ScheduleTimeUtils.computeNextTriggerMillis(
                 baseTriggerMillis = schedule.triggerTimeMillis,
@@ -257,7 +282,7 @@ class ScheduleRepository(
         }
 
         if (schedule.mode == ScheduleMode.MEDIA_QUEUE) {
-            for (item in items) {
+            for (item in pendingItems) {
                 val rawTime = item.scheduledTimeMillis ?: continue
                 val nextItem = ScheduleTimeUtils.computeNextTriggerMillis(
                     baseTriggerMillis = rawTime,

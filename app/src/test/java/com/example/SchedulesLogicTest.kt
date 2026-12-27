@@ -169,4 +169,60 @@ class SchedulesLogicTest {
             )
         )
     }
+
+    @Test
+    fun suggestSameDateItemTimeMillisKeepsExactDate() {
+        val morning = ScheduleTimeUtils.buildTriggerMillis(2026, Calendar.JUNE, 10, 9, 30)
+        val nextHour = ScheduleTimeUtils.suggestSameDateItemTimeMillis(morning)
+        assertEquals(
+            ScheduleTimeUtils.buildTriggerMillis(2026, Calendar.JUNE, 10, 10, 30),
+            nextHour
+        )
+
+        val lateNight = ScheduleTimeUtils.buildTriggerMillis(2026, Calendar.JUNE, 10, 23, 30)
+        val clamped = ScheduleTimeUtils.suggestSameDateItemTimeMillis(lateNight)
+        assertEquals(
+            ScheduleTimeUtils.buildTriggerMillis(2026, Calendar.JUNE, 10, 23, 59),
+            clamped
+        )
+    }
+
+    @Test
+    fun validatorSkipsCompletedOnceItemsAndAllowsUntitled() {
+        val now = ScheduleTimeUtils.buildTriggerMillis(2026, Calendar.JUNE, 10, 12, 0)
+        val past = now - 60 * 60_000L
+        val future = now + 60 * 60_000L
+
+        assertNull(
+            ScheduleValidator.validate(
+                title = "Untitled",
+                triggerTimeMillis = future,
+                repeatType = RepeatType.ONCE,
+                repeatDaysMask = 0,
+                mode = ScheduleMode.MEDIA_QUEUE,
+                promptText = "",
+                queueItems = listOf(
+                    QueueDraftItem(1L, QueueItemType.IMAGE, "img_1.jpg", repeatCount = 1, scheduledTimeMillis = past, isCompleted = true),
+                    QueueDraftItem(2L, QueueItemType.IMAGE, "img_2.jpg", repeatCount = 1, scheduledTimeMillis = future, isCompleted = false)
+                ),
+                nowMillis = now
+            )
+        )
+
+        // When all ONCE items are already completed, editing/saving should not fail on old past times
+        assertNull(
+            ScheduleValidator.validate(
+                title = "Untitled",
+                triggerTimeMillis = past,
+                repeatType = RepeatType.ONCE,
+                repeatDaysMask = 0,
+                mode = ScheduleMode.MEDIA_QUEUE,
+                promptText = "",
+                queueItems = listOf(
+                    QueueDraftItem(1L, QueueItemType.IMAGE, "img_1.jpg", repeatCount = 1, scheduledTimeMillis = past, isCompleted = true)
+                ),
+                nowMillis = now
+            )
+        )
+    }
 }

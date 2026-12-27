@@ -65,6 +65,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.schedules.RepeatType
 import com.example.schedules.ScheduleMode
 import com.example.schedules.ScheduleTimeUtils
 import com.example.schedules.ScheduleWithItems
@@ -334,13 +335,19 @@ private fun ScheduleCard(
     } else {
         stringResource(R.string.schedules_mode_badge_queue, entry.items.size)
     }
+    val pendingItems = if (schedule.repeatType == RepeatType.ONCE) {
+        entry.items.filterNot { it.isCompleted }.ifEmpty { entry.items }
+    } else {
+        entry.items
+    }
     val timedItemTimes = entry.items.mapNotNull { it.scheduledTimeMillis }
+    val pendingTimedItemTimes = pendingItems.mapNotNull { it.scheduledTimeMillis }
     val timedCount = timedItemTimes.size
-    val displayTimeMillis = if (!isPrompt && timedCount > 0) {
-        val hasUnscheduled = entry.items.any { it.scheduledTimeMillis == null }
+    val displayTimeMillis = if (!isPrompt && pendingTimedItemTimes.isNotEmpty()) {
+        val hasUnscheduled = pendingItems.any { it.scheduledTimeMillis == null }
         val candidates = buildList {
             if (hasUnscheduled) add(schedule.triggerTimeMillis)
-            addAll(timedItemTimes)
+            addAll(pendingTimedItemTimes)
         }
         val now = System.currentTimeMillis()
         candidates.filter { it >= now - 60_000L }.minOrNull() ?: candidates.minOrNull() ?: schedule.triggerTimeMillis

@@ -116,7 +116,8 @@ class SchedulesViewModel(application: Application) : AndroidViewModel(applicatio
                 content = item.content,
                 repeatCount = item.repeatCount.coerceIn(1, 99),
                 isNewlyCopiedFile = false,
-                scheduledTimeMillis = item.scheduledTimeMillis
+                scheduledTimeMillis = item.scheduledTimeMillis,
+                isCompleted = item.isCompleted
             )
         }
         _editorState.value = ScheduleEditorState(
@@ -280,16 +281,14 @@ class SchedulesViewModel(application: Application) : AndroidViewModel(applicatio
                 .mapNotNull { it.scheduledTimeMillis }
                 .maxOrNull()
                 ?: current.triggerMillis()
-            val suggestedMillis = Calendar.getInstance().apply {
-                timeInMillis = maxOf(defaultBaseMillis, System.currentTimeMillis())
-                add(Calendar.HOUR_OF_DAY, 1)
-                set(Calendar.SECOND, 0)
-                set(Calendar.MILLISECOND, 0)
-            }.timeInMillis
+            val suggestedMillis = ScheduleTimeUtils.suggestSameDateItemTimeMillis(defaultBaseMillis)
             current.copy(
                 queueItems = current.queueItems.map { item ->
                     if (item.localKey == localKey) {
-                        item.copy(scheduledTimeMillis = if (enabled) suggestedMillis else null)
+                        item.copy(
+                            scheduledTimeMillis = if (enabled) suggestedMillis else null,
+                            isCompleted = false
+                        )
                     } else {
                         item
                     }
@@ -313,7 +312,7 @@ class SchedulesViewModel(application: Application) : AndroidViewModel(applicatio
                             set(Calendar.SECOND, 0)
                             set(Calendar.MILLISECOND, 0)
                         }
-                        item.copy(scheduledTimeMillis = cal.timeInMillis)
+                        item.copy(scheduledTimeMillis = cal.timeInMillis, isCompleted = false)
                     } else {
                         item
                     }
@@ -336,7 +335,7 @@ class SchedulesViewModel(application: Application) : AndroidViewModel(applicatio
                             set(Calendar.SECOND, 0)
                             set(Calendar.MILLISECOND, 0)
                         }
-                        item.copy(scheduledTimeMillis = cal.timeInMillis)
+                        item.copy(scheduledTimeMillis = cal.timeInMillis, isCompleted = false)
                     } else {
                         item
                     }
@@ -416,7 +415,8 @@ class SchedulesViewModel(application: Application) : AndroidViewModel(applicatio
                         content = if (draft.type == QueueItemType.MESSAGE) draft.content.trim() else draft.content,
                         repeatCount = draft.repeatCount.coerceIn(1, 99),
                         orderIndex = idx,
-                        scheduledTimeMillis = draft.scheduledTimeMillis
+                        scheduledTimeMillis = draft.scheduledTimeMillis,
+                        isCompleted = if (state.repeatType == RepeatType.ONCE) draft.isCompleted else false
                     )
                 }
             } else {
@@ -470,6 +470,7 @@ class SchedulesViewModel(application: Application) : AndroidViewModel(applicatio
     private fun defaultEditorState(): ScheduleEditorState {
         val cal = ScheduleTimeUtils.defaultFutureDateTime()
         return ScheduleEditorState(
+            title = "Untitled",
             year = cal.get(Calendar.YEAR),
             monthZeroBased = cal.get(Calendar.MONTH),
             dayOfMonth = cal.get(Calendar.DAY_OF_MONTH),

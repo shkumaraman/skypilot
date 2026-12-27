@@ -51,6 +51,9 @@ interface ScheduleDao {
     @Query("UPDATE queue_items SET scheduledTimeMillis = :scheduledTimeMillis WHERE id = :itemId")
     suspend fun updateQueueItemScheduledTime(itemId: Long, scheduledTimeMillis: Long?)
 
+    @Query("UPDATE queue_items SET isCompleted = :isCompleted WHERE id = :itemId")
+    suspend fun updateQueueItemCompleted(itemId: Long, isCompleted: Boolean)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertQueueItems(items: List<QueueItemEntity>)
 

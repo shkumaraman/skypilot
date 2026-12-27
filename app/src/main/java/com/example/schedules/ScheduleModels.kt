@@ -40,7 +40,8 @@ data class QueueDraftItem(
     val content: String,
     val repeatCount: Int = 1,
     val isNewlyCopiedFile: Boolean = false,
-    val scheduledTimeMillis: Long? = null
+    val scheduledTimeMillis: Long? = null,
+    val isCompleted: Boolean = false
 )
 
 object ScheduleTimeUtils {
@@ -179,6 +180,36 @@ object ScheduleTimeUtils {
             set(Calendar.MILLISECOND, 0)
         }
     }
+
+    /**
+     * Suggests a staggered time on the EXACT same calendar date as [baseMillis]
+     * (never rolls over midnight into the next day).
+     */
+    fun suggestSameDateItemTimeMillis(baseMillis: Long, hourOffset: Int = 1): Long {
+        val baseCal = Calendar.getInstance().apply {
+            timeInMillis = baseMillis
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val year = baseCal.get(Calendar.YEAR)
+        val month = baseCal.get(Calendar.MONTH)
+        val day = baseCal.get(Calendar.DAY_OF_MONTH)
+        val targetHour = baseCal.get(Calendar.HOUR_OF_DAY) + hourOffset
+        return Calendar.getInstance().apply {
+            set(Calendar.YEAR, year)
+            set(Calendar.MONTH, month)
+            set(Calendar.DAY_OF_MONTH, day)
+            if (targetHour > 23) {
+                set(Calendar.HOUR_OF_DAY, 23)
+                set(Calendar.MINUTE, 59)
+            } else {
+                set(Calendar.HOUR_OF_DAY, targetHour.coerceAtLeast(0))
+                set(Calendar.MINUTE, baseCal.get(Calendar.MINUTE))
+            }
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
 }
 
 sealed class ScheduleValidationError {
@@ -222,7 +253,12 @@ object ScheduleValidator {
                 if (queueItems.any { it.type == QueueItemType.MESSAGE && it.content.isBlank() }) {
                     return ScheduleValidationError.BlankMessageItem
                 }
-                val hasUnscheduled = queueItems.any { it.scheduledTimeMillis == null }
+                val pendingItems = if (repeatType == RepeatType.ONCE) {
+                    queueItems.filterNot { it.isCompleted }
+                } else {
+                    queueItems
+                }
+                val hasUnscheduled = pendingItems.any { it.scheduledTimeMillis == null }
                 if (hasUnscheduled) {
                     val nextTrigger = ScheduleTimeUtils.computeNextTriggerMillis(
                         baseTriggerMillis = triggerTimeMillis,
@@ -232,7 +268,7 @@ object ScheduleValidator {
                     )
                     if (nextTrigger == null) return ScheduleValidationError.PastTriggerTime
                 }
-                for (item in queueItems) {
+                for (item in pendingItems) {
                     val itemTime = item.scheduledTimeMillis ?: continue
                     val nextItemTrigger = ScheduleTimeUtils.computeNextTriggerMillis(
                         baseTriggerMillis = itemTime,

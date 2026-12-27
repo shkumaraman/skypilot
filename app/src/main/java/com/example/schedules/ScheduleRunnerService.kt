@@ -116,10 +116,11 @@ class ScheduleRunnerService : Service() {
             when (schedule.mode) {
                 ScheduleMode.PROMPT -> executePromptMode(app, schedule)
                 ScheduleMode.MEDIA_QUEUE -> {
+                    val isOnce = schedule.repeatType == RepeatType.ONCE
                     val itemsToRun = if (targetItemId > 0L) {
-                        loaded.items.filter { it.id == targetItemId }
+                        loaded.items.filter { it.id == targetItemId && (!isOnce || !it.isCompleted) }
                     } else {
-                        loaded.items.filter { it.scheduledTimeMillis == null }
+                        loaded.items.filter { it.scheduledTimeMillis == null && (!isOnce || !it.isCompleted) }
                     }
                     if (itemsToRun.isEmpty()) return
                     executeMediaQueueMode(app, schedule, itemsToRun)
@@ -238,6 +239,8 @@ class ScheduleRunnerService : Service() {
         }
 
         var completedCount = 0
+        val succeededByItemId = mutableMapOf<Long, Int>()
+        val targetRepeatsByItemId = items.associate { it.id to it.repeatCount.coerceAtLeast(1) }
         for ((idx, item) in sequence.withIndex()) {
             val stepLabel = "${idx + 1}/${sequence.size}"
             when (item.type) {
@@ -278,6 +281,11 @@ class ScheduleRunnerService : Service() {
                     }
                     if (result is AgentPhase.Idle) return
                     completedCount += 1
+                    val doneForItem = (succeededByItemId[item.id] ?: 0) + 1
+                    succeededByItemId[item.id] = doneForItem
+                    if (doneForItem >= (targetRepeatsByItemId[item.id] ?: 1)) {
+                        app.scheduleRepository.markQueueItemCompleted(schedule.id, item.id)
+                    }
                 }
 
                 QueueItemType.MESSAGE -> {
@@ -301,6 +309,11 @@ class ScheduleRunnerService : Service() {
                     }
                     if (result is AgentPhase.Idle) return
                     completedCount += 1
+                    val doneForItem = (succeededByItemId[item.id] ?: 0) + 1
+                    succeededByItemId[item.id] = doneForItem
+                    if (doneForItem >= (targetRepeatsByItemId[item.id] ?: 1)) {
+                        app.scheduleRepository.markQueueItemCompleted(schedule.id, item.id)
+                    }
                 }
             }
         }

@@ -7,9 +7,6 @@ import androidx.room.RoomDatabase
 import androidx.room.TypeConverter
 import androidx.room.TypeConverters
 
-import androidx.room.migration.Migration
-import androidx.sqlite.db.SupportSQLiteDatabase
-
 class ScheduleTypeConverters {
     @TypeConverter
     fun fromScheduleMode(mode: ScheduleMode): String = mode.name
@@ -35,7 +32,7 @@ class ScheduleTypeConverters {
 
 @Database(
     entities = [ScheduleEntity::class, QueueItemEntity::class],
-    version = 2,
+    version = 1,
     exportSchema = false
 )
 @TypeConverters(ScheduleTypeConverters::class)
@@ -44,12 +41,6 @@ abstract class SkyPilotDatabase : RoomDatabase() {
 
     companion object {
         private const val DB_NAME = "skypilot_schedules.db"
-
-        private val MIGRATION_1_2 = object : Migration(1, 2) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE queue_items ADD COLUMN scheduledTimeMillis INTEGER")
-            }
-        }
 
         @Volatile
         private var instance: SkyPilotDatabase? = null
@@ -61,7 +52,7 @@ abstract class SkyPilotDatabase : RoomDatabase() {
                     SkyPilotDatabase::class.java,
                     DB_NAME
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { instance = it }
             }
