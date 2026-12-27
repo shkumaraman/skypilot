@@ -35,12 +35,24 @@ object ContactsAndCallHelper {
 
     fun looksLikePhoneNumber(raw: String): Boolean {
         val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return false
         val digitCount = trimmed.count { it.isDigit() }
-        return digitCount >= 3 && trimmed.all { it.isDigit() || it in "+-() ." }
+        val isUssd = (trimmed.startsWith('*') || trimmed.startsWith('#')) && trimmed.endsWith('#') && digitCount >= 1
+        val hasOnlyValidChars = trimmed.all { it.isDigit() || it in "+*#-() ." }
+        val plusValid = trimmed.indexOf('+', startIndex = 1) == -1
+        return hasOnlyValidChars && plusValid && (digitCount >= 3 || isUssd)
     }
 
     fun cleanPhoneNumber(raw: String): String {
-        return raw.trim().filter { it.isDigit() || it == '+' }
+        val trimmed = raw.trim()
+        val sb = StringBuilder(trimmed.length)
+        for (ch in trimmed) {
+            when {
+                ch == '+' -> if (sb.isEmpty()) sb.append(ch)
+                ch.isDigit() || ch == '*' || ch == '#' -> sb.append(ch)
+            }
+        }
+        return sb.toString()
     }
 
     fun resolveCallTarget(context: Context, target: String): List<ContactMatch> {
@@ -138,7 +150,7 @@ object ContactsAndCallHelper {
         if (cleaned.length < 3) return "Failed: invalid phone number"
         return if (hasCallPermission(context)) {
             try {
-                val callIntent = Intent(Intent.ACTION_CALL, Uri.parse("tel:${Uri.encode(cleaned)}")).apply {
+                val callIntent = Intent(Intent.ACTION_CALL, Uri.fromParts("tel", cleaned, null)).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 context.startActivity(callIntent)
@@ -155,7 +167,7 @@ object ContactsAndCallHelper {
         val cleaned = cleanPhoneNumber(phoneNumber)
         if (cleaned.length < 3) return "Failed: invalid phone number"
         return try {
-            val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(cleaned)}")).apply {
+            val dialIntent = Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", cleaned, null)).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(dialIntent)
@@ -175,24 +187,27 @@ object ContactsAndCallHelper {
                 ?: return "Failed: AudioManager unavailable"
             val normalized = mode.trim().lowercase()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val currentlySpeaker =
-                    audio.communicationDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                val activeDevice = audio.communicationDevice
+                val currentlySpeaker = activeDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
                 val desired = when (normalized) {
                     "on", "true", "enable" -> true
                     "off", "false", "disable" -> false
                     else -> !currentlySpeaker
                 }
-                if (desired) {
+                return if (desired) {
                     val speaker = audio.availableCommunicationDevices.firstOrNull {
                         it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
-                    }
-                    if (speaker != null) {
-                        val ok = audio.setCommunicationDevice(speaker)
-                        if (ok) return "speakerphone on"
+                    } ?: return "Failed: speakerphone device unavailable"
+                    if (audio.setCommunicationDevice(speaker)) {
+                        "speakerphone on"
+                    } else {
+                        "Failed enabling speakerphone"
                     }
                 } else {
-                    audio.clearCommunicationDevice()
-                    return "speakerphone off"
+                    if (currentlySpeaker) {
+                        audio.clearCommunicationDevice()
+                    }
+                    "speakerphone off"
                 }
             }
             @Suppress("DEPRECATION")

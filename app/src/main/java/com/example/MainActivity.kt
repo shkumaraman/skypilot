@@ -64,12 +64,14 @@ class MainActivity : ComponentActivity() {
     private fun handlePendingScheduleIntent(intent: Intent?) {
         val scheduleId = intent?.getLongExtra(ScheduleNotificationHelper.EXTRA_PENDING_SCHEDULE_ID, -1L) ?: -1L
         if (scheduleId <= 0L) return
+        val itemId = intent?.getLongExtra(ScheduleNotificationHelper.EXTRA_PENDING_QUEUE_ITEM_ID, -1L) ?: -1L
         intent?.removeExtra(ScheduleNotificationHelper.EXTRA_PENDING_SCHEDULE_ID)
+        intent?.removeExtra(ScheduleNotificationHelper.EXTRA_PENDING_QUEUE_ITEM_ID)
         val keyguard = getSystemService(KeyguardManager::class.java)
         if (keyguard?.isKeyguardLocked == true) {
             return
         }
         ScheduleNotificationHelper.cancelLockedNotification(this, scheduleId)
-        ScheduleRunnerService.start(this, scheduleId)
+        ScheduleRunnerService.start(this, scheduleId, itemId)
     }
 }

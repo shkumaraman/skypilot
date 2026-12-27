@@ -201,14 +201,20 @@ class SkyPilotAccessibilityService : AccessibilityService() {
     }
 
     suspend fun tap(x: Int, y: Int): Boolean {
-        val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
+        val (w, h) = getScreenSize()
+        val sx = x.coerceIn(0, (w - 1).coerceAtLeast(0))
+        val sy = y.coerceIn(0, (h - 1).coerceAtLeast(0))
+        val path = Path().apply { moveTo(sx.toFloat(), sy.toFloat()) }
         val stroke = GestureDescription.StrokeDescription(path, 0L, 65L)
         return dispatchGestureAsync(GestureDescription.Builder().addStroke(stroke).build())
     }
 
     suspend fun doubleTap(x: Int, y: Int): Boolean {
-        val firstPath = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
-        val secondPath = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
+        val (w, h) = getScreenSize()
+        val sx = x.coerceIn(0, (w - 1).coerceAtLeast(0))
+        val sy = y.coerceIn(0, (h - 1).coerceAtLeast(0))
+        val firstPath = Path().apply { moveTo(sx.toFloat(), sy.toFloat()) }
+        val secondPath = Path().apply { moveTo(sx.toFloat(), sy.toFloat()) }
         val first = GestureDescription.StrokeDescription(firstPath, 0L, 60L)
         val second = GestureDescription.StrokeDescription(secondPath, 130L, 60L)
         return dispatchGestureAsync(
@@ -220,7 +226,10 @@ class SkyPilotAccessibilityService : AccessibilityService() {
     }
 
     suspend fun longPress(x: Int, y: Int): Boolean {
-        val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
+        val (w, h) = getScreenSize()
+        val sx = x.coerceIn(0, (w - 1).coerceAtLeast(0))
+        val sy = y.coerceIn(0, (h - 1).coerceAtLeast(0))
+        val path = Path().apply { moveTo(sx.toFloat(), sy.toFloat()) }
         val stroke = GestureDescription.StrokeDescription(path, 0L, 650L)
         return dispatchGestureAsync(GestureDescription.Builder().addStroke(stroke).build())
     }

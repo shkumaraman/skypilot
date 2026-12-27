@@ -18,6 +18,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.IOException
 import java.net.SocketTimeoutException
+import java.net.URI
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -122,7 +123,9 @@ class ByokAiClient(
         maxTokens: Int,
         includeJsonMode: Boolean,
         baseUrl: String = "",
-        includeFastReasoning: Boolean = false
+        includeFastReasoning: Boolean = false,
+        includeTemperature: Boolean = true,
+        useMaxCompletionTokens: Boolean = false
     ): String {
         val userContent: Any = if (!imageBase64Jpeg.isNullOrBlank()) {
             listOf(
@@ -142,8 +145,14 @@ class ByokAiClient(
         }
         val payload = buildMap<String, Any> {
             put("model", modelName.trim())
-            put("temperature", 0.1)
-            put("max_tokens", maxTokens)
+            if (includeTemperature) {
+                put("temperature", 0.1)
+            }
+            if (useMaxCompletionTokens) {
+                put("max_completion_tokens", maxTokens)
+            } else {
+                put("max_tokens", maxTokens)
+            }
             put(
                 "messages",
                 listOf(
@@ -342,7 +351,9 @@ class ByokAiClient(
         includeJsonMode: Boolean,
         includeFastReasoning: Boolean,
         started: Long,
-        hasShrunkPrompt: Boolean = false
+        hasShrunkPrompt: Boolean = false,
+        includeTemperature: Boolean = true,
+        useMaxCompletionTokens: Boolean = false
     ): AttemptOutcome {
         val url = buildOpenAiUrl(config.baseUrl)
         val bodyJson = buildOpenAiBody(
@@ -353,7 +364,9 @@ class ByokAiClient(
             maxTokens = maxTokens,
             includeJsonMode = includeJsonMode,
             baseUrl = config.baseUrl,
-            includeFastReasoning = includeFastReasoning
+            includeFastReasoning = includeFastReasoning,
+            includeTemperature = includeTemperature,
+            useMaxCompletionTokens = useMaxCompletionTokens
         )
         val requestBuilder = Request.Builder()
             .url(url)
@@ -380,7 +393,45 @@ class ByokAiClient(
                     includeJsonMode = includeJsonMode,
                     includeFastReasoning = false,
                     started = started,
-                    hasShrunkPrompt = hasShrunkPrompt
+                    hasShrunkPrompt = hasShrunkPrompt,
+                    includeTemperature = includeTemperature,
+                    useMaxCompletionTokens = useMaxCompletionTokens
+                )
+            }
+            if ((code == 400 || code == 422) && includeTemperature &&
+                raw.contains("temperature", ignoreCase = true)
+            ) {
+                return executeOpenAi(
+                    config = config,
+                    systemPrompt = systemPrompt,
+                    userPrompt = userPrompt,
+                    imageBase64Jpeg = imageBase64Jpeg,
+                    maxTokens = maxTokens,
+                    includeJsonMode = includeJsonMode,
+                    includeFastReasoning = includeFastReasoning,
+                    started = started,
+                    hasShrunkPrompt = hasShrunkPrompt,
+                    includeTemperature = false,
+                    useMaxCompletionTokens = useMaxCompletionTokens
+                )
+            }
+            if ((code == 400 || code == 422) && !useMaxCompletionTokens &&
+                (raw.contains("max_completion_tokens", ignoreCase = true) ||
+                    (raw.contains("max_tokens", ignoreCase = true) &&
+                        raw.contains("not supported", ignoreCase = true)))
+            ) {
+                return executeOpenAi(
+                    config = config,
+                    systemPrompt = systemPrompt,
+                    userPrompt = userPrompt,
+                    imageBase64Jpeg = imageBase64Jpeg,
+                    maxTokens = maxTokens,
+                    includeJsonMode = includeJsonMode,
+                    includeFastReasoning = includeFastReasoning,
+                    started = started,
+                    hasShrunkPrompt = hasShrunkPrompt,
+                    includeTemperature = includeTemperature,
+                    useMaxCompletionTokens = true
                 )
             }
             if (code == 400 && includeJsonMode && raw.contains("response_format", ignoreCase = true)) {
@@ -393,7 +444,9 @@ class ByokAiClient(
                     includeJsonMode = false,
                     includeFastReasoning = includeFastReasoning,
                     started = started,
-                    hasShrunkPrompt = hasShrunkPrompt
+                    hasShrunkPrompt = hasShrunkPrompt,
+                    includeTemperature = includeTemperature,
+                    useMaxCompletionTokens = useMaxCompletionTokens
                 )
             }
             if (isContextOrPayloadLimitError(code, raw)) {
@@ -407,7 +460,9 @@ class ByokAiClient(
                         includeJsonMode = includeJsonMode,
                         includeFastReasoning = includeFastReasoning,
                         started = started,
-                        hasShrunkPrompt = hasShrunkPrompt
+                        hasShrunkPrompt = hasShrunkPrompt,
+                        includeTemperature = includeTemperature,
+                        useMaxCompletionTokens = useMaxCompletionTokens
                     )
                 }
                 if (!hasShrunkPrompt) {
@@ -422,7 +477,9 @@ class ByokAiClient(
                             includeJsonMode = includeJsonMode,
                             includeFastReasoning = includeFastReasoning,
                             started = started,
-                            hasShrunkPrompt = true
+                            hasShrunkPrompt = true,
+                            includeTemperature = includeTemperature,
+                            useMaxCompletionTokens = useMaxCompletionTokens
                         )
                     }
                 }
@@ -432,7 +489,12 @@ class ByokAiClient(
             }
             return AttemptOutcome.Done(AiResponse.Failure(formatHttpError(code, raw), elapsed))
         }
-        val text = extractOpenAiText(raw)
+        val parsed = try {
+            mapAdapter.fromJson(raw)
+        } catch (_: Exception) {
+            return AttemptOutcome.Done(AiResponse.Failure("Endpoint returned invalid JSON response.", elapsed))
+        }
+        val text = extractOpenAiText(parsed)
             ?: return AttemptOutcome.Done(AiResponse.Failure("Endpoint returned empty choices content.", elapsed))
         return AttemptOutcome.Done(AiResponse.Success(text, elapsed))
     }
@@ -514,13 +576,18 @@ class ByokAiClient(
             }
             return AttemptOutcome.Done(AiResponse.Failure(formatHttpError(code, raw), elapsed))
         }
-        val text = extractGeminiText(raw)
+        val parsed = try {
+            mapAdapter.fromJson(raw)
+        } catch (_: Exception) {
+            return AttemptOutcome.Done(AiResponse.Failure("Endpoint returned invalid JSON response.", elapsed))
+        }
+        val text = extractGeminiText(parsed)
             ?: return AttemptOutcome.Done(AiResponse.Failure(extractGeminiEmptyReason(raw), elapsed))
         return AttemptOutcome.Done(AiResponse.Success(text, elapsed))
     }
 
-    private fun extractOpenAiText(rawJson: String): String? {
-        val map = mapAdapter.fromJson(rawJson) ?: return null
+    private fun extractOpenAiText(map: Map<String, Any?>?): String? {
+        if (map == null) return null
         val choices = map["choices"] as? List<*> ?: return null
         val first = choices.firstOrNull() as? Map<*, *> ?: return null
         val message = first["message"] as? Map<*, *> ?: return null
@@ -534,8 +601,8 @@ class ByokAiClient(
         }.takeIf { it.isNotEmpty() }
     }
 
-    private fun extractGeminiText(rawJson: String): String? {
-        val map = mapAdapter.fromJson(rawJson) ?: return null
+    private fun extractGeminiText(map: Map<String, Any?>?): String? {
+        if (map == null) return null
         val candidates = map["candidates"] as? List<*> ?: return null
         val first = candidates.firstOrNull() as? Map<*, *> ?: return null
         val content = first["content"] as? Map<*, *> ?: return null
@@ -593,7 +660,10 @@ class ByokAiClient(
             return "Base URL must start with https:// or http://."
         }
         if (config.modelName.trim().isEmpty()) return "Model name is required."
-        val isLocal = url.contains("localhost") || url.contains("127.0.0.1") || url.contains("10.0.2.2")
+        val parsedUri = runCatching { URI(url) }.getOrNull()
+        val host = parsedUri?.host?.lowercase()?.removePrefix("[")?.removeSuffix("]").orEmpty()
+        if (host.isEmpty()) return "Base URL is invalid."
+        val isLocal = host == "localhost" || host == "127.0.0.1" || host == "10.0.2.2" || host == "::1"
         if (!isLocal && config.apiKey.trim().isEmpty()) {
             return "API key is required for remote endpoints."
         }

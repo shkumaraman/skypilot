@@ -52,19 +52,26 @@ class AppSkillCache(
             emptyList()
         }
 
-        val entry = CachedSkill(
-            normalizedGoal = norm,
-            rawGoal = goal.trim().take(120),
-            targetPackage = targetPackage.trim(),
-            stepSignatures = executedActions.map { it.compactSignature() },
-            replayJsonSteps = jsonSteps,
-            doneSummary = doneSummary.trim().take(140),
-            replayableZeroToken = replayable && jsonSteps.isNotEmpty(),
-            hitCount = (skills[norm]?.hitCount ?: 0) + 1,
-            updatedAtMs = System.currentTimeMillis()
-        )
+        val stepSignatures = executedActions.map { it.compactSignature() }
+        val trimmedGoal = goal.trim().take(120)
+        val trimmedPkg = targetPackage.trim()
+        val trimmedSummary = doneSummary.trim().take(140)
+        val isReplayableZeroToken = replayable && jsonSteps.isNotEmpty()
+        val nowMs = System.currentTimeMillis()
 
         synchronized(lock) {
+            val nextHitCount = (skills[norm]?.hitCount ?: 0) + 1
+            val entry = CachedSkill(
+                normalizedGoal = norm,
+                rawGoal = trimmedGoal,
+                targetPackage = trimmedPkg,
+                stepSignatures = stepSignatures,
+                replayJsonSteps = jsonSteps,
+                doneSummary = trimmedSummary,
+                replayableZeroToken = isReplayableZeroToken,
+                hitCount = nextHitCount,
+                updatedAtMs = nowMs
+            )
             skills.remove(norm)
             skills[norm] = entry
             while (skills.size > MAX_SKILLS) {

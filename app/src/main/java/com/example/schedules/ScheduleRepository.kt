@@ -24,61 +24,123 @@ class ScheduleRepository(
         } else {
             emptySet()
         }
-        val nextTrigger = ScheduleTimeUtils.computeNextTriggerMillis(
-            baseTriggerMillis = schedule.triggerTimeMillis,
-            repeatType = schedule.repeatType,
-            repeatDaysMask = schedule.repeatDaysMask
-        ) ?: schedule.triggerTimeMillis
+        val oldItemIds = if (schedule.id != 0L) {
+            dao.getQueueItemIdsForSchedule(schedule.id)
+        } else {
+            emptyList()
+        }
+        if (schedule.id != 0L) {
+            alarmScheduler.cancelAllForSchedule(schedule.id, oldItemIds)
+        }
+
+        val now = System.currentTimeMillis()
+        val hasUnscheduled = schedule.mode == ScheduleMode.PROMPT ||
+            items.any { it.scheduledTimeMillis == null }
+        val nextTrigger = if (hasUnscheduled) {
+            ScheduleTimeUtils.computeNextTriggerMillis(
+                baseTriggerMillis = schedule.triggerTimeMillis,
+                repeatType = schedule.repeatType,
+                repeatDaysMask = schedule.repeatDaysMask,
+                nowMillis = now
+            ) ?: schedule.triggerTimeMillis
+        } else {
+            schedule.triggerTimeMillis
+        }
         val normalizedSchedule = schedule.copy(
             triggerTimeMillis = nextTrigger,
             isRepeating = schedule.repeatType != RepeatType.ONCE
         )
+        val normalizedItems = if (normalizedSchedule.mode == ScheduleMode.MEDIA_QUEUE) {
+            items.map { item ->
+                val itemTime = item.scheduledTimeMillis ?: return@map item
+                val nextItem = ScheduleTimeUtils.computeNextTriggerMillis(
+                    baseTriggerMillis = itemTime,
+                    repeatType = normalizedSchedule.repeatType,
+                    repeatDaysMask = normalizedSchedule.repeatDaysMask,
+                    nowMillis = now
+                ) ?: itemTime
+                item.copy(scheduledTimeMillis = nextItem)
+            }
+        } else {
+            emptyList()
+        }
         val savedId = dao.saveScheduleWithItems(
             schedule = normalizedSchedule,
-            items = if (normalizedSchedule.mode == ScheduleMode.MEDIA_QUEUE) items else emptyList()
+            items = normalizedItems
         )
-        val newImages = if (normalizedSchedule.mode == ScheduleMode.MEDIA_QUEUE) {
-            items.filter { it.type == QueueItemType.IMAGE }.map { it.content }.toSet()
-        } else {
-            emptySet()
-        }
+        val newImages = normalizedItems
+            .filter { it.type == QueueItemType.IMAGE }
+            .map { it.content }
+            .toSet()
         val removedImages = oldImages - newImages
         if (removedImages.isNotEmpty()) {
             val allStillReferenced = dao.getAllReferencedImageFilenames().toSet()
             ScheduleMediaStore.deleteFilesQuietly(context, removedImages - allStillReferenced)
         }
         val persisted = normalizedSchedule.copy(id = savedId)
+        val persistedItems = dao.getQueueItemsForSchedule(savedId)
         if (persisted.isEnabled) {
-            alarmScheduler.schedule(persisted)
+            armTaskAlarms(persisted, persistedItems, now)
         } else {
-            alarmScheduler.cancel(savedId)
+            alarmScheduler.cancelAllForSchedule(savedId, persistedItems.map { it.id })
         }
         savedId
     }
 
     suspend fun setEnabled(schedule: ScheduleEntity, enabled: Boolean): Boolean =
         withContext(Dispatchers.IO) {
-            val targetTrigger = if (enabled) {
+            val now = System.currentTimeMillis()
+            val items = dao.getQueueItemsForSchedule(schedule.id)
+            if (!enabled) {
+                dao.updateScheduleState(schedule.id, enabled = false, triggerTimeMillis = schedule.triggerTimeMillis)
+                alarmScheduler.cancelAllForSchedule(schedule.id, items.map { it.id })
+                return@withContext true
+            }
+
+            val hasUnscheduled = schedule.mode == ScheduleMode.PROMPT ||
+                items.any { it.scheduledTimeMillis == null }
+            val nextMain = if (hasUnscheduled) {
                 ScheduleTimeUtils.computeNextTriggerMillis(
                     baseTriggerMillis = schedule.triggerTimeMillis,
                     repeatType = schedule.repeatType,
-                    repeatDaysMask = schedule.repeatDaysMask
-                ) ?: return@withContext false
+                    repeatDaysMask = schedule.repeatDaysMask,
+                    nowMillis = now
+                )
             } else {
-                schedule.triggerTimeMillis
+                null
             }
-            dao.updateScheduleState(schedule.id, enabled, targetTrigger)
-            val updated = schedule.copy(isEnabled = enabled, triggerTimeMillis = targetTrigger)
-            if (enabled) {
-                alarmScheduler.schedule(updated)
-            } else {
-                alarmScheduler.cancel(schedule.id)
+            val updatedItems = items.mapNotNull { item ->
+                val raw = item.scheduledTimeMillis ?: return@mapNotNull null
+                val next = ScheduleTimeUtils.computeNextTriggerMillis(
+                    baseTriggerMillis = raw,
+                    repeatType = schedule.repeatType,
+                    repeatDaysMask = schedule.repeatDaysMask,
+                    nowMillis = now
+                ) ?: return@mapNotNull null
+                if (next != raw) {
+                    dao.updateQueueItemScheduledTime(item.id, next)
+                }
+                item.copy(scheduledTimeMillis = next)
+            }
+            if (nextMain == null && updatedItems.isEmpty()) {
+                return@withContext false
+            }
+            val targetTrigger = nextMain ?: updatedItems.minOf { it.scheduledTimeMillis!! }
+            dao.updateScheduleState(schedule.id, enabled = true, triggerTimeMillis = targetTrigger)
+            val updated = schedule.copy(isEnabled = true, triggerTimeMillis = targetTrigger)
+            alarmScheduler.cancelAllForSchedule(schedule.id, items.map { it.id })
+            if (nextMain != null) {
+                alarmScheduler.schedule(updated.copy(triggerTimeMillis = nextMain))
+            }
+            for (item in updatedItems) {
+                alarmScheduler.scheduleItem(updated, item)
             }
             true
         }
 
     suspend fun deleteSchedule(scheduleId: Long) = withContext(Dispatchers.IO) {
-        alarmScheduler.cancel(scheduleId)
+        val oldItemIds = dao.getQueueItemIdsForSchedule(scheduleId)
+        alarmScheduler.cancelAllForSchedule(scheduleId, oldItemIds)
         val images = dao.getImageFilenamesForSchedule(scheduleId).toSet()
         dao.deleteScheduleById(scheduleId)
         if (images.isNotEmpty()) {
@@ -87,48 +149,134 @@ class ScheduleRepository(
         }
     }
 
-    suspend fun advanceOrDisableAfterFire(scheduleId: Long) = withContext(Dispatchers.IO) {
-        val loaded = dao.getByIdWithItems(scheduleId)?.schedule ?: return@withContext
-        if (!loaded.isEnabled) return@withContext
-        if (loaded.repeatType == RepeatType.ONCE) {
-            dao.updateScheduleState(loaded.id, enabled = false, triggerTimeMillis = loaded.triggerTimeMillis)
-            alarmScheduler.cancel(loaded.id)
-        } else {
-            val nextTrigger = ScheduleTimeUtils.computeNextTriggerMillis(
-                baseTriggerMillis = loaded.triggerTimeMillis,
-                repeatType = loaded.repeatType,
-                repeatDaysMask = loaded.repeatDaysMask,
-                nowMillis = System.currentTimeMillis() + 60_000L
-            )
-            if (nextTrigger != null) {
-                dao.updateScheduleState(loaded.id, enabled = true, triggerTimeMillis = nextTrigger)
-                alarmScheduler.schedule(loaded.copy(triggerTimeMillis = nextTrigger))
+    suspend fun advanceOrDisableAfterFire(scheduleId: Long, itemId: Long = -1L) =
+        withContext(Dispatchers.IO) {
+            val loaded = dao.getByIdWithItems(scheduleId) ?: return@withContext
+            val schedule = loaded.schedule
+            val items = loaded.items
+            if (!schedule.isEnabled) return@withContext
+            val futureThreshold = System.currentTimeMillis() + 60_000L
+            val now = System.currentTimeMillis()
+
+            if (itemId > 0L) {
+                val firedItem = items.firstOrNull { it.id == itemId }
+                if (schedule.repeatType != RepeatType.ONCE && firedItem?.scheduledTimeMillis != null) {
+                    val nextItem = ScheduleTimeUtils.computeNextTriggerMillis(
+                        baseTriggerMillis = firedItem.scheduledTimeMillis,
+                        repeatType = schedule.repeatType,
+                        repeatDaysMask = schedule.repeatDaysMask,
+                        nowMillis = futureThreshold
+                    )
+                    if (nextItem != null) {
+                        dao.updateQueueItemScheduledTime(firedItem.id, nextItem)
+                        alarmScheduler.scheduleItem(schedule, firedItem.copy(scheduledTimeMillis = nextItem))
+                    } else {
+                        alarmScheduler.cancelItem(schedule.id, firedItem.id)
+                    }
+                } else {
+                    alarmScheduler.cancelItem(schedule.id, itemId)
+                }
+                if (schedule.repeatType == RepeatType.ONCE) {
+                    val hasPendingMain = (schedule.mode == ScheduleMode.PROMPT ||
+                        items.any { it.scheduledTimeMillis == null }) &&
+                        schedule.triggerTimeMillis > now + 1_000L
+                    val hasOtherPendingItem = items.any {
+                        it.id != itemId && (it.scheduledTimeMillis ?: 0L) > now + 1_000L
+                    }
+                    if (!hasPendingMain && !hasOtherPendingItem) {
+                        dao.updateScheduleState(schedule.id, enabled = false, triggerTimeMillis = schedule.triggerTimeMillis)
+                    }
+                }
+                return@withContext
+            }
+
+            if (schedule.repeatType == RepeatType.ONCE) {
+                alarmScheduler.cancel(schedule.id)
+                val hasPendingItem = items.any { (it.scheduledTimeMillis ?: 0L) > now + 1_000L }
+                if (!hasPendingItem) {
+                    dao.updateScheduleState(schedule.id, enabled = false, triggerTimeMillis = schedule.triggerTimeMillis)
+                }
             } else {
-                dao.updateScheduleState(loaded.id, enabled = false, triggerTimeMillis = loaded.triggerTimeMillis)
-                alarmScheduler.cancel(loaded.id)
+                val nextTrigger = ScheduleTimeUtils.computeNextTriggerMillis(
+                    baseTriggerMillis = schedule.triggerTimeMillis,
+                    repeatType = schedule.repeatType,
+                    repeatDaysMask = schedule.repeatDaysMask,
+                    nowMillis = futureThreshold
+                )
+                if (nextTrigger != null) {
+                    dao.updateScheduleState(schedule.id, enabled = true, triggerTimeMillis = nextTrigger)
+                    alarmScheduler.schedule(schedule.copy(triggerTimeMillis = nextTrigger))
+                } else {
+                    alarmScheduler.cancel(schedule.id)
+                    val hasPendingItem = items.any { it.scheduledTimeMillis != null }
+                    if (!hasPendingItem) {
+                        dao.updateScheduleState(schedule.id, enabled = false, triggerTimeMillis = schedule.triggerTimeMillis)
+                    }
+                }
             }
         }
-    }
 
     suspend fun rescheduleAllEnabled() = withContext(Dispatchers.IO) {
         val enabledList = dao.getEnabledSchedules()
         val now = System.currentTimeMillis()
         for (schedule in enabledList) {
-            val nextTrigger = ScheduleTimeUtils.computeNextTriggerMillis(
+            val items = dao.getQueueItemsForSchedule(schedule.id)
+            val armed = armTaskAlarms(schedule, items, now)
+            if (!armed) {
+                dao.updateScheduleState(schedule.id, enabled = false, triggerTimeMillis = schedule.triggerTimeMillis)
+                alarmScheduler.cancelAllForSchedule(schedule.id, items.map { it.id })
+            }
+        }
+    }
+
+    private suspend fun armTaskAlarms(
+        schedule: ScheduleEntity,
+        items: List<QueueItemEntity>,
+        now: Long
+    ): Boolean {
+        var armedAny = false
+        val hasUnscheduled = schedule.mode == ScheduleMode.PROMPT ||
+            items.any { it.scheduledTimeMillis == null }
+        if (hasUnscheduled) {
+            val nextMain = ScheduleTimeUtils.computeNextTriggerMillis(
                 baseTriggerMillis = schedule.triggerTimeMillis,
                 repeatType = schedule.repeatType,
                 repeatDaysMask = schedule.repeatDaysMask,
                 nowMillis = now
             )
-            if (nextTrigger != null) {
-                if (nextTrigger != schedule.triggerTimeMillis) {
-                    dao.updateScheduleState(schedule.id, enabled = true, triggerTimeMillis = nextTrigger)
+            if (nextMain != null) {
+                if (nextMain != schedule.triggerTimeMillis) {
+                    dao.updateScheduleState(schedule.id, enabled = true, triggerTimeMillis = nextMain)
                 }
-                alarmScheduler.schedule(schedule.copy(triggerTimeMillis = nextTrigger))
-            } else {
-                dao.updateScheduleState(schedule.id, enabled = false, triggerTimeMillis = schedule.triggerTimeMillis)
-                alarmScheduler.cancel(schedule.id)
+                if (alarmScheduler.schedule(schedule.copy(triggerTimeMillis = nextMain))) {
+                    armedAny = true
+                }
+            }
+        } else {
+            alarmScheduler.cancel(schedule.id)
+        }
+
+        if (schedule.mode == ScheduleMode.MEDIA_QUEUE) {
+            for (item in items) {
+                val rawTime = item.scheduledTimeMillis ?: continue
+                val nextItem = ScheduleTimeUtils.computeNextTriggerMillis(
+                    baseTriggerMillis = rawTime,
+                    repeatType = schedule.repeatType,
+                    repeatDaysMask = schedule.repeatDaysMask,
+                    nowMillis = now
+                )
+                if (nextItem != null) {
+                    if (nextItem != rawTime) {
+                        dao.updateQueueItemScheduledTime(item.id, nextItem)
+                    }
+                    if (alarmScheduler.scheduleItem(schedule, item.copy(scheduledTimeMillis = nextItem))) {
+                        armedAny = true
+                    }
+                } else {
+                    alarmScheduler.cancelItem(schedule.id, item.id)
+                }
             }
         }
+        return armedAny
     }
 }

@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
@@ -45,6 +46,10 @@ class ScreenCaptureService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile
     private var lastCaptureMs = 0L
+    @Volatile
+    private var currentCaptureW = 0
+    @Volatile
+    private var currentCaptureH = 0
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
@@ -58,10 +63,16 @@ class ScreenCaptureService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        isServiceStartingOrRunning = true
         createNotificationChannel()
         val thread = HandlerThread("SkyPilotCapture").apply { start() }
         captureThread = thread
         captureHandler = Handler(thread.looper)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        resizeProjectionIfNeeded()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -103,6 +114,7 @@ class ScreenCaptureService : Service() {
     }
 
     override fun onDestroy() {
+        isServiceStartingOrRunning = false
         stopCaptureInternal(fromCallback = false)
         captureThread?.quitSafely()
         captureThread = null
@@ -122,15 +134,48 @@ class ScreenCaptureService : Service() {
             mediaProjection = projection
             projection.registerCallback(projectionCallback, mainHandler)
 
-            val (rawW, rawH, dpi) = displayMetrics()
-            val scale = MAX_FRAME_EDGE.toFloat() / max(rawW, rawH).toFloat()
-            val captureW = if (scale < 1f) (rawW * scale).toInt().coerceAtLeast(160) else rawW
-            val captureH = if (scale < 1f) (rawH * scale).toInt().coerceAtLeast(160) else rawH
+            val (captureW, captureH, dpi) = computeCaptureDimensions()
+            currentCaptureW = captureW
+            currentCaptureH = captureH
             val workerHandler = captureHandler ?: mainHandler
 
-            val reader = ImageReader.newInstance(captureW, captureH, PixelFormat.RGBA_8888, 2)
+            val reader = createConfiguredImageReader(captureW, captureH, workerHandler)
             imageReader = reader
-            reader.setOnImageAvailableListener({ r ->
+
+            virtualDisplay = projection.createVirtualDisplay(
+                "SkyPilotCapture",
+                captureW,
+                captureH,
+                dpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                reader.surface,
+                null,
+                workerHandler
+            )
+            _isCapturing.value = true
+            true
+        } catch (e: Exception) {
+            _lastError.value = e.message ?: "Screen capture failed to start."
+            stopCaptureInternal(fromCallback = false)
+            false
+        }
+    }
+
+    private fun computeCaptureDimensions(): Triple<Int, Int, Int> {
+        val (rawW, rawH, dpi) = displayMetrics()
+        val scale = MAX_FRAME_EDGE.toFloat() / max(rawW, rawH).toFloat()
+        val captureW = if (scale < 1f) (rawW * scale).toInt().coerceAtLeast(160) else rawW
+        val captureH = if (scale < 1f) (rawH * scale).toInt().coerceAtLeast(160) else rawH
+        return Triple(captureW, captureH, dpi)
+    }
+
+    private fun createConfiguredImageReader(
+        captureW: Int,
+        captureH: Int,
+        workerHandler: Handler
+    ): ImageReader {
+        return ImageReader.newInstance(captureW, captureH, PixelFormat.RGBA_8888, 2).apply {
+            setOnImageAvailableListener({ r ->
                 val now = System.currentTimeMillis()
                 val image = try {
                     r.acquireLatestImage()
@@ -158,23 +203,31 @@ class ScreenCaptureService : Service() {
                     }
                 }
             }, workerHandler)
+        }
+    }
 
-            virtualDisplay = projection.createVirtualDisplay(
-                "SkyPilotCapture",
-                captureW,
-                captureH,
-                dpi,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                reader.surface,
-                null,
-                workerHandler
-            )
-            _isCapturing.value = true
-            true
-        } catch (e: Exception) {
-            _lastError.value = e.message ?: "Screen capture failed to start."
-            stopCaptureInternal(fromCallback = false)
-            false
+    private fun resizeProjectionIfNeeded() {
+        val display = virtualDisplay ?: return
+        if (mediaProjection == null || !_isCapturing.value) return
+        val (newW, newH, dpi) = computeCaptureDimensions()
+        if (newW == currentCaptureW && newH == currentCaptureH) return
+        val workerHandler = captureHandler ?: mainHandler
+        workerHandler.post {
+            if (virtualDisplay !== display || mediaProjection == null || !_isCapturing.value) return@post
+            try {
+                val oldReader = imageReader
+                val newReader = createConfiguredImageReader(newW, newH, workerHandler)
+                imageReader = newReader
+                currentCaptureW = newW
+                currentCaptureH = newH
+                lastCaptureMs = 0L
+                forceNextFrame = true
+                display.resize(newW, newH, dpi)
+                display.setSurface(newReader.surface)
+                oldReader?.setOnImageAvailableListener(null, null)
+                oldReader?.close()
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -258,6 +311,8 @@ class ScreenCaptureService : Service() {
         _isCapturing.value = false
         _latestFrameBase64.value = null
         lastCaptureMs = 0L
+        currentCaptureW = 0
+        currentCaptureH = 0
         if (!fromCallback) {
             _lastError.value = null
         }
@@ -332,6 +387,9 @@ class ScreenCaptureService : Service() {
         @Volatile
         private var forceNextFrame = false
 
+        @Volatile
+        private var isServiceStartingOrRunning = false
+
         private val frameSeq = AtomicLong(0L)
 
         private val _isCapturing = MutableStateFlow(false)
@@ -376,21 +434,24 @@ class ScreenCaptureService : Service() {
                 putExtra(EXTRA_RESULT_DATA, data)
             }
             try {
+                isServiceStartingOrRunning = true
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     context.startForegroundService(intent)
                 } else {
                     context.startService(intent)
                 }
             } catch (e: Exception) {
+                isServiceStartingOrRunning = false
                 _lastError.value = e.message ?: "Unable to launch screen capture service."
             }
         }
 
         fun stop(context: Context) {
-            val wasRunning = _isCapturing.value
+            val shouldStop = _isCapturing.value || isServiceStartingOrRunning
             _isCapturing.value = false
             _latestFrameBase64.value = null
-            if (!wasRunning) return
+            isServiceStartingOrRunning = false
+            if (!shouldStop) return
             val intent = Intent(context, ScreenCaptureService::class.java)
             try {
                 context.stopService(intent)

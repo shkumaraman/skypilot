@@ -596,8 +596,13 @@ object LocalCommandRouter {
         if (MULTI_STEP_MARKERS.any { padded.contains(it) }) return null
         if (QUESTION_CONTAINS_MARKERS.any { text.contains(it) } || words.any { it in QUESTION_WORDS }) return null
 
-        // Bail out on negated device commands so AI handles nuanced phrasing accurately
-        if (words.any { it in NEGATION_WORDS }) return null
+        // Bail out on negated device commands so AI handles nuanced phrasing accurately,
+        // without misclassifying the literal "do not disturb" feature name as a negation.
+        val negationCheckWords = text
+            .replace(Regex("\\bdo\\s+not\\s+disturb\\b"), " ")
+            .split(Regex("\\s+"))
+            .filter { it.isNotBlank() }
+        if (negationCheckWords.any { it in NEGATION_WORDS }) return null
 
         val stripped = stripPolitePrefix(text)
 

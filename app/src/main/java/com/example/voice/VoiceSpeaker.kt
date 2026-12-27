@@ -28,6 +28,7 @@ class VoiceSpeaker(
 
     private var tts: TextToSpeech? = null
     private var pendingText: String? = null
+    private var lastInitAttemptMs: Long = 0L
 
     private val _isSpeaking = MutableStateFlow(false)
     val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
@@ -42,6 +43,7 @@ class VoiceSpeaker(
     }
 
     private fun initTts() {
+        lastInitAttemptMs = System.currentTimeMillis()
         try {
             tts = TextToSpeech(appContext) { status ->
                 if (status == TextToSpeech.SUCCESS) {
@@ -54,6 +56,13 @@ class VoiceSpeaker(
                     }
                 } else {
                     initialized = false
+                    mainHandler.post {
+                        try {
+                            tts?.shutdown()
+                        } catch (_: Exception) {
+                        }
+                        tts = null
+                    }
                 }
             }.apply {
                 setOnUtteranceProgressListener(object : UtteranceProgressListener() {
@@ -98,7 +107,9 @@ class VoiceSpeaker(
             if (!enabledProvider()) return@post
             if (!initialized || tts == null) {
                 pendingText = cleaned
-                if (tts == null) initTts()
+                if (tts == null && System.currentTimeMillis() - lastInitAttemptMs >= INIT_RETRY_COOLDOWN_MS) {
+                    initTts()
+                }
                 return@post
             }
             speakInternal(cleaned)
@@ -207,6 +218,7 @@ class VoiceSpeaker(
     companion object {
         private const val ECHO_TAIL_COOLDOWN_MS = 280L
         private const val MAX_SPEECH_LOCK_MS = 12_000L
+        private const val INIT_RETRY_COOLDOWN_MS = 3_000L
 
         internal fun detectSpeechLanguageTag(
             text: String,

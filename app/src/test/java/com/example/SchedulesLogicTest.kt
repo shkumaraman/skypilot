@@ -129,4 +129,44 @@ class SchedulesLogicTest {
         )
         assertTrue(ScheduleTimeUtils.formatDaysMask(0b0011111).contains("Mon"))
     }
+
+    @Test
+    fun validatorHandlesPerItemScheduledTimes() {
+        val now = ScheduleTimeUtils.buildTriggerMillis(2026, Calendar.JUNE, 10, 10, 0)
+        val past = now - 10 * 60_000L
+        val future1 = now + 60 * 60_000L
+        val future2 = now + 120 * 60_000L
+
+        assertEquals(
+            ScheduleValidationError.PastItemTime,
+            ScheduleValidator.validate(
+                title = "Hourly images",
+                triggerTimeMillis = future1,
+                repeatType = RepeatType.ONCE,
+                repeatDaysMask = 0,
+                mode = ScheduleMode.MEDIA_QUEUE,
+                promptText = "",
+                queueItems = listOf(
+                    QueueDraftItem(1L, QueueItemType.IMAGE, "img_1.jpg", repeatCount = 1, scheduledTimeMillis = past)
+                ),
+                nowMillis = now
+            )
+        )
+
+        assertNull(
+            ScheduleValidator.validate(
+                title = "Hourly images",
+                triggerTimeMillis = past,
+                repeatType = RepeatType.ONCE,
+                repeatDaysMask = 0,
+                mode = ScheduleMode.MEDIA_QUEUE,
+                promptText = "",
+                queueItems = listOf(
+                    QueueDraftItem(1L, QueueItemType.IMAGE, "img_1.jpg", repeatCount = 1, scheduledTimeMillis = future1),
+                    QueueDraftItem(2L, QueueItemType.MESSAGE, "Update", repeatCount = 2, scheduledTimeMillis = future2)
+                ),
+                nowMillis = now
+            )
+        )
+    }
 }

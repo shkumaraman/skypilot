@@ -207,8 +207,12 @@
     <string name="schedules_lock_screen_note">For unattended execution, please set device Screen Lock to None or Swipe.</string>
     <string name="schedules_mode_badge_prompt">Prompt</string>
     <string name="schedules_mode_badge_queue">Queue · %1$d</string>
+    <string name="schedules_timed_badge">%1$d timed</string>
+    <string name="schedules_item_schedule_toggle">Schedule time</string>
+    <string name="schedules_item_schedule_hint">Runs at this time automatically (repeats x%1$d in sequence).</string>
     <string name="schedules_validation_title">Enter a title for this task.</string>
     <string name="schedules_validation_past">Choose a future date and time.</string>
+    <string name="schedules_validation_item_past">Set a future time for each scheduled item.</string>
     <string name="schedules_validation_days">Select at least one day for custom repeat.</string>
     <string name="schedules_validation_prompt">Enter a prompt to execute.</string>
     <string name="schedules_validation_queue_empty">Add at least one image or message to the queue.</string>
@@ -222,8 +226,6 @@
     <string name="notification_schedule_stop">Stop</string>
     <string name="notification_schedule_done_title">Task completed</string>
     <string name="notification_schedule_failed_title">Task stopped</string>
-    <string name="schedules_run_now">Run now</string>
-    <string name="schedules_run_triggered">Started task</string>
     <string name="schedules_toggle_desc">Enable or disable task</string>
     <string name="schedules_lock_guide_title">Remove Screen Lock for Auto-Run</string>
     <string name="schedules_lock_guide_step_1">Open Security</string>

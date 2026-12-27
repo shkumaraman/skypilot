@@ -39,7 +39,8 @@ data class QueueDraftItem(
     val type: QueueItemType,
     val content: String,
     val repeatCount: Int = 1,
-    val isNewlyCopiedFile: Boolean = false
+    val isNewlyCopiedFile: Boolean = false,
+    val scheduledTimeMillis: Long? = null
 )
 
 object ScheduleTimeUtils {
@@ -183,6 +184,7 @@ object ScheduleTimeUtils {
 sealed class ScheduleValidationError {
     data object BlankTitle : ScheduleValidationError()
     data object PastTriggerTime : ScheduleValidationError()
+    data object PastItemTime : ScheduleValidationError()
     data object EmptyCustomDays : ScheduleValidationError()
     data object BlankPrompt : ScheduleValidationError()
     data object EmptyQueue : ScheduleValidationError()
@@ -204,22 +206,41 @@ object ScheduleValidator {
         if (repeatType == RepeatType.CUSTOM_DAYS && (repeatDaysMask and ScheduleTimeUtils.ALL_DAYS_MASK) == 0) {
             return ScheduleValidationError.EmptyCustomDays
         }
-        val nextTrigger = ScheduleTimeUtils.computeNextTriggerMillis(
-            baseTriggerMillis = triggerTimeMillis,
-            repeatType = repeatType,
-            repeatDaysMask = repeatDaysMask,
-            nowMillis = nowMillis
-        )
-        if (nextTrigger == null) return ScheduleValidationError.PastTriggerTime
-
         when (mode) {
             ScheduleMode.PROMPT -> {
+                val nextTrigger = ScheduleTimeUtils.computeNextTriggerMillis(
+                    baseTriggerMillis = triggerTimeMillis,
+                    repeatType = repeatType,
+                    repeatDaysMask = repeatDaysMask,
+                    nowMillis = nowMillis
+                )
+                if (nextTrigger == null) return ScheduleValidationError.PastTriggerTime
                 if (promptText.isBlank()) return ScheduleValidationError.BlankPrompt
             }
             ScheduleMode.MEDIA_QUEUE -> {
                 if (queueItems.isEmpty()) return ScheduleValidationError.EmptyQueue
                 if (queueItems.any { it.type == QueueItemType.MESSAGE && it.content.isBlank() }) {
                     return ScheduleValidationError.BlankMessageItem
+                }
+                val hasUnscheduled = queueItems.any { it.scheduledTimeMillis == null }
+                if (hasUnscheduled) {
+                    val nextTrigger = ScheduleTimeUtils.computeNextTriggerMillis(
+                        baseTriggerMillis = triggerTimeMillis,
+                        repeatType = repeatType,
+                        repeatDaysMask = repeatDaysMask,
+                        nowMillis = nowMillis
+                    )
+                    if (nextTrigger == null) return ScheduleValidationError.PastTriggerTime
+                }
+                for (item in queueItems) {
+                    val itemTime = item.scheduledTimeMillis ?: continue
+                    val nextItemTrigger = ScheduleTimeUtils.computeNextTriggerMillis(
+                        baseTriggerMillis = itemTime,
+                        repeatType = repeatType,
+                        repeatDaysMask = repeatDaysMask,
+                        nowMillis = nowMillis
+                    )
+                    if (nextItemTrigger == null) return ScheduleValidationError.PastItemTime
                 }
             }
         }

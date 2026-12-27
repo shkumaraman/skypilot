@@ -98,8 +98,14 @@ object UiTreeExtractor {
                 text.isNotEmpty() || desc.isNotEmpty() || hint.isNotEmpty()
 
             if (isOnScreen && meaningful) {
-                val cx = rect.centerX().coerceIn(0, screenWidth)
-                val cy = rect.centerY().coerceIn(0, screenHeight)
+                val maxX = (screenWidth - 1).coerceAtLeast(0)
+                val maxY = (screenHeight - 1).coerceAtLeast(0)
+                val visLeft = rect.left.coerceIn(0, maxX)
+                val visTop = rect.top.coerceIn(0, maxY)
+                val visRight = rect.right.coerceIn(visLeft, maxX)
+                val visBottom = rect.bottom.coerceIn(visTop, maxY)
+                val cx = (visLeft + visRight) / 2
+                val cy = (visTop + visBottom) / 2
                 val effectiveHint = if (isCanvasSurface && hint.isEmpty() && text.isEmpty() && desc.isEmpty()) {
                     "canvas_surface"
                 } else {
@@ -123,10 +129,10 @@ object UiTreeExtractor {
                             checked = checked,
                             enabled = enabled,
                             hint = effectiveHint,
-                            left = rect.left.coerceIn(0, screenWidth),
-                            top = rect.top.coerceIn(0, screenHeight),
-                            right = rect.right.coerceIn(0, screenWidth),
-                            bottom = rect.bottom.coerceIn(0, screenHeight)
+                            left = visLeft,
+                            top = visTop,
+                            right = visRight,
+                            bottom = visBottom
                         )
                     )
                 }

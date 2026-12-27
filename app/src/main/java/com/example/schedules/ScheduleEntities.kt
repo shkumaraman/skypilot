@@ -39,5 +39,6 @@ data class QueueItemEntity(
     val type: QueueItemType,
     val content: String,
     val repeatCount: Int = 1,
-    val orderIndex: Int = 0
+    val orderIndex: Int = 0,
+    val scheduledTimeMillis: Long? = null
 )

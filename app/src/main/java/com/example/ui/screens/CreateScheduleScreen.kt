@@ -77,6 +77,9 @@ fun CreateScheduleScreen(
     onAddMessage: () -> Unit,
     onQueueMessageChange: (Long, String) -> Unit,
     onQueueRepeatDelta: (Long, Int) -> Unit,
+    onToggleQueueItemSchedule: (Long, Boolean) -> Unit,
+    onQueueItemDateChange: (Long, Int, Int, Int) -> Unit,
+    onQueueItemTimeChange: (Long, Int, Int) -> Unit,
     onMoveQueueItem: (Long, Boolean) -> Unit,
     onRemoveQueueItem: (Long) -> Unit,
     onSave: () -> Unit,
@@ -431,8 +434,12 @@ fun CreateScheduleScreen(
                             index = index,
                             totalCount = state.queueItems.size,
                             item = item,
+                            repeatType = state.repeatType,
                             onMessageChange = { onQueueMessageChange(item.localKey, it) },
                             onRepeatDelta = { onQueueRepeatDelta(item.localKey, it) },
+                            onToggleSchedule = { enabled -> onToggleQueueItemSchedule(item.localKey, enabled) },
+                            onItemDateChange = { y, m, d -> onQueueItemDateChange(item.localKey, y, m, d) },
+                            onItemTimeChange = { h, min -> onQueueItemTimeChange(item.localKey, h, min) },
                             onMoveUp = { onMoveQueueItem(item.localKey, true) },
                             onMoveDown = { onMoveQueueItem(item.localKey, false) },
                             onRemove = { onRemoveQueueItem(item.localKey) }
@@ -443,6 +450,7 @@ fun CreateScheduleScreen(
                 val errorRes = when (state.validationError) {
                     ScheduleValidationError.BlankTitle -> R.string.schedules_validation_title
                     ScheduleValidationError.PastTriggerTime -> R.string.schedules_validation_past
+                    ScheduleValidationError.PastItemTime -> R.string.schedules_validation_item_past
                     ScheduleValidationError.EmptyCustomDays -> R.string.schedules_validation_days
                     ScheduleValidationError.BlankPrompt -> R.string.schedules_validation_prompt
                     ScheduleValidationError.EmptyQueue -> R.string.schedules_validation_queue_empty

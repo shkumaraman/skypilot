@@ -15,6 +15,7 @@ class ScheduleAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val scheduleId = intent.getLongExtra(ScheduleAlarmScheduler.EXTRA_SCHEDULE_ID, -1L)
         if (scheduleId <= 0L) return
+        val itemId = intent.getLongExtra(ScheduleAlarmScheduler.EXTRA_QUEUE_ITEM_ID, -1L)
 
         val powerManager = context.getSystemService(PowerManager::class.java)
         @Suppress("DEPRECATION")
@@ -38,8 +39,8 @@ class ScheduleAlarmReceiver : BroadcastReceiver() {
                 val loaded = app?.scheduleRepository?.getScheduleWithItems(scheduleId)
                 val title = loaded?.schedule?.title.orEmpty()
 
-                // Re-arm repeating schedules or disable one-time schedules right away
-                app?.scheduleRepository?.advanceOrDisableAfterFire(scheduleId)
+                // Re-arm repeating tasks/items or disable one-time tasks once all pending alarms finish
+                app?.scheduleRepository?.advanceOrDisableAfterFire(scheduleId, itemId)
 
                 if (loaded == null || !loaded.schedule.isEnabled) {
                     return@launch
@@ -49,16 +50,18 @@ class ScheduleAlarmReceiver : BroadcastReceiver() {
                     ScheduleNotificationHelper.postLockedFallbackNotification(
                         context = context,
                         scheduleId = scheduleId,
-                        title = title
+                        title = title,
+                        itemId = itemId
                     )
                 } else {
                     runCatching {
-                        ScheduleRunnerService.start(context, scheduleId)
+                        ScheduleRunnerService.start(context, scheduleId, itemId)
                     }.onFailure {
                         ScheduleNotificationHelper.postLockedFallbackNotification(
                             context = context,
                             scheduleId = scheduleId,
-                            title = title
+                            title = title,
+                            itemId = itemId
                         )
                     }
                 }

@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.app.DatePickerDialog
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,11 +25,14 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.BrokenImage
+import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -36,8 +40,10 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
@@ -63,8 +69,10 @@ import com.example.R
 import com.example.device.InstalledAppEntry
 import com.example.schedules.QueueDraftItem
 import com.example.schedules.QueueItemType
+import com.example.schedules.RepeatType
 import com.example.schedules.ScheduleMediaStore
 import com.example.schedules.ScheduleTimeUtils
+import java.util.Calendar
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -276,14 +284,39 @@ fun QueueItemCard(
     index: Int,
     totalCount: Int,
     item: QueueDraftItem,
+    repeatType: RepeatType,
     onMessageChange: (String) -> Unit,
     onRepeatDelta: (Int) -> Unit,
+    onToggleSchedule: (Boolean) -> Unit,
+    onItemDateChange: (year: Int, monthZeroBased: Int, dayOfMonth: Int) -> Unit,
+    onItemTimeChange: (hour: Int, minute: Int) -> Unit,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
     onRemove: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    var showItemTimePicker by remember { mutableStateOf(false) }
+
+    val itemTimeMillis = item.scheduledTimeMillis
+    val isItemScheduled = itemTimeMillis != null
+    val itemCal = remember(itemTimeMillis) {
+        Calendar.getInstance().apply {
+            timeInMillis = itemTimeMillis ?: System.currentTimeMillis()
+        }
+    }
+    if (showItemTimePicker && itemTimeMillis != null) {
+        ScheduleTimePickerDialog(
+            initialHour = itemCal.get(Calendar.HOUR_OF_DAY),
+            initialMinute = itemCal.get(Calendar.MINUTE),
+            onDismiss = { showItemTimePicker = false },
+            onConfirm = { h, m ->
+                showItemTimePicker = false
+                onItemTimeChange(h, m)
+            }
+        )
+    }
+
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -471,6 +504,104 @@ fun QueueItemCard(
                             )
                         }
                     }
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Schedule,
+                    contentDescription = null,
+                    tint = if (isItemScheduled) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = stringResource(R.string.schedules_item_schedule_toggle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (isItemScheduled) MaterialTheme.colorScheme.onSurface
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(
+                    checked = isItemScheduled,
+                    onCheckedChange = onToggleSchedule,
+                    modifier = Modifier.testTag("queue_schedule_toggle_$index")
+                )
+            }
+
+            AnimatedVisibility(visible = isItemScheduled) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (repeatType == RepeatType.ONCE) {
+                            OutlinedButton(
+                                onClick = {
+                                    showScheduleDatePicker(
+                                        context = context,
+                                        year = itemCal.get(Calendar.YEAR),
+                                        monthZeroBased = itemCal.get(Calendar.MONTH),
+                                        dayOfMonth = itemCal.get(Calendar.DAY_OF_MONTH),
+                                        onDateSelected = onItemDateChange
+                                    )
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("queue_item_date_$index")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.CalendarToday,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = ScheduleTimeUtils.formatDate(
+                                        itemCal.get(Calendar.YEAR),
+                                        itemCal.get(Calendar.MONTH),
+                                        itemCal.get(Calendar.DAY_OF_MONTH)
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = { showItemTimePicker = true },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("queue_item_time_$index")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Schedule,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = ScheduleTimeUtils.formatTime(
+                                    itemCal.get(Calendar.HOUR_OF_DAY),
+                                    itemCal.get(Calendar.MINUTE)
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Text(
+                        text = stringResource(R.string.schedules_item_schedule_hint, item.repeatCount),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }

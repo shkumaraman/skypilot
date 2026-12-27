@@ -61,33 +61,59 @@ class SkyPilotNotificationListenerService : NotificationListenerService() {
 
     private fun syncFromActiveNotifications() {
         try {
-            cachedNotifications.clear()
-            replyTargets.clear()
-            activeNotifications?.forEach { upsertNotification(it) }
+            val active = activeNotifications ?: return
+            val nextNotifications = LinkedHashMap<String, CachedNotification>(active.size)
+            val nextReplyTargets = LinkedHashMap<String, ReplyActionTarget>()
+            for (sbn in active) {
+                val parsed = buildCachedNotification(sbn) ?: continue
+                nextNotifications[sbn.key] = parsed.first
+                if (parsed.second != null) {
+                    nextReplyTargets[sbn.key] = parsed.second!!
+                }
+            }
+            // Atomically update entries before pruning stale keys so concurrent sendReply never sees an empty cache
+            cachedNotifications.putAll(nextNotifications)
+            replyTargets.putAll(nextReplyTargets)
+            cachedNotifications.keys.retainAll(nextNotifications.keys)
+            replyTargets.keys.retainAll(nextReplyTargets.keys)
         } catch (_: Exception) {
         }
     }
 
     private fun upsertNotification(sbn: StatusBarNotification) {
+        val parsed = buildCachedNotification(sbn) ?: return
+        cachedNotifications[sbn.key] = parsed.first
+        if (parsed.second != null) {
+            replyTargets[sbn.key] = parsed.second!!
+        } else {
+            replyTargets.remove(sbn.key)
+        }
+    }
+
+    private fun buildCachedNotification(sbn: StatusBarNotification): Pair<CachedNotification, ReplyActionTarget?>? {
         val pkg = sbn.packageName.orEmpty()
-        if (pkg.isBlank() || pkg == packageName) return
-        val notif = sbn.notification ?: return
+        if (pkg.isBlank() || pkg == packageName) return null
+        val notif = sbn.notification ?: return null
         val isOngoing = (notif.flags and Notification.FLAG_ONGOING_EVENT) != 0 ||
             (notif.flags and Notification.FLAG_FOREGROUND_SERVICE) != 0
-        if (isOngoing) return
+        if (isOngoing) return null
 
         val extras = notif.extras
         val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
         val bigText = extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim().orEmpty()
         val plainText = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
         val subText = extras?.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim().orEmpty()
-        val body = bigText.ifEmpty { plainText }.ifEmpty { subText }
-        if (title.isEmpty() && body.isEmpty()) return
+        val latestMessagingText = extractLatestMessagingText(extras)
+        val body = latestMessagingText
+            .ifEmpty { bigText }
+            .ifEmpty { plainText }
+            .ifEmpty { subText }
+        if (title.isEmpty() && body.isEmpty()) return null
 
         val appLabel = resolveAppLabel(pkg)
         val replyTarget = extractReplyTarget(notif)
         val isSummary = (notif.flags and Notification.FLAG_GROUP_SUMMARY) != 0
-        cachedNotifications[sbn.key] = CachedNotification(
+        val cached = CachedNotification(
             key = sbn.key,
             packageName = pkg,
             appLabel = appLabel,
@@ -97,10 +123,22 @@ class SkyPilotNotificationListenerService : NotificationListenerService() {
             canReply = replyTarget != null,
             isGroupSummary = isSummary
         )
-        if (replyTarget != null) {
-            replyTargets[sbn.key] = replyTarget
-        } else {
-            replyTargets.remove(sbn.key)
+        return cached to replyTarget
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractLatestMessagingText(extras: Bundle?): String {
+        if (extras == null) return ""
+        return try {
+            val rawMessages = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                extras.getParcelableArray(Notification.EXTRA_MESSAGES, Bundle::class.java)
+            } else {
+                extras.getParcelableArray(Notification.EXTRA_MESSAGES)
+            } ?: return ""
+            val lastBundle = rawMessages.lastOrNull() as? Bundle ?: return ""
+            lastBundle.getCharSequence("text")?.toString()?.trim().orEmpty()
+        } catch (_: Exception) {
+            ""
         }
     }
 
@@ -243,8 +281,17 @@ class SkyPilotNotificationListenerService : NotificationListenerService() {
             service.syncFromActiveNotifications()
             val q = targetQuery.trim().lowercase()
             val clearAll = q.isEmpty() || q in setOf("all", "sab", "clear", "*")
-            val items = cachedNotifications.values.toList()
-            if (items.isEmpty()) return "no active notifications to clear"
+            val allItems = cachedNotifications.values.toList()
+            if (allItems.isEmpty()) return "no active notifications to clear"
+            val nonSummaryPkgs = allItems.asSequence()
+                .filter { !it.isGroupSummary }
+                .map { it.packageName }
+                .toHashSet()
+            val items = if (clearAll) {
+                allItems
+            } else {
+                allItems.filter { !(it.isGroupSummary && it.packageName in nonSummaryPkgs) }
+            }
             var count = 0
             for (item in items) {
                 val matches = clearAll ||

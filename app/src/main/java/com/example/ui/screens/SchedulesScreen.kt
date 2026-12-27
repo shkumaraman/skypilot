@@ -29,7 +29,6 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -128,6 +127,9 @@ fun SchedulesScreen(
             onAddMessage = viewModel::addMessageItem,
             onQueueMessageChange = viewModel::updateQueueMessageContent,
             onQueueRepeatDelta = viewModel::updateQueueRepeatCount,
+            onToggleQueueItemSchedule = viewModel::toggleQueueItemSchedule,
+            onQueueItemDateChange = viewModel::updateQueueItemDate,
+            onQueueItemTimeChange = viewModel::updateQueueItemTime,
             onMoveQueueItem = viewModel::moveQueueItem,
             onRemoveQueueItem = viewModel::removeQueueItem,
             onSave = viewModel::saveEditor,
@@ -287,7 +289,6 @@ fun SchedulesScreen(
                             entry = entry,
                             onClick = { viewModel.openEditEditor(entry) },
                             onToggle = { enabled -> viewModel.toggleSchedule(entry.schedule, enabled) },
-                            onRunNow = { viewModel.runScheduleNow(entry.schedule.id) },
                             onDelete = { pendingDeleteId = entry.schedule.id }
                         )
                     }
@@ -324,7 +325,6 @@ private fun ScheduleCard(
     entry: ScheduleWithItems,
     onClick: () -> Unit,
     onToggle: (Boolean) -> Unit,
-    onRunNow: () -> Unit,
     onDelete: () -> Unit
 ) {
     val schedule = entry.schedule
@@ -333,6 +333,19 @@ private fun ScheduleCard(
         stringResource(R.string.schedules_mode_badge_prompt)
     } else {
         stringResource(R.string.schedules_mode_badge_queue, entry.items.size)
+    }
+    val timedItemTimes = entry.items.mapNotNull { it.scheduledTimeMillis }
+    val timedCount = timedItemTimes.size
+    val displayTimeMillis = if (!isPrompt && timedCount > 0) {
+        val hasUnscheduled = entry.items.any { it.scheduledTimeMillis == null }
+        val candidates = buildList {
+            if (hasUnscheduled) add(schedule.triggerTimeMillis)
+            addAll(timedItemTimes)
+        }
+        val now = System.currentTimeMillis()
+        candidates.filter { it >= now - 60_000L }.minOrNull() ?: candidates.minOrNull() ?: schedule.triggerTimeMillis
+    } else {
+        schedule.triggerTimeMillis
     }
     val repeatSummary = ScheduleTimeUtils.formatRepeatSummary(schedule.repeatType, schedule.repeatDaysMask)
     val toggleDesc = stringResource(R.string.schedules_toggle_desc)
@@ -359,7 +372,7 @@ private fun ScheduleCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = ScheduleTimeUtils.formatDateTime(schedule.triggerTimeMillis),
+                    text = ScheduleTimeUtils.formatDateTime(displayTimeMillis),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -416,18 +429,14 @@ private fun ScheduleCard(
                 accent = MaterialTheme.colorScheme.onSurfaceVariant,
                 backgroundColor = MaterialTheme.colorScheme.surfaceContainerHighest
             )
-            Spacer(modifier = Modifier.weight(1f))
-            IconButton(
-                onClick = onRunNow,
-                modifier = Modifier.testTag("schedule_run_now_${schedule.id}")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.PlayArrow,
-                    contentDescription = stringResource(R.string.schedules_run_now),
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(22.dp)
+            if (!isPrompt && timedCount > 0) {
+                TelemetryPill(
+                    text = stringResource(R.string.schedules_timed_badge, timedCount),
+                    accent = MaterialTheme.colorScheme.onTertiaryContainer,
+                    backgroundColor = MaterialTheme.colorScheme.tertiaryContainer
                 )
             }
+            Spacer(modifier = Modifier.weight(1f))
             IconButton(
                 onClick = onDelete,
                 modifier = Modifier.testTag("schedule_delete_${schedule.id}")

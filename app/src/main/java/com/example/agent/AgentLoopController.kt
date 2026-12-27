@@ -483,7 +483,7 @@ class AgentLoopController(
                     previousNodes = previousNodes,
                     cachedFlowHint = cachedFlowHint,
                     enableRagMemory = true,
-                    enableUiDelta = true,
+                    enableUiDelta = false,
                     taskInstructions = taskInstructions.toList(),
                     taskPlan = _taskPlan.value,
                     keyboardTopPx = keyboardBounds?.top

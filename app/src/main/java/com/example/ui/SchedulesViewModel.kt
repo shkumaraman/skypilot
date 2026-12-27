@@ -14,7 +14,6 @@ import com.example.schedules.RepeatType
 import com.example.schedules.ScheduleEntity
 import com.example.schedules.ScheduleMediaStore
 import com.example.schedules.ScheduleMode
-import com.example.schedules.ScheduleRunnerService
 import com.example.schedules.ScheduleTimeUtils
 import com.example.schedules.ScheduleValidationError
 import com.example.schedules.ScheduleValidator
@@ -116,7 +115,8 @@ class SchedulesViewModel(application: Application) : AndroidViewModel(applicatio
                 type = item.type,
                 content = item.content,
                 repeatCount = item.repeatCount.coerceIn(1, 99),
-                isNewlyCopiedFile = false
+                isNewlyCopiedFile = false,
+                scheduledTimeMillis = item.scheduledTimeMillis
             )
         }
         _editorState.value = ScheduleEditorState(
@@ -274,6 +274,78 @@ class SchedulesViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun toggleQueueItemSchedule(localKey: Long, enabled: Boolean) {
+        _editorState.update { current ->
+            val defaultBaseMillis = current.queueItems
+                .mapNotNull { it.scheduledTimeMillis }
+                .maxOrNull()
+                ?: current.triggerMillis()
+            val suggestedMillis = Calendar.getInstance().apply {
+                timeInMillis = maxOf(defaultBaseMillis, System.currentTimeMillis())
+                add(Calendar.HOUR_OF_DAY, 1)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+            current.copy(
+                queueItems = current.queueItems.map { item ->
+                    if (item.localKey == localKey) {
+                        item.copy(scheduledTimeMillis = if (enabled) suggestedMillis else null)
+                    } else {
+                        item
+                    }
+                },
+                validationError = null
+            )
+        }
+    }
+
+    fun updateQueueItemDate(localKey: Long, year: Int, monthZeroBased: Int, dayOfMonth: Int) {
+        _editorState.update { current ->
+            current.copy(
+                queueItems = current.queueItems.map { item ->
+                    if (item.localKey == localKey) {
+                        val existing = item.scheduledTimeMillis ?: current.triggerMillis()
+                        val cal = Calendar.getInstance().apply {
+                            timeInMillis = existing
+                            set(Calendar.YEAR, year)
+                            set(Calendar.MONTH, monthZeroBased)
+                            set(Calendar.DAY_OF_MONTH, dayOfMonth)
+                            set(Calendar.SECOND, 0)
+                            set(Calendar.MILLISECOND, 0)
+                        }
+                        item.copy(scheduledTimeMillis = cal.timeInMillis)
+                    } else {
+                        item
+                    }
+                },
+                validationError = null
+            )
+        }
+    }
+
+    fun updateQueueItemTime(localKey: Long, hour: Int, minute: Int) {
+        _editorState.update { current ->
+            current.copy(
+                queueItems = current.queueItems.map { item ->
+                    if (item.localKey == localKey) {
+                        val existing = item.scheduledTimeMillis ?: current.triggerMillis()
+                        val cal = Calendar.getInstance().apply {
+                            timeInMillis = existing
+                            set(Calendar.HOUR_OF_DAY, hour)
+                            set(Calendar.MINUTE, minute)
+                            set(Calendar.SECOND, 0)
+                            set(Calendar.MILLISECOND, 0)
+                        }
+                        item.copy(scheduledTimeMillis = cal.timeInMillis)
+                    } else {
+                        item
+                    }
+                },
+                validationError = null
+            )
+        }
+    }
+
     fun moveQueueItem(localKey: Long, moveUp: Boolean) {
         _editorState.update { current ->
             val list = current.queueItems.toMutableList()
@@ -343,7 +415,8 @@ class SchedulesViewModel(application: Application) : AndroidViewModel(applicatio
                         type = draft.type,
                         content = if (draft.type == QueueItemType.MESSAGE) draft.content.trim() else draft.content,
                         repeatCount = draft.repeatCount.coerceIn(1, 99),
-                        orderIndex = idx
+                        orderIndex = idx,
+                        scheduledTimeMillis = draft.scheduledTimeMillis
                     )
                 }
             } else {
@@ -380,11 +453,6 @@ class SchedulesViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             repository.deleteSchedule(scheduleId)
         }
-    }
-
-    fun runScheduleNow(scheduleId: Long) {
-        ScheduleRunnerService.start(app, scheduleId)
-        _statusBanner.value = app.getString(com.example.R.string.schedules_run_triggered)
     }
 
     private fun loadInstalledAppsIfNeeded() {

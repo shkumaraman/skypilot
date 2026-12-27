@@ -238,17 +238,38 @@ object DeviceControlHelper {
     private var torchEnabled: Boolean = false
 
     @Volatile
+    private var primaryTorchCameraId: String? = null
+
+    @Volatile
     private var appTorchCallbackRegistered: Boolean = false
+
+    private fun findTorchCameraId(cm: android.hardware.camera2.CameraManager): String? {
+        return cm.cameraIdList.firstOrNull { id ->
+            val chars = cm.getCameraCharacteristics(id)
+            val hasFlash = chars.get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            val facing = chars.get(android.hardware.camera2.CameraCharacteristics.LENS_FACING)
+            hasFlash && facing == android.hardware.camera2.CameraCharacteristics.LENS_FACING_BACK
+        } ?: cm.cameraIdList.firstOrNull { id ->
+            cm.getCameraCharacteristics(id)
+                .get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+        }
+    }
 
     fun ensureTorchCallbackRegistered(context: Context) {
         if (appTorchCallbackRegistered) return
         try {
             val cm = context.applicationContext.getSystemService(android.hardware.camera2.CameraManager::class.java)
                 ?: return
+            primaryTorchCameraId = runCatching { findTorchCameraId(cm) }.getOrNull()
             cm.registerTorchCallback(
                 object : android.hardware.camera2.CameraManager.TorchCallback() {
                     override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
-                        torchEnabled = enabled
+                        val trackedId = primaryTorchCameraId ?: runCatching {
+                            findTorchCameraId(cm)?.also { primaryTorchCameraId = it }
+                        }.getOrNull()
+                        if (trackedId == null || cameraId == trackedId) {
+                            torchEnabled = enabled
+                        }
                     }
                 },
                 android.os.Handler(android.os.Looper.getMainLooper())
@@ -264,15 +285,8 @@ object DeviceControlHelper {
         return try {
             val cm = appCtx.getSystemService(android.hardware.camera2.CameraManager::class.java)
                 ?: return "Failed: CameraManager unavailable"
-            val camId = cm.cameraIdList.firstOrNull { id ->
-                val chars = cm.getCameraCharacteristics(id)
-                val hasFlash = chars.get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
-                val facing = chars.get(android.hardware.camera2.CameraCharacteristics.LENS_FACING)
-                hasFlash && facing == android.hardware.camera2.CameraCharacteristics.LENS_FACING_BACK
-            } ?: cm.cameraIdList.firstOrNull { id ->
-                cm.getCameraCharacteristics(id)
-                    .get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
-            } ?: return "Failed: no flashlight hardware"
+            val camId = findTorchCameraId(cm) ?: return "Failed: no flashlight hardware"
+            primaryTorchCameraId = camId
 
             val desired = when (mode.trim().lowercase()) {
                 "on" -> true

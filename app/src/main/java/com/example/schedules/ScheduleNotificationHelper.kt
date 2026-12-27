@@ -18,6 +18,7 @@ object ScheduleNotificationHelper {
     private const val RESULT_NOTIFICATION_BASE_ID = 5500
 
     const val EXTRA_PENDING_SCHEDULE_ID = "extra_pending_schedule_id"
+    const val EXTRA_PENDING_QUEUE_ITEM_ID = "extra_pending_queue_item_id"
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -34,11 +35,17 @@ object ScheduleNotificationHelper {
         }
     }
 
-    fun postLockedFallbackNotification(context: Context, scheduleId: Long, title: String) {
+    fun postLockedFallbackNotification(
+        context: Context,
+        scheduleId: Long,
+        title: String,
+        itemId: Long = -1L
+    ) {
         ensureChannel(context)
         val launchIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(EXTRA_PENDING_SCHEDULE_ID, scheduleId)
+            putExtra(EXTRA_PENDING_QUEUE_ITEM_ID, itemId)
         }
         val contentIntent = PendingIntent.getActivity(
             context,

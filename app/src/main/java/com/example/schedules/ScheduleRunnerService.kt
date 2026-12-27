@@ -39,6 +39,7 @@ class ScheduleRunnerService : Service() {
         }
 
         val scheduleId = intent?.getLongExtra(ScheduleAlarmScheduler.EXTRA_SCHEDULE_ID, -1L) ?: -1L
+        val targetItemId = intent?.getLongExtra(ScheduleAlarmScheduler.EXTRA_QUEUE_ITEM_ID, -1L) ?: -1L
         val initialNotification = ScheduleNotificationHelper.buildRunnerNotification(
             context = this,
             scheduleTitle = getString(R.string.schedules_title),
@@ -55,7 +56,7 @@ class ScheduleRunnerService : Service() {
         ScheduleNotificationHelper.cancelLockedNotification(this, scheduleId)
         runnerJob?.cancel()
         runnerJob = serviceScope.launch {
-            executeSchedule(scheduleId)
+            executeSchedule(scheduleId, targetItemId)
         }
         return START_NOT_STICKY
     }
@@ -66,7 +67,7 @@ class ScheduleRunnerService : Service() {
         super.onDestroy()
     }
 
-    private suspend fun executeSchedule(scheduleId: Long) {
+    private suspend fun executeSchedule(scheduleId: Long, targetItemId: Long = -1L) {
         val app = applicationContext as SkyPilotApp
         acquireCpuWakeLock()
         var scheduleTitle = getString(R.string.schedules_title)
@@ -114,7 +115,15 @@ class ScheduleRunnerService : Service() {
 
             when (schedule.mode) {
                 ScheduleMode.PROMPT -> executePromptMode(app, schedule)
-                ScheduleMode.MEDIA_QUEUE -> executeMediaQueueMode(app, schedule, loaded.items)
+                ScheduleMode.MEDIA_QUEUE -> {
+                    val itemsToRun = if (targetItemId > 0L) {
+                        loaded.items.filter { it.id == targetItemId }
+                    } else {
+                        loaded.items.filter { it.scheduledTimeMillis == null }
+                    }
+                    if (itemsToRun.isEmpty()) return
+                    executeMediaQueueMode(app, schedule, itemsToRun)
+                }
             }
         } catch (_: CancellationException) {
             app.agentController.stop(hideOrb = false, reason = "Task cancelled")
@@ -392,9 +401,10 @@ class ScheduleRunnerService : Service() {
         const val ACTION_STOP = "com.example.schedules.ACTION_STOP_RUNNER"
         private const val MAX_RUNNER_WAKELOCK_MS = 10 * 60 * 1000L
 
-        fun start(context: Context, scheduleId: Long) {
+        fun start(context: Context, scheduleId: Long, itemId: Long = -1L) {
             val intent = Intent(context, ScheduleRunnerService::class.java).apply {
                 putExtra(ScheduleAlarmScheduler.EXTRA_SCHEDULE_ID, scheduleId)
+                putExtra(ScheduleAlarmScheduler.EXTRA_QUEUE_ITEM_ID, itemId)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)

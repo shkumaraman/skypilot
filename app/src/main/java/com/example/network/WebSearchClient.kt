@@ -28,6 +28,10 @@ class WebSearchClient(
         .followRedirects(true)
         .build()
 ) {
+    private val noRedirectClient: OkHttpClient = client.newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
     private val moshi = Moshi.Builder().build()
     private val mapAdapter = moshi.adapter<Map<String, Any?>>(
         Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
@@ -56,32 +60,50 @@ class WebSearchClient(
 
     suspend fun readUrl(rawUrl: String, maxChars: Int = DEFAULT_MAX_PAGE_CHARS): Result<String> =
         withContext(Dispatchers.IO) {
-            val validationError = validatePublicHttpUrl(rawUrl)
-            if (validationError != null) {
-                return@withContext Result.failure(IllegalArgumentException(validationError))
-            }
-            val cleanUrl = rawUrl.trim()
             runCatching {
-                val request = Request.Builder()
-                    .url(cleanUrl)
-                    .header("User-Agent", USER_AGENT)
-                    .header("Accept", "text/html,text/plain;q=0.9,*/*;q=0.5")
-                    .build()
-                client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        throw IllegalStateException("HTTP ${response.code} reading webpage.")
+                var currentUrl = rawUrl.trim()
+                var redirects = 0
+                while (true) {
+                    val validationError = validatePublicHttpUrl(currentUrl)
+                        ?: validateResolvedHost(currentUrl)
+                    if (validationError != null) {
+                        throw IllegalArgumentException(validationError)
                     }
-                    val contentType = response.header("Content-Type").orEmpty().lowercase()
-                    if (contentType.isNotEmpty() &&
-                        !contentType.contains("text/") &&
-                        !contentType.contains("json") &&
-                        !contentType.contains("xml")
-                    ) {
-                        throw IllegalStateException("Unsupported content type: $contentType")
+                    val request = Request.Builder()
+                        .url(currentUrl)
+                        .header("User-Agent", USER_AGENT)
+                        .header("Accept", "text/html,text/plain;q=0.9,*/*;q=0.5")
+                        .build()
+                    val redirectTarget = noRedirectClient.newCall(request).execute().use { response ->
+                        if (response.code in REDIRECT_HTTP_CODES) {
+                            val location = response.header("Location")?.trim().orEmpty()
+                            if (location.isEmpty()) {
+                                throw IllegalStateException("Redirect missing Location header.")
+                            }
+                            return@use URI(currentUrl).resolve(location).toString()
+                        }
+                        if (!response.isSuccessful) {
+                            throw IllegalStateException("HTTP ${response.code} reading webpage.")
+                        }
+                        val contentType = response.header("Content-Type").orEmpty().lowercase()
+                        if (contentType.isNotEmpty() &&
+                            !contentType.contains("text/") &&
+                            !contentType.contains("json") &&
+                            !contentType.contains("xml")
+                        ) {
+                            throw IllegalStateException("Unsupported content type: $contentType")
+                        }
+                        val rawBody = readCappedBody(response.body?.byteStream())
+                        return@runCatching extractReadableText(rawBody, maxChars.coerceIn(400, 4000))
                     }
-                    val rawBody = readCappedBody(response.body?.byteStream())
-                    extractReadableText(rawBody, maxChars.coerceIn(400, 4000))
+                    redirects++
+                    if (redirects > MAX_REDIRECTS) {
+                        throw IllegalStateException("Too many redirects reading webpage.")
+                    }
+                    currentUrl = redirectTarget
                 }
+                @Suppress("UNREACHABLE_CODE")
+                ""
             }
         }
 
@@ -139,6 +161,8 @@ class WebSearchClient(
         private const val MAX_RESPONSE_BYTES = 512 * 1024
         private const val DEFAULT_MAX_RESULTS = 5
         private const val DEFAULT_MAX_PAGE_CHARS = 2400
+        private const val MAX_REDIRECTS = 5
+        private val REDIRECT_HTTP_CODES = setOf(301, 302, 303, 307, 308)
 
         private val DDG_ANCHOR_REGEX = Regex(
             """<a\b([^>]*)>(.*?)</a>""",
@@ -191,7 +215,9 @@ class WebSearchClient(
                 }
                 val title = cleanHtmlText(match.groupValues[2])
                 if (title.isBlank()) continue
-                val snippet = snippets.getOrNull(index)
+                val sectionStart = match.range.last + 1
+                val sectionEnd = links.getOrNull(index + 1)?.range?.first ?: html.length
+                val snippet = snippets.firstOrNull { it.range.first in sectionStart until sectionEnd }
                     ?.groupValues
                     ?.getOrNull(1)
                     ?.let(::cleanHtmlText)
@@ -319,12 +345,45 @@ class WebSearchClient(
             return null
         }
 
+        private fun validateResolvedHost(rawUrl: String): String? {
+            val host = runCatching { URI(rawUrl.trim()).host }.getOrNull()
+                ?.lowercase()
+                ?.removePrefix("[")
+                ?.removeSuffix("]")
+                ?.trim()
+                .orEmpty()
+            if (host.isEmpty()) return "URL is missing a host."
+            val addresses = runCatching { InetAddress.getAllByName(host) }.getOrNull()
+                ?: return null
+            if (addresses.any(::isPrivateOrLoopbackAddress)) {
+                return "Private/internal IP addresses are blocked."
+            }
+            return null
+        }
+
         private fun isPrivateOrLoopbackHost(host: String): Boolean {
-            if (host == "::1" || host == "[::1]") return true
-            val literalIpv4 = host.matches(Regex("""^\d{1,3}(\.\d{1,3}){3}$"""))
-            if (literalIpv4) {
-                val addr = runCatching { InetAddress.getByName(host) }.getOrNull() ?: return true
-                return addr.isLoopbackAddress || addr.isSiteLocalAddress || addr.isLinkLocalAddress || addr.isAnyLocalAddress
+            val clean = host.removePrefix("[").removeSuffix("]").trim()
+            if (clean == "::1" || clean == "::") return true
+            val isIpLiteral = clean.matches(Regex("""^\d{1,3}(\.\d{1,3}){3}$""")) || clean.contains(':')
+            if (isIpLiteral) {
+                val addr = runCatching { InetAddress.getByName(clean) }.getOrNull() ?: return true
+                return isPrivateOrLoopbackAddress(addr)
+            }
+            return false
+        }
+
+        private fun isPrivateOrLoopbackAddress(addr: InetAddress): Boolean {
+            if (addr.isLoopbackAddress || addr.isSiteLocalAddress || addr.isLinkLocalAddress || addr.isAnyLocalAddress) {
+                return true
+            }
+            val bytes = addr.address
+            // Block IPv6 unique local addresses (fc00::/7)
+            if (bytes.size == 16 && (bytes[0].toInt() and 0xfe) == 0xfc) {
+                return true
+            }
+            // Block IPv4 carrier-grade NAT range (100.64.0.0/10)
+            if (bytes.size == 4 && (bytes[0].toInt() and 0xff) == 100 && (bytes[1].toInt() and 0xc0) == 64) {
+                return true
             }
             return false
         }

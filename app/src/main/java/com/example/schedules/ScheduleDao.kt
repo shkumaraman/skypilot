@@ -42,6 +42,15 @@ interface ScheduleDao {
     @Query("DELETE FROM queue_items WHERE scheduleId = :scheduleId")
     suspend fun deleteQueueItemsForSchedule(scheduleId: Long)
 
+    @Query("SELECT id FROM queue_items WHERE scheduleId = :scheduleId")
+    suspend fun getQueueItemIdsForSchedule(scheduleId: Long): List<Long>
+
+    @Query("SELECT * FROM queue_items WHERE scheduleId = :scheduleId ORDER BY orderIndex ASC")
+    suspend fun getQueueItemsForSchedule(scheduleId: Long): List<QueueItemEntity>
+
+    @Query("UPDATE queue_items SET scheduledTimeMillis = :scheduledTimeMillis WHERE id = :itemId")
+    suspend fun updateQueueItemScheduledTime(itemId: Long, scheduledTimeMillis: Long?)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertQueueItems(items: List<QueueItemEntity>)
 

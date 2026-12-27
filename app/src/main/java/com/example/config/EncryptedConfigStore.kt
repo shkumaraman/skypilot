@@ -28,6 +28,11 @@ class EncryptedConfigStore(context: Context) {
     private val mapAdapter = moshi.adapter<Map<String, Any?>>(
         Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
     )
+    private val cryptoLock = Any()
+    @Volatile
+    private var apiKeyDecryptFailed = false
+    @Volatile
+    private var memoryDecryptFailed = false
 
     fun load(): AgentConfig {
         val formatName = prefs.getString(KEY_PROVIDER_FORMAT, ProviderFormat.OPENAI_COMPATIBLE.name)
@@ -39,13 +44,19 @@ class EncryptedConfigStore(context: Context) {
         val maxSteps = AgentConfig.normalizeMaxSteps(
             prefs.getInt(KEY_MAX_STEPS_V2, AgentConfig.DEFAULT_MAX_STEPS)
         )
-        val decryptedKey = decrypt(prefs.getString(KEY_API_KEY_ENC, null)).orEmpty()
+        val rawApiKeyEnc = prefs.getString(KEY_API_KEY_ENC, null)
+        val decryptedKeyOrNull = decrypt(rawApiKeyEnc)
+        apiKeyDecryptFailed = !rawApiKeyEnc.isNullOrBlank() && decryptedKeyOrNull == null
+        val decryptedKey = decryptedKeyOrNull.orEmpty()
         val handsFreeMic = prefs.getBoolean(KEY_HANDS_FREE_MIC_V2, true)
         val storedBaseUrl = prefs.getString(KEY_BASE_URL, "https://api.openai.com/v1").orEmpty()
         val storedModel = prefs.getString(KEY_MODEL_NAME, "gpt-4o").orEmpty()
         val wasVerified = prefs.getBoolean(KEY_VERIFIED, false)
         val storedSig = prefs.getString(KEY_VERIFIED_SIG, "").orEmpty()
-        val memoryProfile = decodeMemoryProfile(decrypt(prefs.getString(KEY_MEMORY_PROFILE_ENC, null)))
+        val rawMemoryEnc = prefs.getString(KEY_MEMORY_PROFILE_ENC, null)
+        val decryptedMemoryOrNull = decrypt(rawMemoryEnc)
+        memoryDecryptFailed = !rawMemoryEnc.isNullOrBlank() && decryptedMemoryOrNull == null
+        val memoryProfile = decodeMemoryProfile(decryptedMemoryOrNull)
         val spokenReplies = prefs.getBoolean(KEY_SPOKEN_REPLIES_ENABLED, true)
         val langName = prefs.getString(KEY_VOICE_LANGUAGE_MODE, VoiceLanguageMode.AUTO.name)
         val voiceLang = VoiceLanguageMode.entries.firstOrNull { it.name == langName }
@@ -93,12 +104,10 @@ class EncryptedConfigStore(context: Context) {
     }
 
     fun save(config: AgentConfig) {
-        val encryptedKey: String? = if (config.apiKey.isBlank()) "" else encrypt(config.apiKey.trim())
-        val encryptedMemory: String? = if (!config.memoryProfile.hasAnyData()) {
-            ""
-        } else {
-            encrypt(encodeMemoryProfile(config.memoryProfile))
-        }
+        val rawApiKey = config.apiKey.trim()
+        val hasMemory = config.memoryProfile.hasAnyData()
+        val rawMemory = if (hasMemory) encodeMemoryProfile(config.memoryProfile) else ""
+        val (encryptedKey, encryptedMemory) = encryptBoth(rawApiKey, rawMemory)
         val editor = prefs.edit()
             .putString(KEY_PROVIDER_FORMAT, config.providerFormat.name)
             .putString(KEY_BASE_URL, config.baseUrl.trim())
@@ -117,13 +126,19 @@ class EncryptedConfigStore(context: Context) {
             .putString(KEY_THEME_MODE, config.themeMode.name)
             .putBoolean(KEY_DYNAMIC_COLOR_ENABLED, config.dynamicColorEnabled)
             .putBoolean(KEY_WEB_SEARCH_ENABLED, config.webSearchEnabled)
-        if (encryptedKey != null) {
+        if (rawApiKey.isEmpty() && apiKeyDecryptFailed) {
+            Log.w(TAG, "Skipped clearing API key because the previously stored value failed to decrypt.")
+        } else if (encryptedKey != null) {
             editor.putString(KEY_API_KEY_ENC, encryptedKey)
+            if (rawApiKey.isNotEmpty()) apiKeyDecryptFailed = false
         } else {
             Log.e(TAG, "Skipped overwriting API key because encryption failed.")
         }
-        if (encryptedMemory != null) {
+        if (!hasMemory && memoryDecryptFailed) {
+            Log.w(TAG, "Skipped clearing memory profile because the previously stored value failed to decrypt.")
+        } else if (encryptedMemory != null) {
             editor.putString(KEY_MEMORY_PROFILE_ENC, encryptedMemory)
+            if (hasMemory) memoryDecryptFailed = false
         } else {
             Log.e(TAG, "Skipped overwriting memory profile because encryption failed.")
         }
@@ -178,17 +193,25 @@ class EncryptedConfigStore(context: Context) {
         return generator.generateKey()
     }
 
-    private fun encrypt(plainText: String): String? {
-        return try {
-            encryptWithKey(plainText, getOrCreateKey())
-        } catch (first: Exception) {
-            Log.w(TAG, "Keystore encryption failed; regenerating key and retrying.", first)
+    private fun encryptBoth(rawApiKey: String, rawMemory: String): Pair<String?, String?> {
+        return synchronized(cryptoLock) {
             try {
-                resetKey()
-                encryptWithKey(plainText, getOrCreateKey())
-            } catch (second: Exception) {
-                Log.e(TAG, "Keystore encryption failed after key reset.", second)
-                null
+                val key = getOrCreateKey()
+                val encKey = if (rawApiKey.isEmpty()) "" else encryptWithKey(rawApiKey, key)
+                val encMem = if (rawMemory.isEmpty()) "" else encryptWithKey(rawMemory, key)
+                encKey to encMem
+            } catch (first: Exception) {
+                Log.w(TAG, "Keystore encryption failed; regenerating key and re-encrypting both fields.", first)
+                try {
+                    resetKey()
+                    val key = getOrCreateKey()
+                    val encKey = if (rawApiKey.isEmpty()) "" else encryptWithKey(rawApiKey, key)
+                    val encMem = if (rawMemory.isEmpty()) "" else encryptWithKey(rawMemory, key)
+                    encKey to encMem
+                } catch (second: Exception) {
+                    Log.e(TAG, "Keystore encryption failed after key reset.", second)
+                    null to null
+                }
             }
         }
     }
@@ -214,19 +237,21 @@ class EncryptedConfigStore(context: Context) {
 
     private fun decrypt(encoded: String?): String? {
         if (encoded.isNullOrBlank()) return null
-        return try {
-            val combined = Base64.decode(encoded, Base64.NO_WRAP)
-            if (combined.size < 2) return null
-            val ivLen = combined[0].toInt() and 0xFF
-            if (combined.size <= 1 + ivLen) return null
-            val iv = combined.copyOfRange(1, 1 + ivLen)
-            val cipherBytes = combined.copyOfRange(1 + ivLen, combined.size)
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
-            String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed to decrypt stored config value.", e)
-            null
+        return synchronized(cryptoLock) {
+            try {
+                val combined = Base64.decode(encoded, Base64.NO_WRAP)
+                if (combined.size < 2) return@synchronized null
+                val ivLen = combined[0].toInt() and 0xFF
+                if (combined.size <= 1 + ivLen) return@synchronized null
+                val iv = combined.copyOfRange(1, 1 + ivLen)
+                val cipherBytes = combined.copyOfRange(1 + ivLen, combined.size)
+                val cipher = Cipher.getInstance(TRANSFORMATION)
+                cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
+                String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to decrypt stored config value.", e)
+                null
+            }
         }
     }
 
