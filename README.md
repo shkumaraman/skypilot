@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Zero-backend BYOK Android phone-use agent</strong><br />
-  Offline IndicConformer INT8 (22 Indian languages + English) · OpenAI &amp; Gemini REST · Zero-Key Web Search · Keystore AES-256-GCM
+  Offline IndicConformer INT8 (22 Indian languages + English) · OpenAI &amp; Gemini REST · Scheduled Automation · Zero-Key Web Search · Keystore AES-256-GCM
 </p>
 
 <p align="center">
@@ -42,8 +42,9 @@
 | `voice/` | `SpeechInputController` (`AudioRecord` + RMS VAD), `IndicConformerEngine` (`sherpa-onnx` NeMo-CTC), `IndicModelManager`, `VoiceSpeaker` (TTS) |
 | `device/` | `DeviceControlHelper` (app index/TTL, torch, brightness, DND), `ContactsAndCallHelper`, `CanvasDrawingHelper` |
 | `notifications/` | `SkyPilotNotificationListenerService` (read, dismiss, `RemoteInput` reply) |
+| `schedules/` | Room local DB (`ScheduleEntity`, `QueueItemEntity`), `ScheduleRepository`, `ScheduleMediaStore` (`filesDir/schedules/` + `FileProvider`), `ScheduleAlarmScheduler`, `ScheduleAlarmReceiver`, `ScheduleBootReceiver`, `ScheduleRunnerService`, `ScheduleNotificationHelper` |
 | `overlay/` | `OverlayManager` (Material 3 floating orb with gesture pass-through protection, light/dark & dynamic color, task plan / confirm card, gesture visuals), `OverlayAnnotationView` |
-| `ui/` | Native Material 3 Compose UI: slide-out drawer (`Settings` theme & dynamic color, `Help & Feedback` with device diagnostics), `Preferences` (`5`–`60`–`∞` step slider), `Console`, `Setup`, and `API` |
+| `ui/` | Native Material 3 Compose UI: slide-out drawer (`Schedules`, `Settings` theme & dynamic color, `Help & Feedback` with device diagnostics), `SchedulesScreen` & full-screen `CreateScheduleScreen`, `Preferences` (`5`–`60`–`∞` step slider), `Console`, `Setup`, and `API` |
 | `config/` | `EncryptedConfigStore` (`AES/GCM/NoPadding`, `allowBackup="false"`) |
 | `model/` | `AgentModels` (actions, config, `VoiceLanguageMode` — `English (India)` + 22 Indian languages, endpoint presets) |
 
@@ -74,10 +75,24 @@
 - Available to the agent in the background via `search_web` and `read_url` actions (toggleable in **Preferences**).
 - `read_url` validates public `http`/`https` hosts, blocks localhost/private/link-local IPs, caps response size at 512 KB, and strips scripts/styles into readable plain text.
 
+### Scheduled Automation (`schedules/`)
+- Accessible from the slide-out navigation drawer (**Schedules**), with a saved list (enable/disable toggle, run now, tap-to-edit, delete confirmation, `+` FAB) and a full-screen editor (`CreateScheduleScreen`).
+- **Two Modes**:
+  1. **Prompt Schedule**: executes `promptText` directly through SkyPilot's `AgentLoopController` in unattended mode.
+  2. **Media / Message Queue**: dynamic ordered queue of `IMAGE` (picked via zero-permission Android Photo Picker and copied immediately into `context.filesDir/schedules/`) and `MESSAGE` items, each with a `x1`–`x99` repeat count and optional target app / destination hint. No manual delay/interval slider.
+- **Persistence**: Local Room database (`skypilot_schedules.db`) with `ScheduleEntity`, `QueueItemEntity` (`ON DELETE CASCADE`), and automatic cleanup of orphaned internal image files on delete or cancelled edits.
+- **Alarms & Wakeup**: Uses `AlarmManager.setExactAndAllowWhileIdle()` (`SCHEDULE_EXACT_ALARM`), `ScheduleBootReceiver` (re-arms enabled schedules on `BOOT_COMPLETED` / `QUICKBOOT_POWERON` / `TIME_SET` / `TIMEZONE_CHANGED`), and `WakeLock` (`ACQUIRE_CAUSES_WAKEUP`).
+- **Lock Screen Handling**:
+  - **None**: proceeds immediately after waking the screen.
+  - **Swipe** (non-secure lock): performs one local upward swipe via `SkyPilotAccessibilityService` (0 AI tokens) and verifies unlock; falls back to notification if still locked.
+  - **PIN / Pattern / Password / Biometric**: never bypassed — posts a high-priority *"Scheduled task ready — Tap to unlock & run"* notification that runs once unlocked.
+  - Includes an expandable **Remove Screen Lock for Auto-Run** guide card on `SchedulesScreen` (matching `SetupScreen`'s Restricted Settings card) linking directly to Security settings.
+- **Just-in-Time Clipboard Copy**: Never pre-populates clipboard at save time. When an `IMAGE` item's turn arrives inside `ScheduleRunnerService` (`foregroundServiceType="specialUse"`), generates a fresh `content://` URI via `FileProvider` (`res/xml/file_paths.xml`) and sets `ClipData.newUri(...)` right before triggering paste & send.
+
 ### Security & Platform Constraints
 - `network_security_config.xml` allows cleartext HTTP only for `localhost`, `127.0.0.1`, and `10.0.2.2`.
 - Core runtime requirements: Accessibility Service, `SYSTEM_ALERT_WINDOW`, `RECORD_AUDIO`.
-- Optional: `POST_NOTIFICATIONS` (API 33+), `READ_CONTACTS`, `CALL_PHONE`, Notification Listener, `WRITE_SETTINGS`, `ACCESS_NOTIFICATION_POLICY`, `MediaProjection`.
-- `call_contact`, `reply_notification`, and `ask_confirm` always block at `AgentPhase.AwaitingConfirm`.
+- Optional: `POST_NOTIFICATIONS` (API 33+), `SCHEDULE_EXACT_ALARM` (API 31+, also listed in **Setup**), `READ_CONTACTS`, `CALL_PHONE`, Notification Listener, `WRITE_SETTINGS`, `ACCESS_NOTIFICATION_POLICY`, `MediaProjection`.
+- `call_contact`, `reply_notification`, and `ask_confirm` always block at `AgentPhase.AwaitingConfirm` during interactive sessions (bypassed only during explicit unattended scheduled runs).
 - Sideloaded APKs on Android 13+ require **App info → ⋮ → Allow restricted settings** before Accessibility can be enabled.
-- Unit tests (`ActionJsonParserTest`, `KeyboardSafeGestureHelperTest`, `UnlimitedStepsTest`) cover parser, task plan metadata, keyboard-safe gesture clamping, unlimited step normalization, router, prompt gating, web search / `read_url`, 22-language RAG keywords, and STT/VAD helpers via `./gradlew :app:testDebugUnitTest`.
+- Unit tests (`ActionJsonParserTest`, `KeyboardSafeGestureHelperTest`, `UnlimitedStepsTest`, `SchedulesLogicTest`) cover parser, task plan metadata, keyboard-safe gesture clamping, unlimited step normalization, router, prompt gating, web search / `read_url`, 22-language RAG keywords, STT/VAD helpers, and schedule repeat/validation/queue expansion via `./gradlew :app:testDebugUnitTest`.

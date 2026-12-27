@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.BrightnessMedium
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
@@ -90,6 +91,7 @@ fun SetupScreen(
     onOpenNotificationListenerSettings: () -> Unit,
     onOpenWriteSettings: () -> Unit,
     onOpenDndPolicySettings: () -> Unit,
+    onOpenExactAlarmSettings: () -> Unit,
     onOpenAppInfo: () -> Unit,
     onMenuClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -147,53 +149,76 @@ fun SetupScreen(
         }
     }
 
-    val optionalTiles = listOf(
-        PermissionTileData(
-            icon = Icons.Default.Contacts,
-            title = stringResource(R.string.setup_contacts_title),
-            subtitle = stringResource(R.string.setup_contacts_desc),
-            isGranted = permissions.contactsGranted,
-            isOptional = true,
-            tag = "setup_contacts_button",
-            onAction = onRequestContactsPermission
-        ),
-        PermissionTileData(
-            icon = Icons.Default.Call,
-            title = stringResource(R.string.setup_call_phone_title),
-            subtitle = stringResource(R.string.setup_call_phone_desc),
-            isGranted = permissions.callPhoneGranted,
-            isOptional = true,
-            tag = "setup_call_phone_button",
-            onAction = onRequestCallPhonePermission
-        ),
-        PermissionTileData(
-            icon = Icons.Default.MarkChatUnread,
-            title = stringResource(R.string.setup_notif_listener_title),
-            subtitle = stringResource(R.string.setup_notif_listener_desc),
-            isGranted = permissions.notificationListenerEnabled,
-            isOptional = true,
-            tag = "setup_notif_listener_button",
-            onAction = onOpenNotificationListenerSettings
-        ),
-        PermissionTileData(
-            icon = Icons.Default.BrightnessMedium,
-            title = stringResource(R.string.setup_write_settings_title),
-            subtitle = stringResource(R.string.setup_write_settings_desc),
-            isGranted = permissions.writeSettingsGranted,
-            isOptional = true,
-            tag = "setup_write_settings_button",
-            onAction = onOpenWriteSettings
-        ),
-        PermissionTileData(
-            icon = Icons.Default.DoNotDisturbOn,
-            title = stringResource(R.string.setup_dnd_title),
-            subtitle = stringResource(R.string.setup_dnd_desc),
-            isGranted = permissions.dndAccessGranted,
-            isOptional = true,
-            tag = "setup_dnd_button",
-            onAction = onOpenDndPolicySettings
+    val optionalTiles = buildList {
+        add(
+            PermissionTileData(
+                icon = Icons.Default.Contacts,
+                title = stringResource(R.string.setup_contacts_title),
+                subtitle = stringResource(R.string.setup_contacts_desc),
+                isGranted = permissions.contactsGranted,
+                isOptional = true,
+                tag = "setup_contacts_button",
+                onAction = onRequestContactsPermission
+            )
         )
-    )
+        add(
+            PermissionTileData(
+                icon = Icons.Default.Call,
+                title = stringResource(R.string.setup_call_phone_title),
+                subtitle = stringResource(R.string.setup_call_phone_desc),
+                isGranted = permissions.callPhoneGranted,
+                isOptional = true,
+                tag = "setup_call_phone_button",
+                onAction = onRequestCallPhonePermission
+            )
+        )
+        add(
+            PermissionTileData(
+                icon = Icons.Default.MarkChatUnread,
+                title = stringResource(R.string.setup_notif_listener_title),
+                subtitle = stringResource(R.string.setup_notif_listener_desc),
+                isGranted = permissions.notificationListenerEnabled,
+                isOptional = true,
+                tag = "setup_notif_listener_button",
+                onAction = onOpenNotificationListenerSettings
+            )
+        )
+        add(
+            PermissionTileData(
+                icon = Icons.Default.BrightnessMedium,
+                title = stringResource(R.string.setup_write_settings_title),
+                subtitle = stringResource(R.string.setup_write_settings_desc),
+                isGranted = permissions.writeSettingsGranted,
+                isOptional = true,
+                tag = "setup_write_settings_button",
+                onAction = onOpenWriteSettings
+            )
+        )
+        add(
+            PermissionTileData(
+                icon = Icons.Default.DoNotDisturbOn,
+                title = stringResource(R.string.setup_dnd_title),
+                subtitle = stringResource(R.string.setup_dnd_desc),
+                isGranted = permissions.dndAccessGranted,
+                isOptional = true,
+                tag = "setup_dnd_button",
+                onAction = onOpenDndPolicySettings
+            )
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            add(
+                PermissionTileData(
+                    icon = Icons.Default.Alarm,
+                    title = stringResource(R.string.setup_exact_alarm_title),
+                    subtitle = stringResource(R.string.setup_exact_alarm_desc),
+                    isGranted = permissions.exactAlarmGranted,
+                    isOptional = true,
+                    tag = "setup_exact_alarm_button",
+                    onAction = onOpenExactAlarmSettings
+                )
+            )
+        }
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
         CompactScreenHeader(

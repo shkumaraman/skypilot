@@ -39,6 +39,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicLong
@@ -72,6 +73,9 @@ class AgentLoopController(
     @Volatile
     private var resetRepeatTracker = false
 
+    @Volatile
+    private var unattendedRun = false
+
     private val _phase = MutableStateFlow<AgentPhase>(AgentPhase.Idle)
     val phase: StateFlow<AgentPhase> = _phase.asStateFlow()
 
@@ -87,7 +91,7 @@ class AgentLoopController(
     private val _taskPlan = MutableStateFlow<List<TaskPlanItem>>(emptyList())
     val taskPlan: StateFlow<List<TaskPlanItem>> = _taskPlan.asStateFlow()
 
-    fun start(goal: String) {
+    fun start(goal: String, unattended: Boolean = false) {
         val trimmed = goal.trim()
         if (trimmed.isEmpty()) return
         val config = configProvider()
@@ -101,6 +105,7 @@ class AgentLoopController(
         }
 
         stopInternal(resetPhase = false, hideOrb = false)
+        unattendedRun = unattended
         currentGoal = trimmed
         _activeGoal.value = trimmed
         pendingBargeIn = null
@@ -109,13 +114,27 @@ class AgentLoopController(
         _currentStep.value = 0
         _taskPlan.value = emptyList()
         overlayManager.updateTaskPlan(emptyList())
-        appendLog(0, "GOAL", trimmed, StepStatus.OK)
+        appendLog(0, if (unattended) "SCHEDULE" else "GOAL", trimmed, StepStatus.OK)
         overlayManager.show()
         setPhase(AgentPhase.Thinking(1), 1, config.maxSteps)
 
         loopJob = scope.launch {
             runLoop(config)
         }
+    }
+
+    suspend fun runGoalAndAwait(goal: String, unattended: Boolean = true): AgentPhase {
+        start(goal, unattended = unattended)
+        val initial = _phase.value
+        if (initial is AgentPhase.Error || initial is AgentPhase.Completed || initial is AgentPhase.Idle) {
+            return initial
+        }
+        val activeJob = loopJob
+        val result = _phase.first { phase ->
+            phase is AgentPhase.Completed || phase is AgentPhase.Error || phase is AgentPhase.Idle
+        }
+        activeJob?.join()
+        return result
     }
 
     fun submitBargeIn(instruction: String) {
@@ -225,6 +244,7 @@ class AgentLoopController(
             overlayManager.hide()
         }
         if (resetPhase) {
+            unattendedRun = false
             clearActivePlanSpinner()
             val wasActive = _phase.value.isActive
             setPhase(AgentPhase.Idle, _currentStep.value, configProvider().maxSteps)
@@ -251,6 +271,7 @@ class AgentLoopController(
         var requestedVisualNextStep = false
         var startStep = 1
         var usedAskOrBargeIn = false
+        var unattendedAskCount = 0
         val executedActions = mutableListOf<AgentAction>()
         ScreenCaptureService.setAgentActive(true)
         try {
@@ -548,6 +569,23 @@ class AgentLoopController(
                         return
                     }
                     is AgentAction.AskUser -> {
+                        if (unattendedRun) {
+                            unattendedAskCount += 1
+                            if (unattendedAskCount >= 3) {
+                                finishWithError(
+                                    "Unattended task needed input: ${action.question}",
+                                    step,
+                                    maxSteps
+                                )
+                                return
+                            }
+                            appendLog(step, "AUTO", "No user present for question: ${action.question}", StepStatus.SKIPPED, latency)
+                            recordHistory(step, action.compactSignature(), "unattended: user unavailable", action.question)
+                            recoveryHint = "Unattended scheduled run: no user is present to answer '${action.question}'. Make the best safe choice to complete the task, or call done explaining what could not be determined."
+                            setPhase(AgentPhase.Thinking(step), step, maxSteps)
+                            interruptibleDelay(180L)
+                            continue
+                        }
                         usedAskOrBargeIn = true
                         lastExecutedAction = null
                         consecutiveRepeats = 0
@@ -576,6 +614,13 @@ class AgentLoopController(
                         interruptibleDelay(250L)
                     }
                     is AgentAction.AskConfirm -> {
+                        if (unattendedRun) {
+                            appendLog(step, "AUTO", "${action.reason} (scheduled)", StepStatus.OK, latency)
+                            recordHistory(step, action.compactSignature(), "auto-approved for unattended schedule", action.reason)
+                            setPhase(AgentPhase.Thinking(step), step, maxSteps)
+                            interruptibleDelay(180L)
+                            continue
+                        }
                         usedAskOrBargeIn = true
                         lastExecutedAction = null
                         consecutiveRepeats = 0
@@ -799,7 +844,7 @@ class AgentLoopController(
         } else {
             "${chosen.displayName} (${chosen.phoneNumber})"
         }
-        val approved = awaitUserConfirmation(step, maxSteps, "Call $display?")
+        val approved = if (unattendedRun) true else awaitUserConfirmation(step, maxSteps, "Call $display?")
         return if (approved) {
             val callOutcome = ContactsAndCallHelper.placeDirectCall(service, chosen.phoneNumber)
             if (chosen.displayName != chosen.phoneNumber && !callOutcome.startsWith("Failed")) {
@@ -824,7 +869,7 @@ class AgentLoopController(
         val match = SkyPilotNotificationListenerService.findBestReplyableNotification(action.target)
             ?: return "Failed: No replyable notification found for '${action.target}'"
         val prompt = "Reply to ${match.title} (${match.appLabel}): \"${action.message}\"?"
-        val approved = awaitUserConfirmation(step, maxSteps, prompt)
+        val approved = if (unattendedRun) true else awaitUserConfirmation(step, maxSteps, prompt)
         return if (approved) {
             SkyPilotNotificationListenerService.sendReply(service, match.key, action.message)
         } else {

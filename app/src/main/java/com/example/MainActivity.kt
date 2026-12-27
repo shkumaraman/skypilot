@@ -1,5 +1,7 @@
 package com.example
 
+import android.app.KeyguardManager
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -11,6 +13,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.AppThemeMode
+import com.example.schedules.ScheduleNotificationHelper
+import com.example.schedules.ScheduleRunnerService
 import com.example.ui.MainViewModel
 import com.example.ui.SkyPilotRoot
 import com.example.ui.theme.SkyPilotTheme
@@ -22,6 +26,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handlePendingScheduleIntent(intent)
         setContent {
             val savedConfig by viewModel.savedConfig.collectAsStateWithLifecycle()
             val systemDark = isSystemInDarkTheme()
@@ -48,5 +53,23 @@ class MainActivity : ComponentActivity() {
                 SkyPilotRoot(viewModel = viewModel)
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handlePendingScheduleIntent(intent)
+    }
+
+    private fun handlePendingScheduleIntent(intent: Intent?) {
+        val scheduleId = intent?.getLongExtra(ScheduleNotificationHelper.EXTRA_PENDING_SCHEDULE_ID, -1L) ?: -1L
+        if (scheduleId <= 0L) return
+        intent?.removeExtra(ScheduleNotificationHelper.EXTRA_PENDING_SCHEDULE_ID)
+        val keyguard = getSystemService(KeyguardManager::class.java)
+        if (keyguard?.isKeyguardLocked == true) {
+            return
+        }
+        ScheduleNotificationHelper.cancelLockedNotification(this, scheduleId)
+        ScheduleRunnerService.start(this, scheduleId)
     }
 }

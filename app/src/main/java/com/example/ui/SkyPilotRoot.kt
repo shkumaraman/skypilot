@@ -35,11 +35,13 @@ import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.DrawerValue
@@ -75,6 +77,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.BuildConfig
 import com.example.R
 import com.example.model.AgentPhase
@@ -84,6 +87,7 @@ import com.example.ui.screens.ApiScreen
 import com.example.ui.screens.AppSettingsScreen
 import com.example.ui.screens.ConsoleScreen
 import com.example.ui.screens.HelpFeedbackScreen
+import com.example.ui.screens.SchedulesScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SetupScreen
 import kotlinx.coroutines.launch
@@ -102,6 +106,7 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val schedulesViewModel: SchedulesViewModel = viewModel()
 
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val activeDrawerPage by viewModel.activeDrawerPage.collectAsStateWithLifecycle()
@@ -127,7 +132,10 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> viewModel.refreshPermissions()
+                Lifecycle.Event.ON_RESUME -> {
+                    viewModel.refreshPermissions()
+                    schedulesViewModel.refreshExactAlarmState()
+                }
                 Lifecycle.Event.ON_STOP -> viewModel.onUiStopped(
                     isChangingConfigurations = activity?.isChangingConfigurations == true
                 )
@@ -256,6 +264,30 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
                 Spacer(modifier = Modifier.height(12.dp))
 
                 NavigationDrawerItem(
+                    label = { Text(text = stringResource(R.string.drawer_schedules)) },
+                    icon = {
+                        Icon(
+                            imageVector = if (activeDrawerPage == DrawerDestination.SCHEDULES) {
+                                Icons.Filled.Schedule
+                            } else {
+                                Icons.Outlined.Schedule
+                            },
+                            contentDescription = null
+                        )
+                    },
+                    selected = activeDrawerPage == DrawerDestination.SCHEDULES,
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        viewModel.openDrawerPage(DrawerDestination.SCHEDULES)
+                    },
+                    modifier = Modifier
+                        .padding(NavigationDrawerItemDefaults.ItemPadding)
+                        .testTag("drawer_schedules")
+                )
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                NavigationDrawerItem(
                     label = { Text(text = stringResource(R.string.drawer_settings)) },
                     icon = {
                         Icon(
@@ -365,6 +397,11 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
 
                     Box(modifier = Modifier.weight(1f)) {
                         when (activeDrawerPage) {
+                            DrawerDestination.SCHEDULES -> SchedulesScreen(
+                                viewModel = schedulesViewModel,
+                                onBack = viewModel::closeDrawerPage
+                            )
+
                             DrawerDestination.APP_SETTINGS -> AppSettingsScreen(
                                 config = draftConfig,
                                 onThemeModeChange = viewModel::updateThemeMode,
@@ -492,6 +529,7 @@ fun SkyPilotRoot(viewModel: MainViewModel) {
                                     onOpenNotificationListenerSettings = { openNotificationListenerSettings(context) },
                                     onOpenWriteSettings = { openWriteSettings(context) },
                                     onOpenDndPolicySettings = { openDndPolicySettings(context) },
+                                    onOpenExactAlarmSettings = { openExactAlarmSettings(context) },
                                     onOpenAppInfo = { openAppInfo(context) },
                                     onMenuClick = openDrawer
                                 )
@@ -543,4 +581,14 @@ private fun openDndPolicySettings(context: Context) {
     val intent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     context.startActivity(intent)
+}
+
+private fun openExactAlarmSettings(context: Context) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val intent = Intent(
+            Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+            Uri.parse("package:${context.packageName}")
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(intent) }
+    }
 }

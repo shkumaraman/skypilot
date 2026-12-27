@@ -58,6 +58,9 @@ class SkyPilotApp : Application() {
     lateinit var speechController: SpeechInputController
         private set
 
+    lateinit var scheduleRepository: com.example.schedules.ScheduleRepository
+        private set
+
     private val _configState = MutableStateFlow(AgentConfig())
     val configState: StateFlow<AgentConfig> = _configState.asStateFlow()
 
@@ -77,6 +80,13 @@ class SkyPilotApp : Application() {
         configStore = EncryptedConfigStore(this)
         _configState.value = configStore.load()
         DeviceControlHelper.ensureTorchCallbackRegistered(this)
+        com.example.schedules.ScheduleNotificationHelper.ensureChannel(this)
+        val scheduleDb = com.example.schedules.SkyPilotDatabase.getInstance(this)
+        scheduleRepository = com.example.schedules.ScheduleRepository(
+            context = this,
+            dao = scheduleDb.scheduleDao(),
+            alarmScheduler = com.example.schedules.ScheduleAlarmScheduler(this)
+        )
 
         aiClient = ByokAiClient()
         webSearchClient = com.example.network.WebSearchClient()

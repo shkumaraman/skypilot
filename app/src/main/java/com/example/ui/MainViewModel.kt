@@ -420,7 +420,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             callPhoneGranted = ContactsAndCallHelper.hasCallPermission(app),
             notificationListenerEnabled = SkyPilotNotificationListenerService.isEnabled(app),
             writeSettingsGranted = DeviceControlHelper.canWriteSystemSettings(app),
-            dndAccessGranted = DeviceControlHelper.hasDndAccess(app)
+            dndAccessGranted = DeviceControlHelper.hasDndAccess(app),
+            exactAlarmGranted = app.scheduleRepository.alarmScheduler.canScheduleExactAlarms()
         )
         if (micGranted) {
             app.ensureContinuousMicActive(startImmediately = false, reportErrors = false)

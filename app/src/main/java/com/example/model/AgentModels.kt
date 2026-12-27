@@ -24,6 +24,7 @@ enum class AppThemeMode(val label: String) {
 }
 
 enum class DrawerDestination {
+    SCHEDULES,
     APP_SETTINGS,
     HELP_FEEDBACK
 }
@@ -771,5 +772,6 @@ data class PermissionSnapshot(
     val callPhoneGranted: Boolean = false,
     val notificationListenerEnabled: Boolean = false,
     val writeSettingsGranted: Boolean = false,
-    val dndAccessGranted: Boolean = false
+    val dndAccessGranted: Boolean = false,
+    val exactAlarmGranted: Boolean = true
 )
