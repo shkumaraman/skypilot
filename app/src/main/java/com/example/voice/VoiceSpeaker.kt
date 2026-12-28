@@ -1,6 +1,7 @@
 package com.example.voice
 
 import android.content.Context
+import android.media.AudioAttributes
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
@@ -209,6 +210,12 @@ class VoiceSpeaker(
                     break
                 }
             }
+            engine.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
             engine.setSpeechRate(1.06f)
             engine.setPitch(1.0f)
         } catch (_: Exception) {

@@ -78,15 +78,15 @@ class IndicAudioPreprocessTest {
                 lastOwnTtsActiveAtMs = 4900L
             )
         )
-        // Speaker media pauses when TTS is idle and tail expired
+        // Speaker media pauses when TTS is idle and 3s tail expired
         assertTrue(
             SpeechInputController.shouldPauseForExternalAudio(
                 isInCallMode = false,
                 isMusicActive = true,
                 isHeadsetConnected = false,
                 isOwnTtsActive = false,
-                nowMs = 5000L,
-                lastOwnTtsActiveAtMs = 3000L
+                nowMs = 9000L,
+                lastOwnTtsActiveAtMs = 5000L
             )
         )
         // Headset media does NOT pause
@@ -96,7 +96,7 @@ class IndicAudioPreprocessTest {
                 isMusicActive = true,
                 isHeadsetConnected = true,
                 isOwnTtsActive = false,
-                nowMs = 5000L,
+                nowMs = 9000L,
                 lastOwnTtsActiveAtMs = 0L
             )
         )
@@ -111,17 +111,22 @@ class IndicAudioPreprocessTest {
                 lastOwnTtsActiveAtMs = 5000L
             )
         )
-        // Short TTS tail (< 1200ms) does NOT false-pause
+        // Short TTS tail (< 3000ms) does NOT false-pause
         assertFalse(
             SpeechInputController.shouldPauseForExternalAudio(
                 isInCallMode = false,
                 isMusicActive = true,
                 isHeadsetConnected = false,
                 isOwnTtsActive = false,
-                nowMs = 5800L,
+                nowMs = 7000L,
                 lastOwnTtsActiveAtMs = 5000L
             )
         )
+        assertTrue(SpeechInputController.isMediaPlaybackUsage(android.media.AudioAttributes.USAGE_MEDIA))
+        assertTrue(SpeechInputController.isMediaPlaybackUsage(android.media.AudioAttributes.USAGE_GAME))
+        assertFalse(SpeechInputController.isMediaPlaybackUsage(android.media.AudioAttributes.USAGE_ASSISTANT))
+        assertFalse(SpeechInputController.isMediaPlaybackUsage(android.media.AudioAttributes.USAGE_NOTIFICATION))
+        assertFalse(SpeechInputController.isMediaPlaybackUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_SONIFICATION))
         // Quiet speaker does NOT pause
         assertFalse(
             SpeechInputController.shouldPauseForExternalAudio(

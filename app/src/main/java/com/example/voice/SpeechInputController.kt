@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
@@ -432,16 +433,42 @@ class SpeechInputController(
                 var activeSpeechFrames = 0
                 var peakSpeechRms = 0f
                 var idleFrames = 0
+                var lastExternalCheckMs = 0L
+                var sustainedMediaHits = 0
 
                 while (isActive && isRecordingActive) {
-                    if (!manualOverrideDuringCall && _continuousMode.value && isExternalMediaActive()) {
-                        lastMediaActiveAtMs = System.currentTimeMillis()
-                        mainScope.launch {
-                            if (_continuousMode.value && !manualOverrideDuringCall) {
-                                enterPausedForMediaState()
+                    val nowCheckMs = System.currentTimeMillis()
+                    if (!manualOverrideDuringCall && _continuousMode.value &&
+                        (nowCheckMs - lastExternalCheckMs >= MEDIA_CHECK_POLL_MS)
+                    ) {
+                        lastExternalCheckMs = nowCheckMs
+                        if (isInCallAudioMode()) {
+                            lastMediaActiveAtMs = nowCheckMs
+                            mainScope.launch {
+                                if (captureSessionId.get() == sessionId &&
+                                    _continuousMode.value && !manualOverrideDuringCall
+                                ) {
+                                    enterPausedForMediaState()
+                                }
                             }
+                            break
                         }
-                        break
+                        if (isSpeakerMediaActiveNow(nowCheckMs)) {
+                            sustainedMediaHits += 1
+                            if (sustainedMediaHits >= MEDIA_CONFIRM_POLLS) {
+                                lastMediaActiveAtMs = nowCheckMs
+                                mainScope.launch {
+                                    if (captureSessionId.get() == sessionId &&
+                                        _continuousMode.value && !manualOverrideDuringCall
+                                    ) {
+                                        enterPausedForMediaState()
+                                    }
+                                }
+                                break
+                            }
+                        } else {
+                            sustainedMediaHits = 0
+                        }
                     }
 
                     val read = record.read(pcmFrame, 0, pcmFrame.size)
@@ -644,21 +671,40 @@ class SpeechInputController(
     private fun startMediaMonitor() {
         if (mediaMonitorJob?.isActive == true) return
         mediaMonitorJob = mainScope.launch {
+            var sustainedMediaHits = 0
             while (isActive && _continuousMode.value && handsFreeProvider()) {
                 delay(MEDIA_CHECK_POLL_MS)
-                if (!_continuousMode.value || !handsFreeProvider() || manualOverrideDuringCall) continue
-                if (isExternalMediaActive()) {
-                    lastMediaActiveAtMs = System.currentTimeMillis()
+                if (!_continuousMode.value || !handsFreeProvider() || manualOverrideDuringCall) {
+                    sustainedMediaHits = 0
+                    continue
+                }
+                val nowMs = System.currentTimeMillis()
+                if (isInCallAudioMode()) {
+                    sustainedMediaHits = 0
+                    lastMediaActiveAtMs = nowMs
                     if (isRecordingActive || !_isPausedForMedia.value) {
                         enterPausedForMediaState()
                     }
-                } else if (_isPausedForMedia.value) {
-                    val waitMs = computeMediaResumeWaitMs(
-                        nowMs = System.currentTimeMillis(),
-                        lastMediaActiveAtMs = lastMediaActiveAtMs
-                    )
-                    if (waitMs == 0L && modelManager.isModelReady(voiceLanguageProvider()) && hasMicPermission()) {
-                        startListeningInternal(continuous = true)
+                    continue
+                }
+                if (isSpeakerMediaActiveNow(nowMs)) {
+                    sustainedMediaHits += 1
+                    if (_isPausedForMedia.value || sustainedMediaHits >= MEDIA_CONFIRM_POLLS) {
+                        lastMediaActiveAtMs = nowMs
+                        if (isRecordingActive || !_isPausedForMedia.value) {
+                            enterPausedForMediaState()
+                        }
+                    }
+                } else {
+                    sustainedMediaHits = 0
+                    if (_isPausedForMedia.value) {
+                        val waitMs = computeMediaResumeWaitMs(
+                            nowMs = nowMs,
+                            lastMediaActiveAtMs = lastMediaActiveAtMs
+                        )
+                        if (waitMs == 0L && modelManager.isModelReady(voiceLanguageProvider()) && hasMicPermission()) {
+                            startListeningInternal(continuous = true)
+                        }
                     }
                 }
             }
@@ -683,7 +729,16 @@ class SpeechInputController(
 
     private fun isMusicPlaybackActive(): Boolean {
         return try {
-            audioManager?.isMusicActive == true
+            val am = audioManager ?: return false
+            if (!am.isMusicActive) return false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val configs = am.activePlaybackConfigurations
+                if (configs.isNotEmpty()) {
+                    return configs.any { isMediaPlaybackUsage(it.audioAttributes?.usage ?: AudioAttributes.USAGE_UNKNOWN) }
+                }
+                return false
+            }
+            true
         } catch (_: Exception) {
             false
         }
@@ -708,20 +763,23 @@ class SpeechInputController(
         }
     }
 
-    private fun isExternalMediaActive(): Boolean {
-        val now = System.currentTimeMillis()
+    private fun isSpeakerMediaActiveNow(nowMs: Long = System.currentTimeMillis()): Boolean {
         val ownTtsActive = isEchoBlockedProvider()
         if (ownTtsActive) {
-            lastEchoBlockedAtMs = now
+            lastEchoBlockedAtMs = nowMs
         }
         return shouldPauseForExternalAudio(
-            isInCallMode = isInCallAudioMode(),
+            isInCallMode = false,
             isMusicActive = isMusicPlaybackActive(),
             isHeadsetConnected = isHeadsetOutputConnected(),
             isOwnTtsActive = ownTtsActive,
-            nowMs = now,
+            nowMs = nowMs,
             lastOwnTtsActiveAtMs = lastEchoBlockedAtMs
         )
+    }
+
+    private fun isExternalMediaActive(): Boolean {
+        return isInCallAudioMode() || isSpeakerMediaActiveNow()
     }
 
     private fun hasMicPermission(): Boolean {
@@ -838,9 +896,14 @@ class SpeechInputController(
         private const val MAX_NOISE_FLOOR = 0.08f
 
         private const val MEDIA_CHECK_POLL_MS = 1200L
+        private const val MEDIA_CONFIRM_POLLS = 2
         private const val MEDIA_RESUME_DEBOUNCE_MS = 3_500L
-        private const val TTS_MUSIC_TAIL_GRACE_MS = 1_200L
+        private const val TTS_MUSIC_TAIL_GRACE_MS = 3_000L
         private const val SINGLE_UTTERANCE_IDLE_FRAMES = (10_000 / FRAME_MS) // ~10s silence timeout
+
+        internal fun isMediaPlaybackUsage(usage: Int): Boolean {
+            return usage == AudioAttributes.USAGE_MEDIA || usage == AudioAttributes.USAGE_GAME
+        }
 
         internal fun computeVadThreshold(noiseFloor: Float): Float {
             return (noiseFloor * 3.0f).coerceIn(0.032f, 0.18f)
