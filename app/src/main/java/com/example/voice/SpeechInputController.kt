@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.sqrt
 
 /**
@@ -58,6 +59,7 @@ class SpeechInputController(
     private var mediaMonitorJob: Job? = null
     private var decodeChannel = Channel<DecodeRequest>(capacity = 4)
 
+    private val captureSessionId = AtomicLong(0L)
     @Volatile
     private var isRecordingActive = false
     @Volatile
@@ -292,6 +294,7 @@ class SpeechInputController(
     }
 
     private fun stopCaptureOnly() {
+        captureSessionId.incrementAndGet()
         isRecordingActive = false
         captureJob?.cancel()
         captureJob = null
@@ -325,6 +328,7 @@ class SpeechInputController(
                     }
                 }
                 val text = engine.transcribe(req.samples, SAMPLE_RATE)
+                if (!isActive) return@launch
                 mainScope.launch {
                     _partialText.value = ""
                     if (text.isNotBlank()) {
@@ -358,14 +362,19 @@ class SpeechInputController(
 
     @SuppressLint("MissingPermission")
     private fun startAudioCapture(paths: IndicModelPaths, singleUtterance: Boolean) {
+        val sessionId = captureSessionId.incrementAndGet()
         isRecordingActive = true
         captureJob = ioScope.launch {
             val loaded = engine.ensureLoaded(paths)
             if (!loaded) {
-                mainScope.launch { failWithoutLoop("Failed to load ${IndicModelManager.languageDisplayName(paths.langCode)} model.") }
+                mainScope.launch {
+                    if (captureSessionId.get() == sessionId) {
+                        failWithoutLoop("Failed to load ${IndicModelManager.languageDisplayName(paths.langCode)} model.")
+                    }
+                }
                 return@launch
             }
-            if (!isActive || !isRecordingActive) return@launch
+            if (!isActive || !isRecordingActive || captureSessionId.get() != sessionId) return@launch
 
             val minBuf = AudioRecord.getMinBufferSize(
                 SAMPLE_RATE,
@@ -624,8 +633,10 @@ class SpeechInputController(
                     record.release()
                 } catch (_: Exception) {
                 }
-                isRecordingActive = false
-                _micLevel.value = 0f
+                if (captureSessionId.get() == sessionId) {
+                    isRecordingActive = false
+                    _micLevel.value = 0f
+                }
             }
         }
     }
