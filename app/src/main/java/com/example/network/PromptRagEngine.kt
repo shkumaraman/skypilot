@@ -82,6 +82,22 @@ object PromptRagEngine {
             lowerGoal.contains("bana ")
     }
 
+    fun needsEditing(goal: String, foregroundPackage: String): Boolean {
+        val fgLower = foregroundPackage.lowercase(Locale.ROOT)
+        if (MultilingualKeywords.EDITING_PACKAGE_HINTS.any { fgLower.contains(it) }) {
+            return true
+        }
+        val lowerGoal = goal.lowercase(Locale.ROOT)
+        return MultilingualKeywords.EDITING_KEYWORDS.any { kw ->
+            val isAscii = kw.all { it.code < 128 }
+            if (isAscii && !kw.contains(' ')) {
+                Regex("""\b${Regex.escape(kw)}\b""").containsMatchIn(lowerGoal)
+            } else {
+                lowerGoal.contains(kw)
+            }
+        }
+    }
+
     fun selectActionsBlock(
         goal: String,
         foregroundPackage: String,
@@ -103,6 +119,7 @@ object PromptRagEngine {
         lines += "tap{x,y} | tap_text{query} | see_screen | back | home | close_current{mode:auto|popup|app|all} | wait{ms} | ask_user{question} | ask_confirm{reason} | done{summary}"
 
         val needsGestureOrScroll = wideFallback ||
+            needsEditing(goal, foregroundPackage) ||
             nodes.any { it.scrollable } ||
             nodes.size >= 8 ||
             tokens.any {

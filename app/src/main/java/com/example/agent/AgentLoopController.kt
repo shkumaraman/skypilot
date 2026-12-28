@@ -386,7 +386,10 @@ class AgentLoopController(
                     PromptRagEngine.needsDrawing(currentGoal, fgPkg)
                 val effectiveCanvasBounds = if (hasRealCanvas) canvasBounds else null
 
-                val needVision = PromptBuilder.shouldAttachScreenshot(
+                val isEditingTask = PromptRagEngine.needsEditing(currentGoal, fgPkg)
+                ScreenCaptureService.setHighResMode(isEditingTask)
+
+                val needVision = isEditingTask || PromptBuilder.shouldAttachScreenshot(
                     goal = currentGoal,
                     foregroundPackage = fgPkg,
                     nodes = nodes,
@@ -409,7 +412,7 @@ class AgentLoopController(
                     appendLog(step, "INFO", "Screen Cast is off; using UI Tree + on-demand vision", StepStatus.SKIPPED)
                 }
 
-                val frame = if (captureSource == PromptBuilder.VisionCaptureSource.NONE) {
+                val rawFrame = if (captureSource == PromptBuilder.VisionCaptureSource.NONE) {
                     null
                 } else {
                     if (captureSource == PromptBuilder.VisionCaptureSource.ON_DEMAND_ACCESSIBILITY) {
@@ -427,13 +430,13 @@ class AgentLoopController(
                                 ScreenCaptureService.awaitFrameAfter(baseline, maxWaitMs = 450L)
                             }
                             PromptBuilder.VisionCaptureSource.ON_DEMAND_ACCESSIBILITY ->
-                                service.captureOnDemandScreenshotBase64()
+                                service.captureOnDemandScreenshotBase64(highRes = isEditingTask)
                             PromptBuilder.VisionCaptureSource.NONE -> null
                         }
                     }
                 }
 
-                val frameFingerprint = buildFrameFingerprint(frame)
+                val frameFingerprint = buildFrameFingerprint(rawFrame)
                 val frameChanged = if (frameFingerprint != null && previousFrameFingerprint != null) {
                     frameFingerprint != previousFrameFingerprint
                 } else {
@@ -441,6 +444,11 @@ class AgentLoopController(
                 }
                 if (frameFingerprint != null) {
                     previousFrameFingerprint = frameFingerprint
+                }
+                val frame = if (isEditingTask && rawFrame != null) {
+                    com.example.vision.EditingFrameEnhancer.annotateWithCoordinateGrid(rawFrame, screenW, screenH)
+                } else {
+                    rawFrame
                 }
                 if (frameChanged) {
                     screenChanged = true
@@ -471,7 +479,9 @@ class AgentLoopController(
                         }
                     }
                 } else if (screenChanged == false && lastStepExecutedAction && lastExecutedAction != null && recoveryHint == null) {
-                    if (lastExecutedAction is AgentAction.Tap || lastExecutedAction is AgentAction.TapText || lastExecutedAction is AgentAction.Scroll) {
+                    if (isEditingTask && (lastExecutedAction is AgentAction.Drag || lastExecutedAction is AgentAction.Swipe)) {
+                        recoveryHint = "Editing gesture did not visibly move the handle/timeline. Read the exact pixel grid on the screenshot, start right on the handle center, and drag with hold_ms:0."
+                    } else if (lastExecutedAction is AgentAction.Tap || lastExecutedAction is AgentAction.TapText || lastExecutedAction is AgentAction.Scroll) {
                         recoveryHint = "Screen did not change after ${lastExecutedAction.actionName}. Check the UI tree/image (or call see_screen) for other controls, search, tabs, scroll directions, or Back."
                     }
                 }
@@ -569,7 +579,8 @@ class AgentLoopController(
                     keyboardTopPx = keyboardBounds?.top,
                     recentTasks = activeRecentTasks,
                     semanticFactScores = semanticFactScores,
-                    semanticTaskScores = semanticTaskScores
+                    semanticTaskScores = semanticTaskScores,
+                    editingGridAttached = isEditingTask && frame != null
                 )
                 previousPackage = fgPkg
                 previousNodes = nodes
@@ -770,7 +781,9 @@ class AgentLoopController(
                         if (!isError && !isBlockedOrCancelled) {
                             executedActions.add(action)
                         }
-                        if (action is AgentAction.SeeScreen || action is AgentAction.TakeScreenshot) {
+                        val needsPostEditCheck = isEditingTask && !isError && !isBlockedOrCancelled &&
+                            (action is AgentAction.Drag || action is AgentAction.Swipe || action is AgentAction.PinchZoom)
+                        if (action is AgentAction.SeeScreen || action is AgentAction.TakeScreenshot || needsPostEditCheck) {
                             requestedVisualNextStep = true
                             ScreenCaptureService.requestFreshFrame()
                         }
@@ -843,6 +856,7 @@ class AgentLoopController(
             finishWithError(e.message ?: "Unexpected agent error.", _currentStep.value, maxSteps)
         } finally {
             ScreenCaptureService.setAgentActive(false)
+            ScreenCaptureService.setHighResMode(false)
         }
     }
 

@@ -333,21 +333,35 @@ class SkyPilotAccessibilityService : AccessibilityService() {
     }
 
     suspend fun drag(x1: Int, y1: Int, x2: Int, y2: Int, holdMs: Long = 350L): Boolean {
-        val clampedHold = holdMs.coerceIn(80L, 1200L)
-        val moveMs = 420L
+        val (w, h) = getScreenSize()
+        val sx1 = x1.coerceIn(0, (w - 1).coerceAtLeast(0))
+        val sy1 = y1.coerceIn(0, (h - 1).coerceAtLeast(0))
+        val sx2 = x2.coerceIn(0, (w - 1).coerceAtLeast(0))
+        val sy2 = y2.coerceIn(0, (h - 1).coerceAtLeast(0))
+        val moveMs = 460L
+        // Smooth single-stroke drag for crop handles, sliders, and timelines (no long-press delay).
+        if (holdMs < 60L) {
+            val path = Path().apply {
+                moveTo(sx1.toFloat(), sy1.toFloat())
+                lineTo(sx2.toFloat(), sy2.toFloat())
+            }
+            val stroke = GestureDescription.StrokeDescription(path, 0L, moveMs)
+            return dispatchGestureAsync(GestureDescription.Builder().addStroke(stroke).build())
+        }
+        val clampedHold = holdMs.coerceIn(60L, 1200L)
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val holdPath = Path().apply { moveTo(x1.toFloat(), y1.toFloat()) }
+            val holdPath = Path().apply { moveTo(sx1.toFloat(), sy1.toFloat()) }
             val holdStroke = GestureDescription.StrokeDescription(holdPath, 0L, clampedHold, true)
             val holdOk = dispatchGestureAsync(GestureDescription.Builder().addStroke(holdStroke).build())
             if (!holdOk) return false
             val movePath = Path().apply {
-                moveTo(x1.toFloat(), y1.toFloat())
-                lineTo(x2.toFloat(), y2.toFloat())
+                moveTo(sx1.toFloat(), sy1.toFloat())
+                lineTo(sx2.toFloat(), sy2.toFloat())
             }
             val moveStroke = holdStroke.continueStroke(movePath, 0L, moveMs, false)
             dispatchGestureAsync(GestureDescription.Builder().addStroke(moveStroke).build())
         } else {
-            swipe(x1, y1, x2, y2, clampedHold + moveMs)
+            swipe(sx1, sy1, sx2, sy2, clampedHold + moveMs)
         }
     }
 
@@ -700,7 +714,7 @@ class SkyPilotAccessibilityService : AccessibilityService() {
         }
     }
 
-    suspend fun captureOnDemandScreenshotBase64(): String? {
+    suspend fun captureOnDemandScreenshotBase64(highRes: Boolean = false): String? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
         awaitOnDemandScreenshotThrottle()
         val softwareBitmap = withTimeoutOrNull(1800L) {
@@ -740,12 +754,14 @@ class SkyPilotAccessibilityService : AccessibilityService() {
             }
         } ?: return null
 
+        val targetMaxEdge = if (highRes) ON_DEMAND_HIGH_RES_EDGE else ON_DEMAND_MAX_EDGE
+        val targetQuality = if (highRes) ON_DEMAND_HIGH_RES_QUALITY else ON_DEMAND_JPEG_QUALITY
         return withContext(Dispatchers.Default) {
             var scaled: Bitmap? = null
             try {
                 val maxEdge = max(softwareBitmap.width, softwareBitmap.height)
-                val toCompress = if (maxEdge > ON_DEMAND_MAX_EDGE) {
-                    val scale = ON_DEMAND_MAX_EDGE.toFloat() / maxEdge.toFloat()
+                val toCompress = if (maxEdge > targetMaxEdge) {
+                    val scale = targetMaxEdge.toFloat() / maxEdge.toFloat()
                     val w = (softwareBitmap.width * scale).toInt().coerceAtLeast(160)
                     val h = (softwareBitmap.height * scale).toInt().coerceAtLeast(160)
                     Bitmap.createScaledBitmap(softwareBitmap, w, h, true).also { scaled = it }
@@ -753,7 +769,7 @@ class SkyPilotAccessibilityService : AccessibilityService() {
                     softwareBitmap
                 }
                 val out = ByteArrayOutputStream()
-                toCompress.compress(Bitmap.CompressFormat.JPEG, ON_DEMAND_JPEG_QUALITY, out)
+                toCompress.compress(Bitmap.CompressFormat.JPEG, targetQuality, out)
                 Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
             } catch (_: Exception) {
                 null
@@ -1302,6 +1318,8 @@ class SkyPilotAccessibilityService : AccessibilityService() {
     companion object {
         private const val ON_DEMAND_MAX_EDGE = 720
         private const val ON_DEMAND_JPEG_QUALITY = 78
+        private const val ON_DEMAND_HIGH_RES_EDGE = 1080
+        private const val ON_DEMAND_HIGH_RES_QUALITY = 84
 
         private val POPUP_CLOSE_LABELS = setOf(
             "close",

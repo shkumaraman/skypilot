@@ -25,12 +25,11 @@ object PromptBuilder {
 
     private val VISION_KEYWORDS: List<String> get() = MultilingualKeywords.VISION_KEYWORDS
 
-    private val VISUAL_PACKAGE_HINTS = listOf(
-        "camera", "gallery", "photos", "snapseed", "picsart", "lightroom",
-        "canva", "sketch", "paint", "draw", "doodle", "ibispaint", "krita",
+    private val VISUAL_PACKAGE_HINTS = (listOf(
+        "camera", "sketch", "paint", "draw", "doodle", "ibispaint", "krita",
         "maps", "earth", "lens", "scanner", "pdf", "youtube", "instagram",
         "snapchat", "pinterest", "tiktok", "game", "unity", "roblox", "pubg"
-    )
+    ) + MultilingualKeywords.EDITING_PACKAGE_HINTS).distinct()
 
     private val USEFUL_CLASSES = setOf(
         "EditText", "AutoCompleteTextView", "Button", "ImageButton", "ImageView",
@@ -209,7 +208,8 @@ Ex: {"action":"tap","x":540,"y":960,"reason":"Tap send"}
         keyboardTopPx: Int? = null,
         recentTasks: List<RecentTaskSummary> = emptyList(),
         semanticFactScores: Map<String, Double> = emptyMap(),
-        semanticTaskScores: Map<String, Double> = emptyMap()
+        semanticTaskScores: Map<String, Double> = emptyMap(),
+        editingGridAttached: Boolean = false
     ): String {
         val sb = StringBuilder()
         sb.appendLine("Goal: $goal")
@@ -336,7 +336,11 @@ Ex: {"action":"tap","x":540,"y":960,"reason":"Tap send"}
             }
         }
         if (hasImageFrame) {
-            sb.appendLine("Live screenshot attached.")
+            if (editingGridAttached) {
+                sb.appendLine("Live screenshot attached (HD + px grid). For crop/slider/timeline handles: drag with hold_ms:0, nudge slightly using grid labels, use Undo if wrong.")
+            } else {
+                sb.appendLine("Live screenshot attached.")
+            }
         }
         val uiPayload = if (enableUiDelta) {
             PromptRagEngine.buildUiPromptPayload(

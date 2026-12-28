@@ -502,4 +502,51 @@ object MultilingualKeywords {
         "ഓർഡർ ചരിത്രം", "പേയ്മെന്റ് ചരിത്രം",
         "آرڈر ہسٹری", "ادائیگی کی تاریخ", "میرے آرڈرز"
     )
+
+    /**
+     * Photo/video editing keywords across English, Hinglish, and major Indian scripts.
+     * Used locally to enable high-res 1080p capture, coordinate grid overlay, smooth
+     * zero-hold handle drag, and auto visual re-check on editing tasks.
+     */
+    val EDITING_KEYWORDS: List<String> = listOf(
+        // English & Hinglish
+        "crop", "trim", "cut", "split", "timeline", "slider", "handle", "corner",
+        "straighten", "rotate", "flip", "perspective", "aspect", "ratio", "resize",
+        "adjust", "filter", "color grade", "exposure", "contrast", "saturation",
+        "brightness", "sharpness", "vignette", "blur", "mask", "keyframe", "layer",
+        "scrub", "seek", "edit photo", "edit video", "retouch", "erase", "remove object",
+        "background", "subject", "portrait", "kaat", "kaato", "ghuma", "seedha",
+        "chamka", "dhundhla", "photo edit", "video edit",
+        // Devanagari (hi, mr, ne, kok, mai, doi, brx, sa)
+        "क्रॉप", "काट", "ट्रिम", "टाइमलाइन", "स्लाइडर", "घुमा", "रोटेट", "फ़िल्टर", "फिल्टर",
+        "एडजस्ट", "सीधा", "धुंधला", "बैकग्राउंड", "अनुपात", "फोटो एडिट", "वीडियो एडिट",
+        // Bengali & Assamese (bn, as)
+        "ক্রপ", "ট্রিম", "টাইমলাইন", "স্লাইডার", "ঘোরা", "ফিল্টার", "অ্যাডজাস্ট", "ব্লার",
+        // Gujarati (gu)
+        "ક્રોપ", "ટ્રિમ", "ટાઇમલાઇન", "સ્લાઇડર", "ફેરવો", "ફિલ્ટર", "એડજસ્ટ",
+        // Punjabi (pa)
+        "ਕ੍ਰੌਪ", "ਟ੍ਰਿਮ", "ਟਾਈਮਲਾਈਨ", "ਸਲਾਈਡਰ", "ਘੁਮਾਓ", "ਫਿਲਟਰ", "ਐਡਜਸਟ",
+        // Odia (or)
+        "କ୍ରପ୍", "ଟ୍ରିମ୍", "ଟାଇମଲାଇନ୍", "ସ୍ଲାଇଡର୍", "ଫିଲ୍ଟର୍",
+        // Tamil (ta)
+        "கிராப்", "ட்ரிம்", "டைம்லைன்", "ஸ்லைடர்", "சுழற்று", "வடிகட்டி", "சரிசெய்",
+        // Telugu (te)
+        "క్రాప్", "ట్రిమ్", "టైమ్‌లైన్", "స్లైడర్", "తిప్పు", "ఫిల్టర్", "సర్దుబాటు",
+        // Kannada (kn)
+        "ಕ್ರಾಪ್", "ಟ್ರಿಮ್", "ಟೈಮ್‌ಲೈನ್", "ಸ್ಲೈಡರ್", "ತಿರುಗಿಸು", "ಫಿಲ್ಟರ್",
+        // Malayalam (ml)
+        "ക്രോപ്പ്", "ട്രിം", "ടൈംലൈൻ", "സ്ലൈഡർ", "തിരിക്കുക", "ഫിൽട്ടർ",
+        // Perso-Arabic (ur, sd, ks)
+        "کراپ", "ٹرم", "ٹائم لائن", "سلائیڈر", "گھماؤ", "فلٹر", "ایڈجسٹ",
+        // Santali (sat) & Manipuri (mni-Mtei)
+        "ᱜᱮᱫ", "ꯀꯛ", "ꯁꯦꯝ"
+    )
+
+    val EDITING_PACKAGE_HINTS: List<String> = listOf(
+        "photos", "gallery", "snapseed", "picsart", "lightroom", "canva",
+        "capcut", "lemon.lvoverseas", "vlognow", "vn.", "inshot", "kinemaster",
+        "alight", "filmora", "powerdirector", "vsco", "meitu", "remini",
+        "photoroom", "pixelcut", "photoshop", "editor", "videoeditor",
+        "photoeditor", "retouch", "pixellab", "polish", "youcut", "vita"
+    )
 }

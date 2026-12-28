@@ -90,7 +90,7 @@ object ActionJsonParser {
                 val y1 = readInt(map["y1"]) ?: return ParseResult.Failure("drag requires numeric 'y1'.")
                 val x2 = readInt(map["x2"]) ?: return ParseResult.Failure("drag requires numeric 'x2'.")
                 val y2 = readInt(map["y2"]) ?: return ParseResult.Failure("drag requires numeric 'y2'.")
-                val holdMs = (readInt(map["hold_ms"]) ?: 350).toLong().coerceIn(80L, 1200L)
+                val holdMs = (readInt(map["hold_ms"]) ?: 350).toLong().coerceIn(0L, 1200L)
                 ParseResult.Success(
                     AgentAction.Drag(
                         x1.coerceIn(0, maxW),

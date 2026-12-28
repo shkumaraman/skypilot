@@ -64,6 +64,7 @@ class ScreenCaptureService : Service() {
     override fun onCreate() {
         super.onCreate()
         isServiceStartingOrRunning = true
+        activeInstance = this
         createNotificationChannel()
         val thread = HandlerThread("SkyPilotCapture").apply { start() }
         captureThread = thread
@@ -114,6 +115,7 @@ class ScreenCaptureService : Service() {
     }
 
     override fun onDestroy() {
+        if (activeInstance === this) activeInstance = null
         isServiceStartingOrRunning = false
         stopCaptureInternal(fromCallback = false)
         captureThread?.quitSafely()
@@ -163,7 +165,8 @@ class ScreenCaptureService : Service() {
 
     private fun computeCaptureDimensions(): Triple<Int, Int, Int> {
         val (rawW, rawH, dpi) = displayMetrics()
-        val scale = MAX_FRAME_EDGE.toFloat() / max(rawW, rawH).toFloat()
+        val targetEdge = if (highResMode) HIGH_RES_MAX_EDGE else MAX_FRAME_EDGE
+        val scale = targetEdge.toFloat() / max(rawW, rawH).toFloat()
         val captureW = if (scale < 1f) (rawW * scale).toInt().coerceAtLeast(160) else rawW
         val captureH = if (scale < 1f) (rawH * scale).toInt().coerceAtLeast(160) else rawH
         return Triple(captureW, captureH, dpi)
@@ -264,7 +267,7 @@ class ScreenCaptureService : Service() {
             val exactBitmap = Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888)
             exactBitmap.copyPixelsFromBuffer(java.nio.ByteBuffer.wrap(packed))
             val out = ByteArrayOutputStream()
-            exactBitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
+            exactBitmap.compress(Bitmap.CompressFormat.JPEG, if (highResMode) HIGH_RES_JPEG_QUALITY else JPEG_QUALITY, out)
             exactBitmap.recycle()
             return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
         }
@@ -276,7 +279,7 @@ class ScreenCaptureService : Service() {
             paddedBitmap
         }
         val out = ByteArrayOutputStream()
-        cropped.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
+        cropped.compress(Bitmap.CompressFormat.JPEG, if (highResMode) HIGH_RES_JPEG_QUALITY else JPEG_QUALITY, out)
         cropped.recycle()
         return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }
@@ -378,8 +381,16 @@ class ScreenCaptureService : Service() {
         private const val EXTRA_RESULT_DATA = "result_data"
         private const val MAX_FRAME_EDGE = 720
         private const val JPEG_QUALITY = 78
+        private const val HIGH_RES_MAX_EDGE = 1080
+        private const val HIGH_RES_JPEG_QUALITY = 84
         private const val THROTTLE_MS = 1000L
         private const val IDLE_THROTTLE_MS = 5000L
+
+        @Volatile
+        private var activeInstance: ScreenCaptureService? = null
+
+        @Volatile
+        private var highResMode = false
 
         @Volatile
         private var isEncodingEnabled = false
@@ -401,12 +412,19 @@ class ScreenCaptureService : Service() {
         private val _lastError = MutableStateFlow<String?>(null)
         val lastError: StateFlow<String?> = _lastError.asStateFlow()
 
+        fun setHighResMode(enabled: Boolean) {
+            if (highResMode == enabled) return
+            highResMode = enabled
+            activeInstance?.resizeProjectionIfNeeded()
+        }
+
         fun setAgentActive(active: Boolean) {
             isEncodingEnabled = active
             if (active) {
                 forceNextFrame = true
             } else {
                 forceNextFrame = false
+                setHighResMode(false)
             }
         }
 
