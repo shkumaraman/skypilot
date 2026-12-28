@@ -127,7 +127,7 @@ data class EndpointPreset(
                 id = "custom_ws",
                 label = "Custom WebSocket",
                 format = ProviderFormat.CUSTOM_WS,
-                baseUrl = "wss://",
+                baseUrl = "ws://10.0.2.2:8080/ws",
                 modelName = ""
             )
         )

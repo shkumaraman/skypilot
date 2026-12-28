@@ -153,7 +153,9 @@ fun ApiScreen(
                                                     }
                                                 )
                                                 Text(
-                                                    text = preset.modelName,
+                                                    text = preset.modelName.ifBlank {
+                                                        stringResource(R.string.settings_custom_ws_subtitle)
+                                                    },
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
@@ -278,6 +280,11 @@ fun ApiScreen(
                                         }
                                     )
                                 )
+                            },
+                            placeholder = if (config.providerFormat == ProviderFormat.CUSTOM_WS) {
+                                { Text(text = stringResource(R.string.settings_model_name_placeholder)) }
+                            } else {
+                                null
                             },
                             singleLine = true,
                             shape = MaterialTheme.shapes.medium,

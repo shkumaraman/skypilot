@@ -55,6 +55,8 @@
     <string name="settings_api_key">API Key</string>
     <string name="settings_model_name">Model Name</string>
     <string name="settings_model_name_optional">Model Name (Optional)</string>
+    <string name="settings_model_name_placeholder">Optional (e.g. llama3.2-vision)</string>
+    <string name="settings_custom_ws_subtitle">Any provider · ws:// or wss:// (model optional)</string>
     <string name="settings_perception_title">Screen Perception</string>
     <string name="settings_perception_desc">UI Tree grabs screenshots only on demand; Live Frame streams Screen Cast every step.</string>
     <string name="settings_perception_tree">Fast UI Tree</string>
