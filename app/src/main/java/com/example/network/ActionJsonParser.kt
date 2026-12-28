@@ -41,7 +41,7 @@ object ActionJsonParser {
         )
         val jsonObject = extractJsonObject(rawText)
             ?: run {
-                val preview = rawText.replace(Regex("\\s+"), " ").trim().take(80)
+                val preview = formatPreview(rawText)
                 val msg = if (preview.isEmpty()) {
                     "No JSON object found in model response."
                 } else {
@@ -52,7 +52,14 @@ object ActionJsonParser {
         val map = try {
             mapAdapter.fromJson(jsonObject)
         } catch (e: Exception) {
-            return ParseResult.Failure("Invalid JSON syntax: ${e.message ?: "parse error"}")
+            val detail = e.message ?: "parse error"
+            val preview = formatPreview(jsonObject)
+            val msg = if (preview.isEmpty()) {
+                "Invalid JSON syntax: $detail"
+            } else {
+                "Invalid JSON syntax: $detail (got: \"$preview\")."
+            }
+            return ParseResult.Failure(msg)
         } ?: return ParseResult.Failure("Empty JSON payload.")
 
         val actionName = (map["action"] ?: map["type"])?.toString()?.trim()?.lowercase()
@@ -644,6 +651,10 @@ object ActionJsonParser {
             }
         }
         return null
+    }
+
+    private fun formatPreview(raw: String): String {
+        return raw.replace(Regex("\\s+"), " ").trim().take(80)
     }
 
     private fun readInt(value: Any?): Int? {

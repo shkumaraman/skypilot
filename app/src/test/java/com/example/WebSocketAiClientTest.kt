@@ -290,11 +290,20 @@ class WebSocketAiClientTest {
     }
 
     @Test
-    fun actionJsonParserIncludesPreviewWhenJsonMissing() {
-        val parsed = com.example.network.ActionJsonParser.parse("Sure, I will open it!", 1080, 2400)
-        assertTrue(parsed is com.example.network.ParseResult.Failure)
-        val error = (parsed as com.example.network.ParseResult.Failure).error
-        assertTrue(error.contains("Sure, I will open it!"))
+    fun actionJsonParserIncludesPreviewWhenJsonMissingOrInvalid() {
+        val missing = com.example.network.ActionJsonParser.parse("Sure, I will open it!", 1080, 2400)
+        assertTrue(missing is com.example.network.ParseResult.Failure)
+        assertTrue((missing as com.example.network.ParseResult.Failure).error.contains("Sure, I will open it!"))
+
+        val malformed = com.example.network.ActionJsonParser.parse(
+            """{"Unclear input and empty screen."}""",
+            1080,
+            2400
+        )
+        assertTrue(malformed is com.example.network.ParseResult.Failure)
+        val err = (malformed as com.example.network.ParseResult.Failure).error
+        assertTrue(err.startsWith("Invalid JSON syntax:"))
+        assertTrue(err.contains("""got: "{"Unclear input and empty screen."}""""))
     }
 
     @Test
