@@ -10,7 +10,6 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
-import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
 import android.os.Build
 import android.os.Handler
@@ -383,7 +382,6 @@ class SpeechInputController(
 
             var echoCanceler: AcousticEchoCanceler? = null
             var noiseSuppressor: NoiseSuppressor? = null
-            var agc: AutomaticGainControl? = null
             try {
                 echoCanceler = try {
                     if (AcousticEchoCanceler.isAvailable()) {
@@ -403,15 +401,6 @@ class SpeechInputController(
                 } catch (_: Throwable) {
                     null
                 }
-                agc = try {
-                    if (AutomaticGainControl.isAvailable()) {
-                        AutomaticGainControl.create(record.audioSessionId)?.apply { enabled = true }
-                    } else {
-                        null
-                    }
-                } catch (_: Throwable) {
-                    null
-                }
                 record.startRecording()
                 mainScope.launch {
                     if (isRecordingActive) {
@@ -423,12 +412,16 @@ class SpeechInputController(
                 val pcmFrame = ShortArray(FRAME_SIZE)
                 val preRollFrames = ArrayDeque<FloatArray>(PRE_ROLL_FRAMES)
                 val speechSamples = ArrayList<Float>(SAMPLE_RATE * 5)
+                val bandFilter = SpeechBandFilter()
                 var noiseFloor = INITIAL_NOISE_FLOOR
                 var inSpeech = false
                 var speechTriggerCount = 0
+                var speechMissCount = 0
                 var silenceFrames = 0
                 var speechFrames = 0
+                var preRollAdded = 0
                 var activeSpeechFrames = 0
+                var peakSpeechRms = 0f
                 var idleFrames = 0
 
                 while (isActive && isRecordingActive) {
@@ -451,11 +444,15 @@ class SpeechInputController(
                     // Discard frames while app's own TTS speaks to prevent self-echo
                     if (isEchoBlockedProvider()) {
                         lastEchoBlockedAtMs = System.currentTimeMillis()
+                        bandFilter.reset()
                         inSpeech = false
                         speechTriggerCount = 0
+                        speechMissCount = 0
                         silenceFrames = 0
                         speechFrames = 0
+                        preRollAdded = 0
                         activeSpeechFrames = 0
+                        peakSpeechRms = 0f
                         speechSamples.clear()
                         preRollFrames.clear()
                         _micLevel.value = 0f
@@ -463,27 +460,27 @@ class SpeechInputController(
                     }
 
                     val floatFrame = FloatArray(read)
-                    var sumSq = 0.0
                     for (i in 0 until read) {
-                        val v = pcmFrame[i] / 32768.0f
-                        floatFrame[i] = v
-                        sumSq += v * v
+                        floatFrame[i] = pcmFrame[i] / 32768.0f
                     }
-                    val rms = sqrt(sumSq / read).toFloat()
+                    val metrics = bandFilter.analyze(floatFrame)
                     val threshold = computeVadThreshold(noiseFloor)
+                    val voiceLike = isVoiceLikeFrame(metrics, threshold)
 
                     if (!inSpeech) {
-                        if (rms < threshold) {
-                            noiseFloor = updateNoiseFloor(noiseFloor, rms)
+                        if (!voiceLike) {
+                            noiseFloor = updateNoiseFloor(noiseFloor, metrics.speechRms)
                         }
                         preRollFrames.addLast(floatFrame)
                         while (preRollFrames.size > PRE_ROLL_FRAMES) {
                             preRollFrames.removeFirst()
                         }
-                        _micLevel.value = (rms * 14f).coerceIn(0.02f, 0.35f)
+                        _micLevel.value = (metrics.speechRms * 14f).coerceIn(0.02f, 0.35f)
 
-                        if (rms >= threshold) {
+                        if (voiceLike) {
+                            speechMissCount = 0
                             speechTriggerCount += 1
+                            peakSpeechRms = maxOf(peakSpeechRms, metrics.speechRms)
                             if (speechTriggerCount >= SPEECH_START_FRAMES) {
                                 inSpeech = true
                                 idleFrames = 0
@@ -492,6 +489,7 @@ class SpeechInputController(
                                 silenceFrames = 0
                                 speechFrames = 0
                                 speechSamples.clear()
+                                preRollAdded = preRollFrames.size
                                 preRollFrames.forEach { chunk ->
                                     for (s in chunk) speechSamples.add(s)
                                     speechFrames += 1
@@ -501,8 +499,13 @@ class SpeechInputController(
                                     if (isRecordingActive) _partialText.value = "Listening..."
                                 }
                             }
+                        } else if (speechTriggerCount > 0 && speechMissCount < ONSET_MAX_DIP_FRAMES) {
+                            // Allow 1 brief dip so soft consonants at word onset do not abort triggering
+                            speechMissCount += 1
                         } else {
                             speechTriggerCount = 0
+                            speechMissCount = 0
+                            peakSpeechRms = 0f
                             if (singleUtterance) {
                                 idleFrames += 1
                                 if (idleFrames >= SINGLE_UTTERANCE_IDLE_FRAMES) {
@@ -519,28 +522,43 @@ class SpeechInputController(
                     } else {
                         for (s in floatFrame) speechSamples.add(s)
                         speechFrames += 1
-                        _micLevel.value = (rms * 18f).coerceIn(0.15f, 1f)
+                        _micLevel.value = (metrics.speechRms * 18f).coerceIn(0.15f, 1f)
 
-                        if (rms < threshold * SPEECH_END_RATIO) {
+                        // Slightly relaxed end-gate preserves soft trailing consonants (s/sh/t)
+                        val continuesVoice = metrics.speechRms >= threshold * SPEECH_END_RATIO &&
+                            metrics.bandRatio >= MIN_SPEECH_TAIL_BAND_RATIO
+                        if (!continuesVoice) {
                             silenceFrames += 1
                         } else {
                             silenceFrames = 0
                             activeSpeechFrames += 1
+                            peakSpeechRms = maxOf(peakSpeechRms, metrics.speechRms)
                         }
 
                         val hitSilenceEnd = silenceFrames >= SILENCE_END_FRAMES
                         val hitMaxDuration = speechFrames >= MAX_SEGMENT_FRAMES
                         if (hitSilenceEnd || hitMaxDuration) {
-                            val activeMs = activeSpeechFrames * FRAME_MS
-                            val captured = if (activeMs >= MIN_SPEECH_MS) {
+                            val bodyFrames = (speechFrames - silenceFrames - preRollAdded)
+                                .coerceAtLeast(activeSpeechFrames)
+                            val captured = if (
+                                isUtteranceValid(
+                                    activeSpeechFrames = activeSpeechFrames,
+                                    bodySpeechFrames = bodyFrames,
+                                    peakSpeechRms = peakSpeechRms
+                                )
+                            ) {
                                 speechSamples.toFloatArray()
                             } else {
                                 null
                             }
                             inSpeech = false
+                            speechTriggerCount = 0
+                            speechMissCount = 0
                             silenceFrames = 0
                             speechFrames = 0
+                            preRollAdded = 0
                             activeSpeechFrames = 0
+                            peakSpeechRms = 0f
                             speechSamples.clear()
                             preRollFrames.clear()
                             _micLevel.value = 0f
@@ -590,10 +608,6 @@ class SpeechInputController(
                     }
                 }
             } finally {
-                try {
-                    agc?.release()
-                } catch (_: Throwable) {
-                }
                 try {
                     noiseSuppressor?.release()
                 } catch (_: Throwable) {
@@ -709,6 +723,7 @@ class SpeechInputController(
     @SuppressLint("MissingPermission")
     private fun createAudioRecordWithFallback(bufferBytes: Int): AudioRecord? {
         val sources = listOf(
+            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
             MediaRecorder.AudioSource.VOICE_RECOGNITION,
             MediaRecorder.AudioSource.MIC
         )
@@ -735,20 +750,81 @@ class SpeechInputController(
         return null
     }
 
+    internal data class SpeechFrameMetrics(
+        val rawRms: Float,
+        val speechRms: Float,
+        val bandRatio: Float,
+        val zcr: Float
+    )
+
+    internal class SpeechBandFilter {
+        private var prevX = 0f
+        private var prevHp = 0f
+        private var prevBp = 0f
+
+        fun reset() {
+            prevX = 0f
+            prevHp = 0f
+            prevBp = 0f
+        }
+
+        fun analyze(frame: FloatArray): SpeechFrameMetrics {
+            if (frame.isEmpty()) return SpeechFrameMetrics(0f, 0f, 0f, 0f)
+            var rawSq = 0.0
+            var speechSq = 0.0
+            var zeroCrossings = 0
+            var prevSample = frame[0]
+            for (i in frame.indices) {
+                val x = frame[i]
+                rawSq += (x * x).toDouble()
+                if (i > 0 && ((prevSample >= 0f && x < 0f) || (prevSample < 0f && x >= 0f))) {
+                    zeroCrossings += 1
+                }
+                prevSample = x
+                val hp = VAD_HP_ALPHA * (prevHp + x - prevX)
+                prevX = x
+                prevHp = hp
+                val bp = prevBp + VAD_LP_ALPHA * (hp - prevBp)
+                prevBp = bp
+                speechSq += (bp * bp).toDouble()
+            }
+            val rawRms = sqrt(rawSq / frame.size).toFloat()
+            val speechRms = sqrt(speechSq / frame.size).toFloat()
+            val bandRatio = if (rawRms > 1e-6f) (speechRms / rawRms).coerceIn(0f, 1.5f) else 0f
+            val zcr = if (frame.size > 1) zeroCrossings.toFloat() / (frame.size - 1) else 0f
+            return SpeechFrameMetrics(
+                rawRms = rawRms,
+                speechRms = speechRms,
+                bandRatio = bandRatio,
+                zcr = zcr
+            )
+        }
+    }
+
     companion object {
         const val SAMPLE_RATE = IndicConformerEngine.SAMPLE_RATE
         private const val FRAME_MS = 32
         private const val FRAME_SIZE = (SAMPLE_RATE * FRAME_MS) / 1000 // 512 samples
-        private const val PRE_ROLL_FRAMES = 16 // ~512ms before speech onset so soft far-field starts never clip
-        private const val SPEECH_START_FRAMES = 2 // ~64ms consecutive speech catches soft voice while filtering clicks
-        private const val SILENCE_END_FRAMES = 38 // ~1.22s natural pause before finalizing command
+        private const val PRE_ROLL_FRAMES = 8 // ~256ms before speech onset without dragging in extra room noise
+        private const val SPEECH_START_FRAMES = 4 // ~128ms voice-like frames required to open gate
+        private const val ONSET_MAX_DIP_FRAMES = 1 // allow 1 brief consonant dip during onset
+        private const val SILENCE_END_FRAMES = 32 // ~1.02s natural pause before finalizing command
         private const val MAX_SEGMENT_FRAMES = 560 // ~17.9s max chunk for detailed multi-step commands
-        private const val MIN_SPEECH_MS = 220
-        private const val SPEECH_END_RATIO = 0.68f
+        private const val MIN_SPEECH_MS = 320
+        private const val SPEECH_END_RATIO = 0.75f
 
-        private const val INITIAL_NOISE_FLOOR = 0.006f
-        private const val MIN_NOISE_FLOOR = 0.0025f
-        private const val MAX_NOISE_FLOOR = 0.055f
+        private const val VAD_HP_ALPHA = 0.90f // ~260Hz HPF attenuates fan/AC/traffic rumble
+        private const val VAD_LP_ALPHA = 0.57f // ~3.4kHz LPF rejects hiss and high-frequency clinks
+        private const val MIN_SPEECH_BAND_RATIO = 0.42f
+        private const val MIN_SPEECH_TAIL_BAND_RATIO = 0.30f
+        private const val MIN_SPEECH_ZCR = 0.012f
+        private const val MAX_SPEECH_ZCR = 0.36f
+        private const val MIN_UTTERANCE_PEAK_RMS = 0.042f
+        private const val MIN_VOICED_RATIO = 0.22f
+
+        private const val INITIAL_NOISE_FLOOR = 0.012f
+        private const val MIN_NOISE_FLOOR = 0.008f
+        private const val MAX_NOISE_FLOOR = 0.08f
 
         private const val MEDIA_CHECK_POLL_MS = 1200L
         private const val MEDIA_RESUME_DEBOUNCE_MS = 3_500L
@@ -756,7 +832,30 @@ class SpeechInputController(
         private const val SINGLE_UTTERANCE_IDLE_FRAMES = (10_000 / FRAME_MS) // ~10s silence timeout
 
         internal fun computeVadThreshold(noiseFloor: Float): Float {
-            return (noiseFloor * 2.0f).coerceIn(0.009f, 0.11f)
+            return (noiseFloor * 3.0f).coerceIn(0.032f, 0.18f)
+        }
+
+        internal fun isVoiceLikeFrame(metrics: SpeechFrameMetrics, threshold: Float): Boolean {
+            if (metrics.speechRms < threshold) return false
+            if (metrics.bandRatio < MIN_SPEECH_BAND_RATIO) return false
+            if (metrics.zcr !in MIN_SPEECH_ZCR..MAX_SPEECH_ZCR) return false
+            return true
+        }
+
+        internal fun isUtteranceValid(
+            activeSpeechFrames: Int,
+            bodySpeechFrames: Int,
+            peakSpeechRms: Float,
+            frameMs: Int = FRAME_MS
+        ): Boolean {
+            if (activeSpeechFrames * frameMs < MIN_SPEECH_MS) return false
+            if (peakSpeechRms < MIN_UTTERANCE_PEAK_RMS) return false
+            val voicedRatio = if (bodySpeechFrames > 0) {
+                activeSpeechFrames.toFloat() / bodySpeechFrames.toFloat()
+            } else {
+                0f
+            }
+            return voicedRatio >= MIN_VOICED_RATIO
         }
 
         internal fun updateNoiseFloor(current: Float, rms: Float): Float {

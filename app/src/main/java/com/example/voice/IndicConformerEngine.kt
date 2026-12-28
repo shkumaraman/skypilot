@@ -95,10 +95,10 @@ class IndicConformerEngine {
         const val SAMPLE_RATE = 16_000
         private const val TAIL_PAD_MS = 160
         private const val TARGET_PEAK = 0.80f
-        private const val MIN_NORMALIZE_PEAK = 0.012f
+        private const val MIN_NORMALIZE_PEAK = 0.06f
         private const val MAX_NORMALIZE_PEAK = 0.78f
-        private const val MIN_NORMALIZE_RMS = 0.004f
-        private const val MAX_GAIN = 12.0f
+        private const val MIN_NORMALIZE_RMS = 0.018f
+        private const val MAX_GAIN = 6.0f
         private const val HPF_ALPHA = 0.97f
 
         private val PUNCT_ONLY_REGEX = Regex("^[\\s.,!?;:'\"।\\-–—…]+$")

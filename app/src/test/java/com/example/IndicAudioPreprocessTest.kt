@@ -46,22 +46,23 @@ class IndicAudioPreprocessTest {
     }
 
     @Test
-    fun boostsFarFieldSpeechAndCapsGainWithoutClipping() {
+    fun doesNotAmplifyFarFieldNoiseAndStricterVadRejectsLowRms() {
         val sampleCount = 800
         val farField = FloatArray(sampleCount) { i -> if (i % 2 == 0) 0.018f else -0.018f }
         val farOut = IndicConformerEngine.preprocessAudio(farField, IndicConformerEngine.SAMPLE_RATE)
         val farPeak = farOut.take(sampleCount).maxOf { abs(it) }
-        // Far-field speech ~0.018 boosted up to ~0.22 (12x cap, well above unboosted level)
-        assertTrue("Expected far-field speech boost ~0.22, got $farPeak", farPeak in 0.18f..0.26f)
+        assertTrue("Far-field sound must not be amplified, got $farPeak", farPeak < 0.03f)
 
-        val veryQuietWithSpike = FloatArray(sampleCount) { i ->
-            if (i % 2 == 0) 0.04f else -0.04f
-        }
-        val out = IndicConformerEngine.preprocessAudio(veryQuietWithSpike, IndicConformerEngine.SAMPLE_RATE)
-        // Peak 0.04 boosted by maxGain=12 -> ~0.48 (not blown up to 0.80).
-        val peak = out.take(sampleCount).maxOf { abs(it) }
-        assertTrue("Expected capped gain peak ~0.48, got $peak", peak in 0.42f..0.54f)
-        assertTrue(out.all { it in -0.99f..0.99f })
+        val lowChatter = FloatArray(sampleCount) { i -> if (i % 2 == 0) 0.04f else -0.04f }
+        val lowOut = IndicConformerEngine.preprocessAudio(lowChatter, IndicConformerEngine.SAMPLE_RATE)
+        val lowPeak = lowOut.take(sampleCount).maxOf { abs(it) }
+        assertTrue("Low background chatter must not be amplified, got $lowPeak", lowPeak < 0.06f)
+        assertTrue(lowOut.all { it in -0.99f..0.99f })
+
+        val quietThreshold = SpeechInputController.computeVadThreshold(0.008f)
+        assertTrue("Quiet-room VAD threshold should reject faint noise, got $quietThreshold", quietThreshold >= 0.032f)
+        val noisyThreshold = SpeechInputController.computeVadThreshold(0.04f)
+        assertTrue("Noisy-room VAD threshold should scale up, got $noisyThreshold", noisyThreshold >= 0.12f)
     }
 
     @Test
@@ -132,5 +133,39 @@ class IndicAudioPreprocessTest {
                 lastOwnTtsActiveAtMs = 0L
             )
         )
+    }
+
+    @Test
+    fun speechBandVadAcceptsVoiceAndRejectsRumbleHissAndWeakBursts() {
+        val sr = IndicConformerEngine.SAMPLE_RATE.toDouble()
+        val n = 512
+        val threshold = SpeechInputController.computeVadThreshold(0.008f)
+
+        // 1. Human vowel-like 800 Hz tone at normal speaking amplitude (0.16) -> MUST accept
+        val voiceFilter = SpeechInputController.SpeechBandFilter()
+        val voice = FloatArray(n) { i -> (0.16 * kotlin.math.sin(2.0 * Math.PI * 800.0 * i / sr)).toFloat() }
+        voiceFilter.analyze(voice) // warm filter
+        val voiceMetrics = voiceFilter.analyze(voice)
+        assertTrue("Expected voice frame to pass VAD: $voiceMetrics", SpeechInputController.isVoiceLikeFrame(voiceMetrics, threshold))
+
+        // 2. Loud 60 Hz AC/fan rumble (0.18) -> MUST reject
+        val rumbleFilter = SpeechInputController.SpeechBandFilter()
+        val rumble = FloatArray(n) { i -> (0.18 * kotlin.math.sin(2.0 * Math.PI * 60.0 * i / sr)).toFloat() }
+        rumbleFilter.analyze(rumble)
+        val rumbleMetrics = rumbleFilter.analyze(rumble)
+        assertFalse("Expected low-frequency rumble to be rejected: $rumbleMetrics", SpeechInputController.isVoiceLikeFrame(rumbleMetrics, threshold))
+
+        // 3. Loud 6.5 kHz hiss/clink (0.18) -> MUST reject (high ZCR + low speech-band ratio)
+        val hissFilter = SpeechInputController.SpeechBandFilter()
+        val hiss = FloatArray(n) { i -> (0.18 * kotlin.math.sin(2.0 * Math.PI * 6500.0 * i / sr)).toFloat() }
+        hissFilter.analyze(hiss)
+        val hissMetrics = hissFilter.analyze(hiss)
+        assertFalse("Expected high-frequency hiss to be rejected: $hissMetrics", SpeechInputController.isVoiceLikeFrame(hissMetrics, threshold))
+
+        // 4. Utterance SNR + voiced-ratio endpointing check
+        assertTrue(SpeechInputController.isUtteranceValid(activeSpeechFrames = 14, bodySpeechFrames = 20, peakSpeechRms = 0.12f))
+        assertFalse(SpeechInputController.isUtteranceValid(activeSpeechFrames = 14, bodySpeechFrames = 20, peakSpeechRms = 0.038f)) // too faint
+        assertFalse(SpeechInputController.isUtteranceValid(activeSpeechFrames = 6, bodySpeechFrames = 10, peakSpeechRms = 0.12f)) // too short (<320ms)
+        assertFalse(SpeechInputController.isUtteranceValid(activeSpeechFrames = 10, bodySpeechFrames = 60, peakSpeechRms = 0.12f)) // scattered noise
     }
 }
