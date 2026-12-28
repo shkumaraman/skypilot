@@ -31,7 +31,6 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import com.example.R
 import com.example.model.AgentPhase
-import com.example.model.AnnotationShape
 import com.example.model.AppThemeMode
 import com.example.model.OverlayVisual
 import com.example.model.TaskPlanItem
@@ -80,6 +79,7 @@ class OverlayManager(
     private var closeButtonView: TextView? = null
     private var planRowsContainer: LinearLayout? = null
     private var taskPlanItems: List<TaskPlanItem> = emptyList()
+    private var lastPlanRenderKey: String? = null
     private var themeMode: AppThemeMode = AppThemeMode.SYSTEM
     private var dynamicColorEnabled: Boolean = true
     private var currentPhase: AgentPhase = AgentPhase.Idle
@@ -258,35 +258,6 @@ class OverlayManager(
         mainHandler.post { annotationView?.clearAll() }
     }
 
-    fun previewOverlay(label: String) {
-        if (!canDrawOverlays()) return
-        val (screenW, screenH) = currentScreenSize()
-        val cx = screenW * 0.5f
-        val cy = screenH * 0.42f
-        val now = System.currentTimeMillis()
-        showVisual(
-            OverlayVisual.TapRing(
-                id = now,
-                x = cx,
-                y = cy,
-                isLongPress = false,
-                createdAtMs = now,
-                durationMs = 1100L
-            )
-        )
-        showVisual(
-            OverlayVisual.GuideMarker(
-                id = now + 1L,
-                x = cx,
-                y = cy,
-                label = label,
-                shape = AnnotationShape.ARROW,
-                createdAtMs = now,
-                durationMs = 2400L
-            )
-        )
-    }
-
     fun updatePhase(phase: AgentPhase, step: Int, maxSteps: Int) {
         mainHandler.post {
             currentPhase = phase
@@ -441,7 +412,8 @@ class OverlayManager(
                     confirmTitleView?.setTextColor(p.onSurfaceVariant)
                     confirmReasonView?.visibility = View.GONE
                     confirmActionsRow?.visibility = View.GONE
-                    renderPlanRows(taskPlanItems, isRunning = currentPhase.isActive, p = p)
+                    val isPlanRunning = currentPhase is AgentPhase.Thinking || currentPhase is AgentPhase.Acting
+                    renderPlanRows(taskPlanItems, isRunning = isPlanRunning, p = p)
                     planRowsContainer?.visibility = View.VISIBLE
                     confirmCard?.visibility = View.VISIBLE
                 } else {
@@ -454,8 +426,19 @@ class OverlayManager(
 
     private fun renderPlanRows(items: List<TaskPlanItem>, isRunning: Boolean, p: OverlayPalette) {
         val container = planRowsContainer ?: return
+        val capped = items.take(6)
+        val renderKey = buildString {
+            append(isRunning).append('|')
+            append(p.primary).append('|').append(p.success).append('|')
+            append(p.outlineVariant).append('|').append(p.onSurface).append('|').append(p.onSurfaceVariant)
+            capped.forEach { item ->
+                append('|').append(item.status.name).append(':').append(item.title)
+            }
+        }
+        if (renderKey == lastPlanRenderKey && container.childCount > 0) return
+        lastPlanRenderKey = renderKey
         container.removeAllViews()
-        items.take(6).forEachIndexed { idx, item ->
+        capped.forEachIndexed { idx, item ->
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -878,6 +861,7 @@ class OverlayManager(
         statusPillBg = null
         closeButtonView = null
         planRowsContainer = null
+        lastPlanRenderKey = null
         attached = false
         gesturePassThroughActive = false
         hiddenForCaptureActive = false

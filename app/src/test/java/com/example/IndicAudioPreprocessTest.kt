@@ -1,7 +1,9 @@
 package com.example
 
 import com.example.voice.IndicConformerEngine
+import com.example.voice.SpeechInputController
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
@@ -60,5 +62,75 @@ class IndicAudioPreprocessTest {
         val peak = out.take(sampleCount).maxOf { abs(it) }
         assertTrue("Expected capped gain peak ~0.48, got $peak", peak in 0.42f..0.54f)
         assertTrue(out.all { it in -0.99f..0.99f })
+    }
+
+    @Test
+    fun speakerMediaAutoPauseIgnoresHeadsetsAndTtsTail() {
+        // Call always pauses
+        assertTrue(
+            SpeechInputController.shouldPauseForExternalAudio(
+                isInCallMode = true,
+                isMusicActive = false,
+                isHeadsetConnected = true,
+                isOwnTtsActive = true,
+                nowMs = 5000L,
+                lastOwnTtsActiveAtMs = 4900L
+            )
+        )
+        // Speaker media pauses when TTS is idle and tail expired
+        assertTrue(
+            SpeechInputController.shouldPauseForExternalAudio(
+                isInCallMode = false,
+                isMusicActive = true,
+                isHeadsetConnected = false,
+                isOwnTtsActive = false,
+                nowMs = 5000L,
+                lastOwnTtsActiveAtMs = 3000L
+            )
+        )
+        // Headset media does NOT pause
+        assertFalse(
+            SpeechInputController.shouldPauseForExternalAudio(
+                isInCallMode = false,
+                isMusicActive = true,
+                isHeadsetConnected = true,
+                isOwnTtsActive = false,
+                nowMs = 5000L,
+                lastOwnTtsActiveAtMs = 0L
+            )
+        )
+        // Own TTS active does NOT trigger media pause
+        assertFalse(
+            SpeechInputController.shouldPauseForExternalAudio(
+                isInCallMode = false,
+                isMusicActive = true,
+                isHeadsetConnected = false,
+                isOwnTtsActive = true,
+                nowMs = 5000L,
+                lastOwnTtsActiveAtMs = 5000L
+            )
+        )
+        // Short TTS tail (< 1200ms) does NOT false-pause
+        assertFalse(
+            SpeechInputController.shouldPauseForExternalAudio(
+                isInCallMode = false,
+                isMusicActive = true,
+                isHeadsetConnected = false,
+                isOwnTtsActive = false,
+                nowMs = 5800L,
+                lastOwnTtsActiveAtMs = 5000L
+            )
+        )
+        // Quiet speaker does NOT pause
+        assertFalse(
+            SpeechInputController.shouldPauseForExternalAudio(
+                isInCallMode = false,
+                isMusicActive = false,
+                isHeadsetConnected = false,
+                isOwnTtsActive = false,
+                nowMs = 5000L,
+                lastOwnTtsActiveAtMs = 0L
+            )
+        )
     }
 }

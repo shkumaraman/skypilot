@@ -246,10 +246,6 @@ class SchedulesViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun clearEditorMessage() {
-        _editorState.update { it.copy(transientMessage = null) }
-    }
-
     fun updateQueueMessageContent(localKey: Long, text: String) {
         _editorState.update { current ->
             current.copy(

@@ -43,18 +43,24 @@ class WebSocketAiClient(
         systemPrompt: String,
         userPrompt: String,
         imageBase64Jpeg: String?,
-        maxTokens: Int
+        maxTokens: Int,
+        isPingTest: Boolean = false
     ): AiResponse = withContext(Dispatchers.IO) {
         val started = System.currentTimeMillis()
+        val effectiveUserPrompt = if (isPingTest) {
+            userPrompt
+        } else {
+            "$userPrompt\n$WS_JSON_REMINDER"
+        }
         try {
             val result = withTimeoutOrNull(WS_TIMEOUT_MS) {
                 when (config.providerFormat) {
                     ProviderFormat.GEMINI_LIVE_WS ->
-                        executeGeminiLive(config, systemPrompt, userPrompt, imageBase64Jpeg, started)
+                        executeGeminiLive(config, systemPrompt, effectiveUserPrompt, imageBase64Jpeg, started)
                     ProviderFormat.OPENAI_REALTIME_WS ->
-                        executeOpenAiRealtime(config, systemPrompt, userPrompt, imageBase64Jpeg, maxTokens, started)
+                        executeOpenAiRealtime(config, systemPrompt, effectiveUserPrompt, imageBase64Jpeg, maxTokens, started)
                     ProviderFormat.CUSTOM_WS ->
-                        executeCustomWs(config, systemPrompt, userPrompt, imageBase64Jpeg, maxTokens, started)
+                        executeCustomWs(config, systemPrompt, effectiveUserPrompt, imageBase64Jpeg, maxTokens, started, isPingTest)
                     else -> AiResponse.Failure(
                         "Unsupported WebSocket format: ${config.providerFormat.label}",
                         System.currentTimeMillis() - started
@@ -435,7 +441,8 @@ class WebSocketAiClient(
         userPrompt: String,
         imageBase64Jpeg: String?,
         maxTokens: Int,
-        started: Long
+        started: Long,
+        isPingTest: Boolean = false
     ): AiResponse {
         val wsUrl = buildCustomWsUrl(config.baseUrl)
         val okUrl = toHttpSchemeForOkHttp(wsUrl)
@@ -482,13 +489,10 @@ class WebSocketAiClient(
             onMessage = { _, rawText, state ->
                 val map = runCatching { mapAdapter.fromJson(rawText) }.getOrNull()
                 if (map == null) {
-                    val clean = rawText.trim()
-                    if (clean.isNotEmpty()) {
-                        state.textBuffer.append(clean)
+                    if (rawText.isNotBlank() || state.textBuffer.isNotEmpty()) {
+                        state.textBuffer.append(rawText)
                         val buffered = state.textBuffer.toString().trim()
-                        val looksLikePartialJson = (buffered.startsWith("{") && !buffered.endsWith("}")) ||
-                            (buffered.startsWith("[") && !buffered.endsWith("]"))
-                        if (!looksLikePartialJson) {
+                        if (buffered.isNotEmpty() && !looksLikeIncompletePayload(buffered)) {
                             return@runSingleTurnSocket AiResponse.Success(
                                 buffered,
                                 System.currentTimeMillis() - started
@@ -503,17 +507,25 @@ class WebSocketAiClient(
                         System.currentTimeMillis() - started
                     )
                 }
-                val chunk = extractUniversalTextChunk(map)
-                if (!chunk.isNullOrEmpty()) {
-                    state.textBuffer.append(chunk)
-                } else if (state.textBuffer.isEmpty() && isDirectAgentJsonPayload(map)) {
+                if (isControlOrHandshakeFrame(map)) {
+                    return@runSingleTurnSocket null
+                }
+                if (state.textBuffer.isEmpty() && isDirectAgentJsonPayload(map, allowStatus = isPingTest)) {
                     return@runSingleTurnSocket AiResponse.Success(
                         rawText.trim(),
                         System.currentTimeMillis() - started
                     )
                 }
+                val chunk = extractUniversalTextChunk(map)
+                if (!chunk.isNullOrEmpty()) {
+                    state.textBuffer.append(chunk)
+                }
                 if (isUniversalDoneSignal(map)) {
                     val final = state.bestText()
+                    val explicitDone = isExplicitDoneSignal(map)
+                    if (!explicitDone && final != null && looksLikeIncompletePayload(final)) {
+                        return@runSingleTurnSocket null
+                    }
                     if (final != null) {
                         AiResponse.Success(final, System.currentTimeMillis() - started)
                     } else {
@@ -719,7 +731,7 @@ class WebSocketAiClient(
         return sb.toString().trim().takeIf { it.isNotEmpty() }
     }
 
-    private fun extractUniversalTextChunk(map: Map<String, Any?>): String? {
+    internal fun extractUniversalTextChunk(map: Map<String, Any?>): String? {
         // OpenAI choices (message or delta)
         val choices = map["choices"] as? List<*>
         if (!choices.isNullOrEmpty()) {
@@ -729,24 +741,29 @@ class WebSocketAiClient(
             when (content) {
                 is String -> if (content.isNotEmpty()) return content
                 is List<*> -> {
-                    val joined = content.mapNotNull { (it as? Map<*, *>)?.get("text")?.toString() }
-                        .joinToString("")
+                    val joined = extractNonThinkingListText(content)
                     if (joined.isNotEmpty()) return joined
                 }
             }
             (first?.get("text")?.toString())?.takeIf { it.isNotEmpty() }?.let { return it }
         }
-        // Gemini REST/Live style
+        // Gemini REST/Live style (skip internal thinking parts)
         val candidates = map["candidates"] as? List<*>
         if (!candidates.isNullOrEmpty()) {
             val parts = ((candidates.firstOrNull() as? Map<*, *>)?.get("content") as? Map<*, *>)?.get("parts") as? List<*>
-            val joined = parts?.mapNotNull { (it as? Map<*, *>)?.get("text")?.toString() }?.joinToString("")
+            val joined = parts
+                ?.filter { (it as? Map<*, *>)?.get("thought") != true }
+                ?.mapNotNull { (it as? Map<*, *>)?.get("text")?.toString() }
+                ?.joinToString("")
             if (!joined.isNullOrEmpty()) return joined
         }
         val serverContent = map["serverContent"] as? Map<*, *>
         if (serverContent != null) {
             val parts = (serverContent["modelTurn"] as? Map<*, *>)?.get("parts") as? List<*>
-            val joined = parts?.mapNotNull { (it as? Map<*, *>)?.get("text")?.toString() }?.joinToString("")
+            val joined = parts
+                ?.filter { (it as? Map<*, *>)?.get("thought") != true }
+                ?.mapNotNull { (it as? Map<*, *>)?.get("text")?.toString() }
+                ?.joinToString("")
             if (!joined.isNullOrEmpty()) return joined
             (serverContent["outputTranscription"] as? Map<*, *>)?.get("text")?.toString()
                 ?.takeIf { it.isNotEmpty() }?.let { return it }
@@ -759,7 +776,7 @@ class WebSocketAiClient(
         }
         val contentList = map["content"] as? List<*>
         if (!contentList.isNullOrEmpty()) {
-            val joined = contentList.mapNotNull { (it as? Map<*, *>)?.get("text")?.toString() }.joinToString("")
+            val joined = extractNonThinkingListText(contentList)
             if (joined.isNotEmpty()) return joined
         }
         for (key in listOf("output_text", "text", "response", "content", "message")) {
@@ -769,7 +786,7 @@ class WebSocketAiClient(
         return null
     }
 
-    private fun isUniversalDoneSignal(map: Map<String, Any?>): Boolean {
+    internal fun isExplicitDoneSignal(map: Map<String, Any?>): Boolean {
         if (map["done"] == true || map["is_final"] == true || map["final"] == true) return true
         val type = map["type"]?.toString()?.lowercase().orEmpty()
         if (type == "done" || type == "complete" || type == "completed" ||
@@ -796,15 +813,52 @@ class WebSocketAiClient(
             if (finish != null && finish.toString().isNotBlank() && finish.toString() != "null") {
                 return true
             }
-            return true
         }
+        return false
+    }
+
+    internal fun isUniversalDoneSignal(map: Map<String, Any?>): Boolean {
+        if (isExplicitDoneSignal(map)) return true
         for (key in listOf("output_text", "response", "text", "message")) {
             if (map[key] is String && !map.containsKey("delta")) return true
         }
         return false
     }
 
-    private fun isDirectAgentJsonPayload(map: Map<String, Any?>): Boolean {
+    private fun looksLikeIncompletePayload(buffered: String): Boolean {
+        val fenceCount = "```".toRegex().findAll(buffered).count()
+        val hasUnclosedFence = fenceCount % 2 == 1
+        return hasUnclosedFence ||
+            (buffered.contains("{") && ActionJsonParser.extractJsonObject(buffered) == null) ||
+            (buffered.startsWith("[") && !buffered.endsWith("]"))
+    }
+
+    private fun extractNonThinkingListText(items: List<*>): String {
+        return items.mapNotNull { item ->
+            val part = item as? Map<*, *> ?: return@mapNotNull null
+            val partType = part["type"]?.toString()?.trim()?.lowercase().orEmpty()
+            if (part["thought"] == true || partType in THINKING_PART_TYPES) {
+                null
+            } else {
+                part["text"]?.toString()
+            }
+        }.joinToString("")
+    }
+
+    internal fun isControlOrHandshakeFrame(map: Map<String, Any?>): Boolean {
+        if (map.containsKey("action") || map.containsKey("choices") ||
+            map.containsKey("candidates") || map.containsKey("serverContent") ||
+            map.containsKey("delta") || map.containsKey("output_text")
+        ) {
+            return false
+        }
+        val frameType = (map["type"] ?: map["event"])?.toString()?.trim()?.lowercase().orEmpty()
+        if (frameType in CONTROL_EVENT_TYPES) return true
+        val status = map["status"]?.toString()?.trim()?.lowercase().orEmpty()
+        return status in CONTROL_STATUS_VALUES
+    }
+
+    internal fun isDirectAgentJsonPayload(map: Map<String, Any?>, allowStatus: Boolean = false): Boolean {
         val hasEnvelope = map.containsKey("choices") ||
             map.containsKey("candidates") ||
             map.containsKey("serverContent") ||
@@ -812,7 +866,7 @@ class WebSocketAiClient(
             map.containsKey("delta") ||
             map.containsKey("error")
         if (hasEnvelope) return false
-        return map.containsKey("action") || map.containsKey("status")
+        return map.containsKey("action") || (allowStatus && map.containsKey("status"))
     }
 
     private fun sanitizeError(raw: String?, apiKey: String): String {
@@ -826,5 +880,18 @@ class WebSocketAiClient(
 
     companion object {
         private const val WS_TIMEOUT_MS = 60_000L
+        private const val WS_JSON_REMINDER =
+            "IMPORTANT: Respond with ONLY one raw JSON action object starting with { and ending with }. No conversational text or markdown."
+        private val CONTROL_EVENT_TYPES = setOf(
+            "ready", "connected", "welcome", "ack", "pong", "ping",
+            "heartbeat", "status", "info", "started", "thinking",
+            "session.created", "session.updated", "setup_complete",
+            "message_start", "content_block_start", "content_block_stop",
+            "response.created", "response.in_progress"
+        )
+        private val CONTROL_STATUS_VALUES = setOf(
+            "connected", "ready", "accepted", "processing", "started", "thinking", "queued"
+        )
+        private val THINKING_PART_TYPES = setOf("thinking", "reasoning", "thought")
     }
 }

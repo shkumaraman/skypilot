@@ -418,7 +418,8 @@ class ByokAiClient(
                             systemPrompt = systemPrompt,
                             userPrompt = userPrompt,
                             imageBase64Jpeg = imageBase64Jpeg,
-                            maxTokens = maxTokens
+                            maxTokens = maxTokens,
+                            isPingTest = !retryOnTimeout
                         )
                     )
                 }
@@ -760,7 +761,13 @@ class ByokAiClient(
         return when (content) {
             is String -> content.trim()
             is List<*> -> content.mapNotNull { item ->
-                (item as? Map<*, *>)?.get("text")?.toString()
+                val mapItem = item as? Map<*, *> ?: return@mapNotNull null
+                val partType = mapItem["type"]?.toString()?.lowercase().orEmpty()
+                if (partType in setOf("thinking", "reasoning", "thought")) {
+                    null
+                } else {
+                    mapItem["text"]?.toString()
+                }
             }.joinToString("\n").trim()
             else -> content.toString().trim()
         }.takeIf { it.isNotEmpty() }
@@ -775,8 +782,7 @@ class ByokAiClient(
         val nonThoughtParts = parts.filter { part ->
             (part as? Map<*, *>)?.get("thought") != true
         }
-        val effectiveParts = nonThoughtParts.ifEmpty { parts }
-        return effectiveParts.mapNotNull { part ->
+        return nonThoughtParts.mapNotNull { part ->
             (part as? Map<*, *>)?.get("text")?.toString()
         }.joinToString("").trim().takeIf { it.isNotEmpty() }
     }

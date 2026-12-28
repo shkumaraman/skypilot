@@ -4,12 +4,15 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.core.content.ContextCompat
@@ -32,8 +35,9 @@ import kotlin.math.sqrt
  * Pure offline AI4Bharat IndicConformer (INT8 NeMo-CTC) speech controller using AudioRecord + adaptive RMS VAD.
  *
  * - Zero Google SpeechRecognizer dependency and zero system beep sounds.
- * - Stays continuously active during videos, music, and other media when Continuous Mic is ON;
- *   only yields during active phone/VoIP calls and resumes ~3.5s after they end.
+ * - Uses hardware AcousticEchoCanceler + NoiseSuppressor when available, ignores app TTS playback,
+ *   and auto-pauses continuous listening during calls or speaker media playback (resuming ~3.5s after it ends).
+ * - Stays active when headphones/headsets are connected so listening works without speaker echo.
  * - When Continuous Mic is OFF, runs single-utterance capture on demand.
  */
 class SpeechInputController(
@@ -63,6 +67,8 @@ class SpeechInputController(
     private var resumeContinuousAfterManual = false
     @Volatile
     private var lastMediaActiveAtMs = 0L
+    @Volatile
+    private var lastEchoBlockedAtMs = 0L
 
     private val _continuousMode = MutableStateFlow(false)
     val continuousMode: StateFlow<Boolean> = _continuousMode.asStateFlow()
@@ -102,10 +108,6 @@ class SpeechInputController(
                 startListeningInternal(continuous = handsFreeProvider())
             }
         }
-    }
-
-    fun toggleContinuousListening() {
-        toggleListening()
     }
 
     fun enableContinuousListening(
@@ -169,14 +171,6 @@ class SpeechInputController(
             }
             startListeningInternal(continuous = wasContinuous)
         }
-    }
-
-    fun startListening() {
-        enableContinuousListening(startImmediately = true)
-    }
-
-    fun stopListening() {
-        disableContinuousListening()
     }
 
     fun clearError() {
@@ -281,6 +275,7 @@ class SpeechInputController(
         manualOverrideDuringCall = false
         resumeContinuousAfterManual = false
         lastMediaActiveAtMs = 0L
+        lastEchoBlockedAtMs = 0L
         stopMediaMonitor()
         stopCaptureOnly()
         decodeJob?.cancel()
@@ -386,9 +381,19 @@ class SpeechInputController(
                 return@launch
             }
 
+            var echoCanceler: AcousticEchoCanceler? = null
             var noiseSuppressor: NoiseSuppressor? = null
             var agc: AutomaticGainControl? = null
             try {
+                echoCanceler = try {
+                    if (AcousticEchoCanceler.isAvailable()) {
+                        AcousticEchoCanceler.create(record.audioSessionId)?.apply { enabled = true }
+                    } else {
+                        null
+                    }
+                } catch (_: Throwable) {
+                    null
+                }
                 noiseSuppressor = try {
                     if (NoiseSuppressor.isAvailable()) {
                         NoiseSuppressor.create(record.audioSessionId)?.apply { enabled = true }
@@ -445,6 +450,7 @@ class SpeechInputController(
 
                     // Discard frames while app's own TTS speaks to prevent self-echo
                     if (isEchoBlockedProvider()) {
+                        lastEchoBlockedAtMs = System.currentTimeMillis()
                         inSpeech = false
                         speechTriggerCount = 0
                         silenceFrames = 0
@@ -593,6 +599,10 @@ class SpeechInputController(
                 } catch (_: Throwable) {
                 }
                 try {
+                    echoCanceler?.release()
+                } catch (_: Throwable) {
+                }
+                try {
                     record.stop()
                 } catch (_: Exception) {
                 }
@@ -646,8 +656,47 @@ class SpeechInputController(
         }
     }
 
+    private fun isMusicPlaybackActive(): Boolean {
+        return try {
+            audioManager?.isMusicActive == true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun isHeadsetOutputConnected(): Boolean {
+        return try {
+            val outputs = audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS) ?: return false
+            outputs.any { device ->
+                when (device.type) {
+                    AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                    AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+                    AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> true
+                    else -> (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && device.type == AudioDeviceInfo.TYPE_USB_HEADSET) ||
+                        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && device.type == AudioDeviceInfo.TYPE_HEARING_AID) ||
+                        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && device.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
+                }
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private fun isExternalMediaActive(): Boolean {
-        return shouldYieldMicForCall(isInCallMode = isInCallAudioMode())
+        val now = System.currentTimeMillis()
+        val ownTtsActive = isEchoBlockedProvider()
+        if (ownTtsActive) {
+            lastEchoBlockedAtMs = now
+        }
+        return shouldPauseForExternalAudio(
+            isInCallMode = isInCallAudioMode(),
+            isMusicActive = isMusicPlaybackActive(),
+            isHeadsetConnected = isHeadsetOutputConnected(),
+            isOwnTtsActive = ownTtsActive,
+            nowMs = now,
+            lastOwnTtsActiveAtMs = lastEchoBlockedAtMs
+        )
     }
 
     private fun hasMicPermission(): Boolean {
@@ -703,6 +752,7 @@ class SpeechInputController(
 
         private const val MEDIA_CHECK_POLL_MS = 1200L
         private const val MEDIA_RESUME_DEBOUNCE_MS = 3_500L
+        private const val TTS_MUSIC_TAIL_GRACE_MS = 1_200L
         private const val SINGLE_UTTERANCE_IDLE_FRAMES = (10_000 / FRAME_MS) // ~10s silence timeout
 
         internal fun computeVadThreshold(noiseFloor: Float): Float {
@@ -717,9 +767,25 @@ class SpeechInputController(
         }
 
         internal fun shouldYieldMicForCall(isInCallMode: Boolean): Boolean {
-            // AudioRecord + IndicConformer does not steal audio focus or beep,
-            // so keep listening during videos/music and only yield for phone/VoIP calls.
             return isInCallMode
+        }
+
+        internal fun shouldPauseForExternalAudio(
+            isInCallMode: Boolean,
+            isMusicActive: Boolean,
+            isHeadsetConnected: Boolean,
+            isOwnTtsActive: Boolean,
+            nowMs: Long,
+            lastOwnTtsActiveAtMs: Long,
+            ttsTailGraceMs: Long = TTS_MUSIC_TAIL_GRACE_MS
+        ): Boolean {
+            if (shouldYieldMicForCall(isInCallMode)) return true
+            if (!isMusicActive || isHeadsetConnected || isOwnTtsActive) return false
+            if (lastOwnTtsActiveAtMs > 0L) {
+                val elapsed = nowMs - lastOwnTtsActiveAtMs
+                if (elapsed >= 0L && elapsed < ttsTailGraceMs) return false
+            }
+            return true
         }
 
         internal fun computeMediaResumeWaitMs(

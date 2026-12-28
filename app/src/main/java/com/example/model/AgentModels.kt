@@ -182,9 +182,10 @@ data class AgentConfig(
     val isUnlimitedSteps: Boolean get() = maxSteps <= 0
 
     fun isReadyToRun(): Boolean {
+        val modelSatisfied = providerFormat == ProviderFormat.CUSTOM_WS || modelName.isNotBlank()
         return isVerified &&
             baseUrl.isNotBlank() &&
-            modelName.isNotBlank() &&
+            modelSatisfied &&
             lastVerifiedSignature == credentialSignature()
     }
 

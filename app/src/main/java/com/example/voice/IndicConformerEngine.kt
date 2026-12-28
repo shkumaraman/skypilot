@@ -19,8 +19,6 @@ class IndicConformerEngine {
     private var recognizer: OfflineRecognizer? = null
     private var loadedKey: String = ""
 
-    fun isLoaded(): Boolean = synchronized(lock) { recognizer != null }
-
     fun ensureLoaded(paths: IndicModelPaths): Boolean {
         val key = "${paths.langCode}|${paths.modelPath}|${paths.tokensPath}"
         synchronized(lock) {

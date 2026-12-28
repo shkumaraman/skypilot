@@ -216,7 +216,7 @@ fun ConsoleScreen(
                 item {
                     TaskPlanCard(
                         items = taskPlan,
-                        isRunning = phase.isActive
+                        isRunning = phase is AgentPhase.Thinking || phase is AgentPhase.Acting
                     )
                 }
             }

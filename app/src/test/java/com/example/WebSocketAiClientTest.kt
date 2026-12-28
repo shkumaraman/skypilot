@@ -149,4 +149,190 @@ class WebSocketAiClientTest {
         val wsCfg = restCfg.copy(providerFormat = ProviderFormat.GEMINI_LIVE_WS)
         assertNotEquals(restCfg.credentialSignature(), wsCfg.credentialSignature())
     }
+
+    @Test
+    fun isReadyToRunAllowsBlankModelOnlyForCustomWs() {
+        val customBase = AgentConfig(
+            providerFormat = ProviderFormat.CUSTOM_WS,
+            baseUrl = "ws://10.0.2.2:8080/ws",
+            apiKey = "",
+            modelName = "",
+            isVerified = true
+        )
+        val customReady = customBase.copy(lastVerifiedSignature = customBase.credentialSignature())
+        assertTrue(customReady.isReadyToRun())
+
+        val geminiBase = customBase.copy(
+            providerFormat = ProviderFormat.GEMINI_LIVE_WS,
+            baseUrl = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent",
+            apiKey = "test-key"
+        )
+        val geminiMissingModel = geminiBase.copy(lastVerifiedSignature = geminiBase.credentialSignature())
+        assertFalse(geminiMissingModel.isReadyToRun())
+    }
+
+    @Test
+    fun customWsPreservesDirectActionJsonAndSkipsThoughtParts() {
+        val typeActionPayload = mapOf<String, Any?>(
+            "action" to "type",
+            "text" to "hello world",
+            "reason" to "Type greeting"
+        )
+        assertTrue(wsClient.isDirectAgentJsonPayload(typeActionPayload))
+
+        val smsActionPayload = mapOf<String, Any?>(
+            "action" to "send_sms",
+            "message" to "On my way"
+        )
+        assertTrue(wsClient.isDirectAgentJsonPayload(smsActionPayload))
+
+        val geminiWithThought = mapOf<String, Any?>(
+            "candidates" to listOf(
+                mapOf(
+                    "content" to mapOf(
+                        "parts" to listOf(
+                            mapOf("thought" to true, "text" to "internal reasoning"),
+                            mapOf("text" to """{"action":"back"}""")
+                        )
+                    )
+                )
+            )
+        )
+        assertEquals("""{"action":"back"}""", wsClient.extractUniversalTextChunk(geminiWithThought))
+        assertFalse(wsClient.isUniversalDoneSignal(geminiWithThought))
+
+        val geminiDone = mapOf<String, Any?>(
+            "candidates" to listOf(
+                mapOf("finishReason" to "STOP")
+            )
+        )
+        assertTrue(wsClient.isUniversalDoneSignal(geminiDone))
+
+        val liveWithThought = mapOf<String, Any?>(
+            "serverContent" to mapOf(
+                "modelTurn" to mapOf(
+                    "parts" to listOf(
+                        mapOf("thought" to true, "text" to "let me think"),
+                        mapOf("text" to """{"action":"home"}""")
+                    )
+                )
+            )
+        )
+        assertEquals("""{"action":"home"}""", wsClient.extractUniversalTextChunk(liveWithThought))
+    }
+
+    @Test
+    fun actionJsonParserHandlesFallbackFenceAndRejectsNonFiniteCoords() {
+        val raw = """
+            Note:
+            ```
+            not json here
+            ```
+            {"action":"tap","x":240,"y":680,"reason":"Tap button"}
+        """.trimIndent()
+        val parsed = com.example.network.ActionJsonParser.parse(raw, 1080, 2400)
+        assertTrue(parsed is com.example.network.ParseResult.Success)
+        val tap = (parsed as com.example.network.ParseResult.Success).action as com.example.model.AgentAction.Tap
+        assertEquals(240, tap.x)
+        assertEquals(680, tap.y)
+
+        assertTrue(
+            com.example.network.ActionJsonParser.parse(
+                """{"action":"tap","x":"NaN","y":"Infinity"}""",
+                1080,
+                2400
+            ) is com.example.network.ParseResult.Failure
+        )
+    }
+
+    @Test
+    fun openAiListContentSkipsThinkingBlocks() = runTest {
+        val mockHttp = OkHttpClient.Builder().addInterceptor { chain ->
+            okhttp3.Response.Builder()
+                .request(chain.request())
+                .protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .body(
+                    okhttp3.ResponseBody.create(
+                        null,
+                        """{"choices":[{"message":{"content":[{"type":"thinking","text":"secret"},{"type":"text","text":"{\"action\":\"home\"}"}]}}]}"""
+                    )
+                )
+                .build()
+        }.build()
+        val client = ByokAiClient(mockHttp)
+        val cfg = AgentConfig(
+            providerFormat = ProviderFormat.OPENAI_COMPATIBLE,
+            baseUrl = "https://api.openai.com/v1",
+            apiKey = "test-key",
+            modelName = "gpt-4o"
+        )
+        val res = client.requestAction(cfg, "sys", "usr", null)
+        assertTrue(res is com.example.network.AiResponse.Success)
+        assertEquals("""{"action":"home"}""", (res as com.example.network.AiResponse.Success).rawText)
+    }
+
+    @Test
+    fun customWsSkipsControlAndHandshakeFrames() {
+        assertTrue(wsClient.isControlOrHandshakeFrame(mapOf("type" to "ready", "message" to "Connected")))
+        assertTrue(wsClient.isControlOrHandshakeFrame(mapOf("status" to "connected")))
+        assertFalse(wsClient.isControlOrHandshakeFrame(mapOf("action" to "tap", "x" to 1, "y" to 2)))
+        assertFalse(wsClient.isControlOrHandshakeFrame(mapOf("choices" to listOf<Any>())))
+    }
+
+    @Test
+    fun directAgentPayloadAllowsStatusOnlyForPing() {
+        assertFalse(wsClient.isDirectAgentJsonPayload(mapOf("status" to "ok"), allowStatus = false))
+        assertTrue(wsClient.isDirectAgentJsonPayload(mapOf("status" to "ok"), allowStatus = true))
+        assertTrue(wsClient.isDirectAgentJsonPayload(mapOf("action" to "back"), allowStatus = false))
+        assertTrue(wsClient.isDirectAgentJsonPayload(mapOf("action" to "back"), allowStatus = true))
+    }
+
+    @Test
+    fun actionJsonParserIncludesPreviewWhenJsonMissing() {
+        val parsed = com.example.network.ActionJsonParser.parse("Sure, I will open it!", 1080, 2400)
+        assertTrue(parsed is com.example.network.ParseResult.Failure)
+        val error = (parsed as com.example.network.ParseResult.Failure).error
+        assertTrue(error.contains("Sure, I will open it!"))
+    }
+
+    @Test
+    fun universalTextChunkSkipsThinkingBlocksInListContent() {
+        val openAiStyle = mapOf<String, Any?>(
+            "choices" to listOf(
+                mapOf(
+                    "message" to mapOf(
+                        "content" to listOf(
+                            mapOf("type" to "thinking", "text" to "internal thought"),
+                            mapOf("type" to "reasoning", "text" to "more reasoning"),
+                            mapOf("type" to "text", "text" to """{"action":"home"}""")
+                        )
+                    )
+                )
+            )
+        )
+        assertEquals("""{"action":"home"}""", wsClient.extractUniversalTextChunk(openAiStyle))
+
+        val anthropicStyle = mapOf<String, Any?>(
+            "content" to listOf(
+                mapOf("type" to "thinking", "text" to "hmm"),
+                mapOf("thought" to true, "text" to "secret"),
+                mapOf("type" to "text", "text" to """{"action":"back"}""")
+            )
+        )
+        assertEquals("""{"action":"back"}""", wsClient.extractUniversalTextChunk(anthropicStyle))
+    }
+
+    @Test
+    fun heuristicStringDoneIsNotExplicitDoneAndStreamingEventsAreSkipped() {
+        val partialChunk = mapOf<String, Any?>("text" to """{"action":""")
+        assertTrue(wsClient.isUniversalDoneSignal(partialChunk))
+        assertFalse(wsClient.isExplicitDoneSignal(partialChunk))
+        assertTrue(wsClient.isExplicitDoneSignal(mapOf("done" to true, "text" to """{"action":"home"}""")))
+
+        assertTrue(wsClient.isControlOrHandshakeFrame(mapOf("type" to "message_start", "message" to "starting")))
+        assertTrue(wsClient.isControlOrHandshakeFrame(mapOf("type" to "response.created")))
+        assertTrue(wsClient.isControlOrHandshakeFrame(mapOf("type" to "response.in_progress")))
+    }
 }

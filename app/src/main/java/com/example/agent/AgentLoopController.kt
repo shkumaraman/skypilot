@@ -269,6 +269,7 @@ class AgentLoopController(
         var lastStepExecutedAction = false
         var consecutiveRepeats = 0
         var consecutiveNoProgress = 0
+        var consecutiveParseFailures = 0
         var recoveryHint: String? = null
         var latestUserAnswer: String? = null
         val taskInstructions = mutableListOf<String>()
@@ -360,6 +361,7 @@ class AgentLoopController(
                     lastStepExecutedAction = false
                     consecutiveRepeats = 0
                     consecutiveNoProgress = 0
+                    consecutiveParseFailures = 0
                     recoveryHint = null
                     requestedVisualNextStep = false
                 }
@@ -631,12 +633,22 @@ class AgentLoopController(
                 val parsed = ActionJsonParser.parse(rawResponse, screenW, screenH, canvasBounds)
                 val action = when (parsed) {
                     is ParseResult.Success -> {
+                        consecutiveParseFailures = 0
                         applyPlanUpdate(parsed.plan, parsed.planStep)
                         parsed.action
                     }
                     is ParseResult.Failure -> {
+                        consecutiveParseFailures += 1
                         appendLog(step, "PARSE", parsed.error, StepStatus.ERROR, latency)
                         recordHistory(step, "invalid_json", parsed.error)
+                        if (consecutiveParseFailures >= MAX_CONSECUTIVE_PARSE_FAILURES) {
+                            finishWithError(
+                                "Stopped: model returned invalid JSON $consecutiveParseFailures times in a row (${parsed.error}). Try another model or endpoint.",
+                                step,
+                                maxSteps
+                            )
+                            return
+                        }
                         recoveryHint = "Previous reply failed JSON validation (${parsed.error}). Respond with ONLY one valid JSON action object."
                         interruptibleDelay(220L)
                         continue
@@ -1551,12 +1563,6 @@ class AgentLoopController(
         setPhase(AgentPhase.Error(message), step, maxSteps)
     }
 
-    fun clearRecentTasks() {
-        synchronized(recentTasks) {
-            recentTasks.clear()
-        }
-    }
-
     private fun recordRecentTask(goal: String, summary: String, targetPackage: String) {
         if (unattendedRun) return
         val cleanGoal = goal.trim().take(80)
@@ -1580,5 +1586,6 @@ class AgentLoopController(
     companion object {
         private const val MAX_HISTORY = 12
         private const val MAX_RECENT_TASKS = 5
+        private const val MAX_CONSECUTIVE_PARSE_FAILURES = 5
     }
 }

@@ -880,13 +880,6 @@ object LocalCommandRouter {
         return PromptBuilder.formatCurrentDateTime(nowMs, timeZone).substringBefore(" (")
     }
 
-    /**
-     * Checks if a raw target name resolves to an actual installed app or known alias.
-     */
-    fun canResolveInstalledApp(context: android.content.Context, target: String): String? {
-        return DeviceControlHelper.findBestApp(context, target)?.packageName
-    }
-
     private val SCREENSHOT_PHRASES = setOf(
         "screenshot", "take screenshot", "take a screenshot", "screenshot lo", "ss lo",
         "स्क्रीनशॉट", "स्क्रीनशॉट लो", "स्क्रीनशॉट ले लो", "स्क्रीनशॉट घ्या", "स्क्रीनशट",

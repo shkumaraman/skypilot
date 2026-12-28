@@ -334,8 +334,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun hideFloatingOrb() = app.hideFloatingPilot()
-
     fun togglePause() = app.togglePause()
 
     fun stopAgent() {
@@ -351,11 +349,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         app.voiceSpeaker.stop()
         app.agentController.resolveAnswer(cleaned)
         _commandInput.value = ""
-    }
-
-    fun cancelQuestion() {
-        app.voiceSpeaker.stop()
-        app.agentController.resolveAnswer("")
     }
 
     fun clearLogs() = app.agentController.clearLogs()
@@ -380,7 +373,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun previewOverlay() {
         app.overlayManager.show()
-        app.overlayManager.previewOverlay(app.getString(com.example.R.string.overlay_test_label))
     }
 
     fun applyQuickPrompt(prompt: String) {

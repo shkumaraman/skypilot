@@ -40,7 +40,15 @@ object ActionJsonParser {
             bottom = (maxH * 0.82f).toInt().coerceAtLeast((maxH * 0.16f).toInt() + 1)
         )
         val jsonObject = extractJsonObject(rawText)
-            ?: return ParseResult.Failure("No JSON object found in model response.")
+            ?: run {
+                val preview = rawText.replace(Regex("\\s+"), " ").trim().take(80)
+                val msg = if (preview.isEmpty()) {
+                    "No JSON object found in model response."
+                } else {
+                    "No JSON object found (got: \"$preview\")."
+                }
+                return ParseResult.Failure(msg)
+            }
         val map = try {
             mapAdapter.fromJson(jsonObject)
         } catch (e: Exception) {
@@ -591,23 +599,27 @@ object ActionJsonParser {
 
     fun extractJsonObject(raw: String): String? {
         val trimmed = raw.trim()
-        val unfenced = if (trimmed.contains("```")) {
+        if (trimmed.contains("```")) {
             val fenceStart = trimmed.indexOf("```")
             val bodyStart = trimmed.indexOf('\n', fenceStart).takeIf { it != -1 }?.plus(1)
                 ?: (fenceStart + 3)
             val fenceEnd = trimmed.indexOf("```", bodyStart)
-            if (fenceEnd != -1) trimmed.substring(bodyStart, fenceEnd).trim() else trimmed
-        } else {
-            trimmed
+            if (fenceEnd != -1) {
+                val fenced = trimmed.substring(bodyStart, fenceEnd).trim()
+                findFirstBalancedJsonObject(fenced)?.let { return it }
+            }
         }
+        return findFirstBalancedJsonObject(trimmed)
+    }
 
-        val start = unfenced.indexOf('{')
+    private fun findFirstBalancedJsonObject(text: String): String? {
+        val start = text.indexOf('{')
         if (start == -1) return null
         var depth = 0
         var inString = false
         var escaped = false
-        for (i in start until unfenced.length) {
-            val ch = unfenced[i]
+        for (i in start until text.length) {
+            val ch = text[i]
             if (escaped) {
                 escaped = false
                 continue
@@ -626,7 +638,7 @@ object ActionJsonParser {
                 } else if (ch == '}') {
                     depth--
                     if (depth == 0) {
-                        return unfenced.substring(start, i + 1)
+                        return text.substring(start, i + 1)
                     }
                 }
             }
@@ -636,8 +648,8 @@ object ActionJsonParser {
 
     private fun readInt(value: Any?): Int? {
         return when (value) {
-            is Number -> value.toDouble().toInt()
-            is String -> value.trim().toDoubleOrNull()?.toInt()
+            is Number -> value.toDouble().takeIf { it.isFinite() }?.toInt()
+            is String -> value.trim().toDoubleOrNull()?.takeIf { it.isFinite() }?.toInt()
             else -> null
         }
     }
